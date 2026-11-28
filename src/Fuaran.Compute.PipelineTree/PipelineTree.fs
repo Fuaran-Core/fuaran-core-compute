@@ -51,7 +51,7 @@ type PipelineEditRefusal =
     /// (`IllegalChild` or `NotAContainer`), a reorder that is not a permutation, the root removed.
     | Rejected of Rejection<string>
     /// The tree offered is not a pipeline tree: `node` breaks the shape, for the reason given — a root
-    /// that is not the pipeline, a step under a step, a pipeline under the root.
+    /// that is not the pipeline, a step under a step, a pipeline under the root, an id two nodes carry.
     | IllShaped of node: string * reason: string
     /// The edited pipeline has a step that reads a column the static schema walk shows absent at that
     /// step, and the tree before the edit did not: `step` is the step's id, `column` the name it reads,
@@ -322,7 +322,8 @@ module PipelineTree =
         Hash.sha256Hex (PipelineTreeCodec.encodeNode tree)
 
     /// The first node that breaks a pipeline tree's shape, with the reason, or `Ok`: the root is the
-    /// pipeline, each of its children is a step, and a step holds no children.
+    /// pipeline, each of its children is a step, a step holds no children, and no two nodes carry one id
+    /// (Phase 668: an op addresses a node by its id, so a tree with a repeated id has no one reading).
     let shape (tree: PipelineNode) : Result<unit, string * string> =
         if not (isPipeline tree) then
             Error(tree.Id, "the root is not the pipeline")
@@ -339,7 +340,10 @@ module PipelineTree =
 
             match offender with
             | Some fault -> Error fault
-            | None -> Ok()
+            | None ->
+                match Tree.ids nodes tree |> List.countBy id |> List.tryFind (fun (_, n) -> n > 1) with
+                | Some(repeated, _) -> Error(repeated, "two nodes carry this id")
+                | None -> Ok()
 
     // ---- the static column census ----------------------------------------------------------------
 
