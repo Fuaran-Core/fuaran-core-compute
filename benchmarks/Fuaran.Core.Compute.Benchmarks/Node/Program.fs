@@ -604,6 +604,7 @@ let main argv =
         || onlySpecial
         || onlyDistributions
         || onlyBetaCorner
+        || onlyBetaBelow
         || onlyGlm
         || onlyBoundary
         || onlyGeometricAlgebra
