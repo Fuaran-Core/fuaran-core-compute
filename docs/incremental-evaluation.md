@@ -2011,8 +2011,9 @@ clock is the one claim no count sees, an overhead the decline itself adds (Phase
 pipeline comparison was one: ×1.24 to ×1.33): the tick at most `1 + declinedOverheadBound` = 1.1 times
 its diff and reference evaluation, plus the floor for the cells too short for a ratio to mean
 anything. The bound is the spread of the same-work comparison under the pair estimator below: ambient,
-×0.96 to ×1.06 over 84 declined readings, one at ×1.13 (green on the next attempt); under the memory
-burner, ×0.90 to ×1.16, never the same cell high on two attempts.
+×0.96 to ×1.06 in 41 of 42 declined readings over three legs, one at ×1.13 (`edit pivot @ 100000`, ×1.02 on
+the next attempt); under the memory burner, ×0.90 to ×1.16 over 24, one above ×1.10, never the same cell
+high on two attempts.
 
 **Ratios are measured in interleaved pairs.** Every ratio claim in the leg, the tick against the full
 evaluation (the Phase 274 case and every accepted corpus cell), the refresh against the full
@@ -2048,6 +2049,36 @@ added: a component judged against the leg's own start-of-leg baseline, as 285's 
 runs from before the leg as quiet, which is exactly this case, so it could not turn these reds into
 no-verdicts. Seeing constant contention needs an absolute reference for the machine, which is a design
 decision this phase left to the operator (D605.1, and the phase's deferral).
+
+**A reachable verdict, and what it costs.** The saturation rule, k = 1.25, `maxDiscarded` = 5 and
+`legBudgetSeconds` = 600 are unchanged, and the leg still never reports green without an unsaturated
+verdict. What the leg needs from them is what it needed before: on every load below except one ambient
+run, no window was discarded at all. That run ended NO VERDICT in the refresh case, its one window
+longer than a minute and a half (94 s when counted), the clock frequency stepping from 4.91 ms to
+6.20 ms readings (×1.26 of the baseline) inside it, which is 285's frequency case, not this phase's
+measurement: a pre-phase leg under the concurrent gate discarded 8 windows the same way (readings 4.91 to
+6.68 ms) and reached its verdict at 617 s. The pair estimator costs about 30 s a leg: 147 s against 114 s for the clean ambient legs,
+167 to 193 s against 137 to 219 s under the CPU burner. Each counted or discarded window now prints how
+long it took.
+
+**The acceptance, as run.** Leg runs on the post-phase tree (`ScalingTests` at this phase's commit) and on
+the pre-phase build, the loads as above; exit 0 green, 1 RED, 3 NO VERDICT.
+
+| Load | Pre-phase tree | Post-phase tree |
+|---|---|---|
+| ambient (other work at 57% to 85% CPU) | 1 run: green | 3 runs: green, NO VERDICT (the refresh case, frequency), green |
+| all-core CPU burner | 3 runs: green ×3 | 5 runs: green ×5 |
+| concurrent full `verify.ps1` | 3 runs: green ×3, one after 8 discarded windows (readings 4.91 to 6.68 ms) | 5 runs: green ×5, no window discarded |
+| memory-bandwidth burner | 3 runs: RED, RED (declined cells), green | 1 run: RED, `byRegion @ 100000` (defect 2, above) |
+
+The injected regressions, on the post-phase tree, ambient: two extra `Delta.diff` calls per diff (285's) is
+RED in all three tick cases (`tick: filter > groupBy` at ×7.5 to ×11.4 of the full evaluation), and RED
+in the same three under the CPU burner; a
+second reference evaluation on a declined tick is RED in the main suite (×1.391 of its allocation) and in
+both corpus tick cases on the clock (every declined cell at 20,000 and 100,000 rows, ×1.60 to ×2.24). The
+per-row walk and the re-minted key are guarded by cases this phase did not change (the linearity cases on
+`bestMs`, the key count in the main suite). Ten runs per load were not made: the memory arm cannot pass
+(defect 2), and the runs above are what the phase's budget held.
 
 ## Across a process boundary (Phase 355)
 
