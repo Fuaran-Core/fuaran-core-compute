@@ -493,6 +493,14 @@ let main argv =
     if onlyBetaCorner then
         BetaCornerBench.run runs
 
+    // `beta-below` measures the incomplete beta function, its complement and both inverses below a
+    // parameter sum of 128 over their sample, and prints it for the reference check (Phase 655);
+    // `beta-below samples` prints the sample alone.
+    let onlyBetaBelow = argv.Length > 1 && argv.[1] = "beta-below"
+
+    if onlyBetaBelow then
+        BetaBelowBench.run runs (argv.Length > 2 && argv.[2] = "samples")
+
     // `glm` times Glm.fit over the solvers and θ's two candidate iterations at fixed means, and prints
     // the means and answers for the fifty-digit reference check (Phase 634); `glm fits` the fits alone.
     let onlyGlm = argv.Length > 1 && argv.[1] = "glm"
@@ -535,6 +543,7 @@ let main argv =
         && not onlySpecial
         && not onlyDistributions
         && not onlyBetaCorner
+        && not onlyBetaBelow
         && not onlyGlm
         && not onlyBoundary
         && not onlyGeometricAlgebra
@@ -595,6 +604,7 @@ let main argv =
         || onlySpecial
         || onlyDistributions
         || onlyBetaCorner
+        || onlyBetaBelow
         || onlyGlm
         || onlyBoundary
         || onlyGeometricAlgebra

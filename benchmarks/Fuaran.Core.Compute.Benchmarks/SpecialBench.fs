@@ -241,8 +241,9 @@ let run (runs: int) : unit =
     single "regularizedBeta 1e4 1e4 0.5 (the fraction)" (fun () -> Special.regularizedBeta 1e4 1e4 0.5)
     single "regularizedBeta 1e6 1e6 0.5 (the fraction)" (fun () -> Special.regularizedBeta 1e6 1e6 0.5)
 
-    single "regularizedBeta 5 1e-4 0.99 (Gauss's series, some 3600 terms)" (fun () ->
-        Special.regularizedBeta 5.0 1e-4 0.99)
+    single
+        "regularizedBeta 5 1e-4 0.99 (its own series from one; Gauss's series, some 3600 terms, until Phase 655)"
+        (fun () -> Special.regularizedBeta 5.0 1e-4 0.99)
 
     single "inverseRegularizedBeta 0.05 30 1e-11" (fun () -> Special.inverseRegularizedBeta 0.05 30.0 1e-11)
     single "polygamma 20 0.5 (thirty shifts)" (fun () -> Special.polygamma 20.0 0.5)
