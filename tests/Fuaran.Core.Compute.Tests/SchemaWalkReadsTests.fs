@@ -18,7 +18,7 @@ let private sufficientLaw = "an input carrying only the columns readsOf lists"
 
 /// Does a law whose name starts with `law` fail over the port `reads`?
 let private redOn (law: string) (reads: Transform -> string list) : bool =
-    SchemaWalkReadsConformance.lawsWith reads 7390 190
+    SchemaWalkReadsConformance.lawsWith reads 7390 228
     |> failures
     |> List.exists (fun name -> name.StartsWith law)
 
@@ -75,8 +75,22 @@ let schemaWalkReadsTests =
 
           testCase "the step-reads laws hold at the reference run and at a second seed"
           <| fun _ ->
-              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 7390 190)) "the reference run"
-              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 11 95)) "a second seed"
+              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 7390 228)) "the reference run"
+              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 11 228)) "a second seed"
+
+          testCase "the guard reports a window function a short run never draws"
+          <| fun _ ->
+              let guard =
+                  SchemaWalkReadsConformance.laws 7390 190
+                  |> List.filter (fun r -> r.Kind = LawKind.Guard "step")
+
+              Expect.hasLength guard 1 "one step guard"
+              Expect.isFalse guard.Head.Passed "190 iterations reach ten rounds of the twelve window functions"
+
+              let reached = guard.Head.Reached |> Map.ofList
+              Expect.equal (Map.tryFind "window cumulMin" reached) (Some 0) "cumulMin never drawn"
+              Expect.equal (Map.tryFind "window rollingSum" reached) (Some 0) "rollingSum never drawn"
+              Expect.equal (Map.tryFind "kmeans" reached) (Some 10) "every verb still reached"
 
           // ---- go-red: a port that lists a column the step can do without ----
 

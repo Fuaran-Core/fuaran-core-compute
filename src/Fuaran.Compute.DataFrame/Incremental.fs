@@ -1696,9 +1696,10 @@ module Incremental =
     // ---- classification (pure, total, no evaluation) ----
 
     /// The stable name of a window function — the spelling `WindowFrameUnbounded` carries (Phase
-    /// 120). These are the canonical wire tags, spelled here for the same reason `Transform.verbName`
-    /// spells the verbs: the codec that also knows them is compiled after this module, and a
-    /// `FallBackReason` a consumer prints must not depend on which of the two it happened to reach.
+    /// 120). These are the canonical wire tags, spelled here because the codec that also knows them
+    /// (`DataFrameCodec`) is compiled after this module, and a `FallBackReason` a consumer prints must
+    /// not depend on which of the two it happened to reach. (A verb's spelling needs no copy here:
+    /// `Transform.verbName` is compiled before both.)
     ///
     /// Retained on the same terms as the reason case it names (`0.19.0`): nothing here constructs
     /// that reason any more, and this is still the published spelling for a `0.18.0` record and for

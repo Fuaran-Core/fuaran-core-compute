@@ -2188,6 +2188,7 @@ module SchemaWalkReadsConformance =
         let mutable restricted = 0
         let mutable subsets = 0
         let mutable rankingOf = 0
+        let mutable windowsAccepted: Map<string, int> = Map.empty
         let mutable expressionDrops = 0
         let mutable accepted: Map<string, int> = Map.empty
 
@@ -2276,19 +2277,74 @@ module SchemaWalkReadsConformance =
                 Fn = Count
                 Of = pick all } ]
 
+        // Every window function, as the unfold of an exhaustive match with no catch-all: a function
+        // `WindowFn` gains is a compile error here until it is drawn, and the guard below then reports
+        // one the sample never accepted. The five ranking functions come first.
+        let nextFn (fn: WindowFn) : WindowFn option =
+            match fn with
+            | RowNumber -> Some Rank
+            | Rank -> Some DenseRank
+            | DenseRank -> Some CompetitionRank
+            | CompetitionRank -> Some(NTile 2)
+            | NTile _ -> Some Lag
+            | Lag -> Some Lead
+            | Lead -> Some CumulSum
+            | CumulSum -> Some RollingMean
+            | RollingMean -> Some CumulMax
+            | CumulMax -> Some CumulMin
+            | CumulMin -> Some RollingSum
+            | RollingSum -> None
+
         let windowFns =
-            [ RowNumber
-              Rank
-              DenseRank
-              CompetitionRank
-              NTile 2
-              Lag
-              Lead
-              CumulSum
-              RollingMean
-              CumulMax
-              CumulMin
-              RollingSum ]
+            RowNumber :: List.unfold (nextFn >> Option.map (fun fn -> fn, fn)) RowNumber
+
+        // Every verb, by one step of it, as the unfold of an exhaustive match with no catch-all: a verb
+        // `Transform` gains is a compile error here until it is generated (`stepOf` below is a second
+        // exhaustive match over the same steps), and the guard then reports a verb the sample never
+        // accepted. These steps are shapes only: `stepOf` draws each iteration's own.
+        let nextVerb (shape: Transform) : Transform option =
+            match shape with
+            | Filter _ -> Some(Project [])
+            | Project _ -> Some(Derive("d", Lit(Int 0)))
+            | Derive _ -> Some(GroupBy([], []))
+            | GroupBy _ -> Some(Join(Ref "r", [], Inner))
+            | Join _ ->
+                Some(
+                    Window
+                        { PartitionBy = []
+                          OrderBy = []
+                          Fn = RowNumber
+                          Of = "a"
+                          As = "win" }
+                )
+            | Window _ ->
+                Some(
+                    Pivot
+                        { Index = []
+                          On = "g"
+                          Values = "a"
+                          Agg = Sum }
+                )
+            | Pivot _ -> Some(Unpivot([], []))
+            | Unpivot _ -> Some(Sort [])
+            | Sort _ -> Some Distinct
+            | Distinct -> Some(Transform.limit 0 0)
+            | Limit _ -> Some(Union(Ref "r"))
+            | Union _ -> Some(Intersect(Ref "r"))
+            | Intersect _ -> Some(Except(Ref "r"))
+            | Except _ -> Some(Define twice)
+            | Define _ -> Some(Fit(ols []))
+            | Fit _ -> Some(Predict(PredictSpec.ofTraining (ols []) (Ref "r")))
+            | Predict _ -> Some(KMeans(KMeansSpec.create [] 2 0L))
+            | KMeans _ -> Some(Bootstrap(BootstrapSpec.create [] 1 0L))
+            | Bootstrap _ -> None
+
+        let firstShape = Filter(Lit(Bool true))
+
+        let shapes =
+            firstShape :: List.unfold (nextVerb >> Option.map (fun t -> t, t)) firstShape
+
+        let verbNames = shapes |> List.map Transform.verbName
 
         let right: Table =
             { Schema = [ Field.create "k" StringType; Field.create "r" FloatType ]
@@ -2296,52 +2352,52 @@ module SchemaWalkReadsConformance =
                 [ col "k" StringType [ Str "p"; Str "q"; Str "u" ]
                   col "r" FloatType [ Float 1.0; Float 2.0; Float 3.0 ] ] }
 
-        // One step of verb `v`, its columns drawn. The verb is the iteration's place in a fixed cycle
-        // over every verb, so none can be missed, and a window's function is the cycle's `round`
-        // over the functions, the five ranking ones first; a model or a peer is built from the
-        // input's rows.
-        let stepOf (v: int) (round: int) (table: Table) (peer: Table) : Transform =
-            match v with
-            | 0 ->
+        // One step of the verb `shape` names, its columns drawn. The verb is the iteration's place in a
+        // fixed cycle over `shapes`, so none can be missed, and a window's function is the cycle's
+        // `round` over `windowFns`, so a run of `shapes.Length * windowFns.Length` iterations reaches
+        // every one; a model or a peer is built from the input's rows.
+        let stepOf (shape: Transform) (round: int) (table: Table) (peer: Table) : Transform =
+            match shape with
+            | Filter _ ->
                 let l, r = sameFamily ()
                 Filter(Binary(Ge, Binary(Add, Col l, Col r), Col(pick (if List.contains l ints then ints else floats))))
-            | 1 ->
+            | Project _ ->
                 let cols = all |> List.filter (fun _ -> draw 2 = 0)
                 let cols = if cols.IsEmpty then [ pick all ] else cols
                 Project(cols |> List.map (fun c -> c, "o_" + c))
-            | 2 ->
+            | Derive _ ->
                 let l, r = sameFamily ()
 
                 if draw 2 = 0 then
                     Derive("d", Binary(Mul, Col l, Col r))
                 else
                     Derive("d", Call("twice", [ Binary(Sub, Col l, Col r) ]))
-            | 3 -> GroupBy(pick [ [ "g" ]; [ "h" ]; [ "g"; "h" ] ], aggs ())
-            | 4 -> Join(Embedded right, [ pick keys, "k" ], pick [ Inner; Left; Right; Outer; Semi; Anti ])
-            | 5 -> Window(win (List.item (round % windowFns.Length) windowFns))
-            | 6 ->
+            | GroupBy _ -> GroupBy(pick [ [ "g" ]; [ "h" ]; [ "g"; "h" ] ], aggs ())
+            | Join _ -> Join(Embedded right, [ pick keys, "k" ], pick [ Inner; Left; Right; Outer; Semi; Anti ])
+            | Window _ -> Window(win (List.item (round % windowFns.Length) windowFns))
+            | Pivot _ ->
                 Pivot
                     { Index = [ "g" ]
                       On = "h"
                       Values = pick numeric
                       Agg = Sum }
-            | 7 ->
+            | Unpivot _ ->
                 if draw 2 = 0 then
                     Unpivot([ "g" ], ints)
                 else
                     Unpivot([ "h"; "g" ], [ "x"; "y" ])
-            | 8 -> Transform.sortBy [ for _ in 0 .. draw 2 -> pick all, pick [ Asc; Desc ] ]
-            | 9 -> Distinct
-            | 10 -> Transform.limit (2 + draw 3) (draw 2)
-            | 11 -> Union(Embedded peer)
-            | 12 -> Intersect(Embedded peer)
-            | 13 -> Except(Embedded peer)
-            | 14 ->
+            | Sort _ -> Transform.sortBy [ for _ in 0 .. draw 2 -> pick all, pick [ Asc; Desc ] ]
+            | Distinct -> Distinct
+            | Limit _ -> Transform.limit (2 + draw 3) (draw 2)
+            | Union _ -> Union(Embedded peer)
+            | Intersect _ -> Intersect(Embedded peer)
+            | Except _ -> Except(Embedded peer)
+            | Define _ ->
                 Define
                     { twice with
                         Name = "thrice"
                         Body = Binary(Mul, Arg "v", Lit(Int 3)) }
-            | 15 ->
+            | Fit _ ->
                 Fit
                     { ols (if draw 2 = 0 then [] else [ "g" ]) with
                         Weights = (if draw 2 = 0 then None else Some "w")
@@ -2352,7 +2408,7 @@ module SchemaWalkReadsConformance =
                                   FitOutput.Summary
                                   FitOutput.Fitted
                                   FitOutput.Residuals ] }
-            | 16 ->
+            | Predict _ ->
                 let fit =
                     { ols (if draw 2 = 0 then [] else [ "g" ]) with
                         Weights = (if draw 2 = 0 then None else Some "w")
@@ -2370,17 +2426,17 @@ module SchemaWalkReadsConformance =
                     Predict
                         { PredictSpec.ofTraining fit (Embedded table) with
                             Model = PredictModel.Coefficients(Embedded coefficients) }
-            | 17 ->
+            | KMeans _ ->
                 let f1, f2 = sameFamily ()
 
                 KMeans
                     { KMeansSpec.create
                           [ "f1", Col f1; "f2", Binary(Add, Cast(FloatType, Col f2), Lit(Float 0.5)) ]
                           2
-                          (int64 (seed + v)) with
+                          (int64 (seed + round)) with
                         GroupBy = (if draw 2 = 0 then [] else [ "g" ])
                         Output = pick [ KMeansOutput.Assignments; KMeansOutput.Centres; KMeansOutput.Summary ] }
-            | _ ->
+            | Bootstrap _ ->
                 Bootstrap
                     { BootstrapSpec.create (aggs ()) 3 (int64 seed) with
                         GroupBy = (if draw 2 = 0 then [] else [ "g" ])
@@ -2388,13 +2444,13 @@ module SchemaWalkReadsConformance =
                         Level = Some 0.9
                         Output = pick [ BootstrapOutput.Replicates; BootstrapOutput.Summary ] }
 
-        let verbs = 19
+        let verbs = shapes.Length
 
         for i in 0 .. iterations - 1 do
             let n = 6 + draw 5
             let table = build n (draw 7)
             let peer = build (n - 2) (draw 7)
-            let step = stepOf (i % verbs) (i / verbs) table peer
+            let step = stepOf (List.item (i % verbs) shapes) (i / verbs) table peer
             let pipeline = [ Define twice; step ]
             let eval (t: Table) = DataFrame.evalPipeline pipeline t
             let listed = reads step
@@ -2411,6 +2467,9 @@ module SchemaWalkReadsConformance =
 
                 match step with
                 | Window spec ->
+                    let fn = Incremental.windowFnName spec.Fn
+                    windowsAccepted <- Map.add fn (1 + defaultArg (Map.tryFind fn windowsAccepted) 0) windowsAccepted
+
                     match spec.Fn with
                     | RowNumber
                     | Rank
@@ -2462,33 +2521,6 @@ module SchemaWalkReadsConformance =
                             Some(at (sprintf "without %A it refused '%s', which is not listed" dropped name))
                 | _ -> ()
 
-        // Every verb by its name, so the guard below names a verb the sample never accepted.
-        let verbNames =
-            [ Filter(Lit(Bool true))
-              Project []
-              Derive("d", Lit(Int 0))
-              GroupBy([], [])
-              Join(Ref "r", [], Inner)
-              Window(win RowNumber)
-              Pivot
-                  { Index = []
-                    On = "g"
-                    Values = "a"
-                    Agg = Sum }
-              Unpivot([], [])
-              Sort []
-              Distinct
-              Transform.limit 0 0
-              Union(Ref "r")
-              Intersect(Ref "r")
-              Except(Ref "r")
-              Define twice
-              Fit(ols [])
-              Predict(PredictSpec.ofTraining (ols []) (Ref "r"))
-              KMeans(KMeansSpec.create [] 2 0L)
-              Bootstrap(BootstrapSpec.create [] 1 0L) ]
-            |> List.map Transform.verbName
-
         // Each law's arm is counted by the `step` guard below; its evidence is the arm's count.
         let law = Verdict.covered family "step"
 
@@ -2509,14 +2541,19 @@ module SchemaWalkReadsConformance =
               "step"
               seed
               ([ for v in verbNames -> v, defaultArg (Map.tryFind v accepted) 0 ]
+               @ [ for fn in windowFns ->
+                       let name = Incremental.windowFnName fn
+                       "window " + name, defaultArg (Map.tryFind name windowsAccepted) 0 ]
                @ [ "ranking window over an unread of", rankingOf
                    "expression column dropped", expressionDrops ]) ]
 
     /// The step-reads laws (Phase 739, `D739.1`): `SchemaWalk.readsOf` against the reference
     /// evaluator's unknown-column refusals. Self-contained: each iteration builds an input, a peer and
-    /// one step of the verb its place in a fixed cycle names (every verb of `Transform`, so none is
-    /// missed), with its columns, its join kind, its window function and its fit, prediction,
-    /// clustering or resampling output drawn, and evaluates the step behind a `Define` the step may
+    /// one step of the verb its place in a fixed cycle names (every verb of `Transform`, read off an
+    /// exhaustive match, so none is missed and a new one does not compile until it is generated), with
+    /// its columns, its join kind and its fit, prediction, clustering or resampling output drawn and its
+    /// window function the cycle's round over every one (so a run of 228 iterations, nineteen verbs by
+    /// twelve functions, draws each), and evaluates the step behind a `Define` the step may
     /// call. Only steps the evaluator accepts over the whole input are judged: one it refuses there has
     /// no reads to be right or wrong about. It certifies:
     ///
@@ -2529,7 +2566,7 @@ module SchemaWalkReadsConformance =
     ///    key, a call's argument, a fit's weights).
     ///  - **sound**: over a drawn subset of the input's columns, every unknown-column refusal names a
     ///    listed column.
-    ///  - **not vacuous**: every verb is accepted at least once, a ranking window whose `Of` is no key
-    ///    is reached, and an expression's column is dropped.
+    ///  - **not vacuous**: every verb and every window function is accepted at least once, a ranking
+    ///    window whose `Of` is no key is reached, and an expression's column is dropped.
     let laws (seed: int) (iterations: int) : LawResult list =
         lawsWith SchemaWalk.readsOf seed iterations
