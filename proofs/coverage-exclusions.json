@@ -674,6 +674,15 @@
     },
     {
       "members": [
+        "SchemaWalk.readsOf",
+        "Transform.verbName"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "A step's required input columns and its verb's wire tag (Phase 739, D739.1): `SchemaWalkReadsConformance.laws` certifies the reads against the evaluator's own unknown-column refusals over generated steps of every verb, and the suite holds each verb's name to the tag the codec writes. `proofs/Relational.fst` models those refusals arm by arm (`sort_unknown_refused` and seven more) but states no reads function over them.",
+      "standIn": "tests/Fuaran.Core.Compute.Tests/SchemaWalkReadsTests.fs"
+    },
+    {
+      "members": [
         "SchemaWalk.exactnessOf",
         "SchemaWalk.hostRoundedDecisionsFrom"
       ],
