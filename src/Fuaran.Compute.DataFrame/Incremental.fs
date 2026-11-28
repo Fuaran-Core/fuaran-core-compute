@@ -1695,32 +1695,9 @@ module Incremental =
 
     // ---- classification (pure, total, no evaluation) ----
 
-    /// The stable verb name of a step — what a `FallBackReason` names, and what a consumer prints.
-    let internal verbName (t: Transform) : string =
-        match t with
-        | Filter _ -> "filter"
-        | Project _ -> "project"
-        | Derive _ -> "derive"
-        | GroupBy _ -> "groupBy"
-        | Join _ -> "join"
-        | Window _ -> "window"
-        | Pivot _ -> "pivot"
-        | Unpivot _ -> "unpivot"
-        | Sort _ -> "sort"
-        | Distinct -> "distinct"
-        | Limit _ -> "limit"
-        | Union _ -> "union"
-        | Intersect _ -> "intersect"
-        | Except _ -> "except"
-        | Define _ -> "define"
-        | Fit _ -> "fit"
-        | Predict _ -> "predict"
-        | KMeans _ -> "kmeans"
-        | Bootstrap _ -> "bootstrap"
-
     /// The stable name of a window function — the spelling `WindowFrameUnbounded` carries (Phase
-    /// 120). These are the canonical wire tags, spelled here for the same reason `verbName` spells
-    /// the verbs: the codec that also knows them is compiled after this module, and a
+    /// 120). These are the canonical wire tags, spelled here for the same reason `Transform.verbName`
+    /// spells the verbs: the codec that also knows them is compiled after this module, and a
     /// `FallBackReason` a consumer prints must not depend on which of the two it happened to reach.
     ///
     /// Retained on the same terms as the reason case it names (`0.19.0`): nothing here constructs
@@ -1810,7 +1787,7 @@ module Incremental =
             if isFirstAggregate then
                 MaintainGroups(keys, aggs |> List.map (fun a -> a.Name))
             else
-                FallBack(AggregateStepRepeated(verbName t))
+                FallBack(AggregateStepRepeated(Transform.verbName t))
         // Phase 207 — a `Limit`, at ANY position, over ANY order the walk produced. There is no
         // predicate here for the reason there is none on `Window`: every step this walk admits
         // preserves the reference's row set and order, so the frame a `Limit` slices is the
@@ -1828,7 +1805,7 @@ module Incremental =
         // Phase 592 — a fit is maintained per group; where it may stand is `plan`'s, which sees the
         // whole pipeline (last, after no aggregate and no window).
         | Fit spec -> MaintainFits spec.GroupBy
-        | other -> FallBack(StepNotRowLocal(verbName other))
+        | other -> FallBack(StepNotRowLocal(Transform.verbName other))
 
     /// Classify a whole pipeline. An empty pipeline is `RowLocal` (the identity is trivially
     /// row-local). The FIRST fall-back reason in step order is the pipeline's reason — reporting

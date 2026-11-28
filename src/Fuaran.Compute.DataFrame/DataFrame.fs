@@ -1232,6 +1232,32 @@ module ColExpr =
 [<RequireQualifiedAccess>]
 module Transform =
 
+    /// The step's verb, as a finding about it names it: the verb's canonical wire tag (`"groupBy"`,
+    /// `"kmeans"`), the spelling the planner's report, the incremental seam's fall-back reasons and a
+    /// consumer's own message all read, so none of them keeps a copy (Phase 739). Total over the closed
+    /// `Transform`: a verb this file admits is named here or the package does not compile.
+    let verbName (t: Transform) : string =
+        match t with
+        | Filter _ -> "filter"
+        | Project _ -> "project"
+        | Derive _ -> "derive"
+        | GroupBy _ -> "groupBy"
+        | Join _ -> "join"
+        | Window _ -> "window"
+        | Pivot _ -> "pivot"
+        | Unpivot _ -> "unpivot"
+        | Sort _ -> "sort"
+        | Distinct -> "distinct"
+        | Limit _ -> "limit"
+        | Union _ -> "union"
+        | Intersect _ -> "intersect"
+        | Except _ -> "except"
+        | Define _ -> "define"
+        | Fit _ -> "fit"
+        | Predict _ -> "predict"
+        | KMeans _ -> "kmeans"
+        | Bootstrap _ -> "bootstrap"
+
     /// The `Param` names a single step references (only `Filter` / `Derive` carry a `ColExpr`; every
     /// other verb contributes none). Occurrence order, with duplicates.
     let internal stepParamNames (t: Transform) : string list =
@@ -5180,28 +5206,6 @@ module DataFrame =
 
             go (Some start) [] pipeline |> List.toArray
 
-        let private verbName (t: Transform) : string =
-            match t with
-            | Filter _ -> "filter"
-            | Project _ -> "project"
-            | Derive _ -> "derive"
-            | GroupBy _ -> "groupBy"
-            | Join _ -> "join"
-            | Window _ -> "window"
-            | Pivot _ -> "pivot"
-            | Unpivot _ -> "unpivot"
-            | Sort _ -> "sort"
-            | Distinct -> "distinct"
-            | Limit _ -> "limit"
-            | Union _ -> "union"
-            | Intersect _ -> "intersect"
-            | Except _ -> "except"
-            | Define _ -> "define"
-            | Fit _ -> "fit"
-            | Predict _ -> "predict"
-            | KMeans _ -> "kmeans"
-            | Bootstrap _ -> "bootstrap"
-
         // ---- reordering: a Filter bubbles ahead of the Sort / Derive it follows ----
 
         /// Why a `Filter` may not move ahead of `prev`, over the schema before `prev`; `None`
@@ -5282,7 +5286,7 @@ module DataFrame =
                                   At = step.WrittenAt
                                   Detail =
                                     "filter moved ahead of the "
-                                    + verbName prev.Step
+                                    + Transform.verbName prev.Step
                                     + " at "
                                     + string prev.WrittenAt }
 
@@ -5383,7 +5387,11 @@ module DataFrame =
                                 kept,
                                 { Class = RewriteClass.PruneColumns
                                   At = wi
-                                  Detail = "dropped " + String.concat ", " dropped + " ahead of the " + verbName t }
+                                  Detail =
+                                    "dropped "
+                                    + String.concat ", " dropped
+                                    + " ahead of the "
+                                    + Transform.verbName t }
                             )
                         | _ -> None
 
@@ -10517,7 +10525,7 @@ module DataFrame =
     /// (`RowNumber` / the three ranks / `NTile`) is computed entirely from the ORDER key, so its
     /// `Of` is unused and an unresolvable name there is not an error (Phase 101 extends the
     /// pre-existing `RowNumber`/`Rank` carve-out to the ranking family it grew into).
-    let private windowReadsOf (fn: WindowFn) : bool =
+    let internal windowReadsOf (fn: WindowFn) : bool =
         match fn with
         | RowNumber
         | Rank
@@ -15021,33 +15029,8 @@ module DataFrame =
 
     let private unionAll (xs: Set<string> list) : Set<string> = (Set.empty, xs) ||> List.fold Set.union
 
-    /// The source columns a `ColExpr` references.
-    let rec private exprCols (e: ColExpr) : Set<string> =
-        match e with
-        | Col n -> Set.singleton n
-        | Lit _ -> Set.empty
-        // A `Param` references the evaluation env, not a source column (Phase 77) — no column dep.
-        | Param _ -> Set.empty
-        | Binary(_, a, b) -> Set.union (exprCols a) (exprCols b)
-        | Not x -> exprCols x
-        | Coalesce xs -> unionAll (xs |> List.map exprCols)
-        | Case(cases, els) ->
-            unionAll (
-                exprCols els
-                :: (cases |> List.collect (fun (w, t) -> [ exprCols w; exprCols t ]))
-            )
-        | Cast(_, x) -> exprCols x
-        | ApplyFn(_, xs) -> unionAll (xs |> List.map exprCols)
-        | InList(x, items) -> unionAll ((x :: items) |> List.map exprCols)
-        | IsNull x -> exprCols x
-        | InParam(x, _) -> exprCols x
-        | Now _ -> Set.empty
-        | Quotient(a, b, _) -> Set.union (exprCols a) (exprCols b)
-        | Rounded(x, _) -> exprCols x
-        | Convert(x, _) -> exprCols x
-        | Interpolate(x, _, _, _) -> exprCols x
-        | Call(_, xs) -> unionAll (xs |> List.map exprCols)
-        | Arg _ -> Set.empty
+    /// The source columns a `ColExpr` references: the planner's walk, as a set.
+    let private exprCols (e: ColExpr) : Set<string> = Set.ofList (Planner.exprCols e)
 
     /// The source columns a single step references — an over-approximation is safe (it only makes the
     /// incremental check more conservative, never less). A right-hand `Join`/`Union` source is a
@@ -16064,6 +16047,60 @@ module SchemaWalk =
     /// unresolved name); a caller that CAN declare them uses `ofPipelineFrom` with `ofMap`.
     let ofPipeline (schema: Schema) (pipeline: Transform list) : SchemaKnowledge =
         ofPipelineFrom noSources (ofSchema schema) pipeline
+
+    /// The input columns a step REQUIRES (Phase 739, `D739.1`): exactly the names whose absence from
+    /// its input the evaluator refuses as `EvalError.UnknownColumn`, distinct, in the order the step
+    /// names them. `ofTransform` says what a step answers; this says what it reads, so a consumer that
+    /// checks a pipeline before running it holds each step's reads against the knowledge before that
+    /// step and keeps no per-verb copy of either.
+    ///
+    /// - A column of an EXPRESSION (a filter's predicate, a derive's, a fit's or a prediction's terms
+    ///   and offset, a clustering's features) is required although the evaluator refuses it only where
+    ///   an evaluation reaches it (`ResolvedExpr`): over no rows, in an untaken `Case` branch or behind
+    ///   a `Coalesce` that stopped early it is not read. Which branch is reached is the data's, and a
+    ///   static reader holds none.
+    /// - A `Sort` key and a `Window` partition and order key are refused by name (`unknownKey`, D21 and
+    ///   D26), and are required; a key held in a `Slot.Param` is named only once it is bound
+    ///   (`Transform.substitute`), so the step as written requires nothing of it. A ranking window
+    ///   function (`RowNumber`, the three ranks, `NTile`) never reads its `Of`.
+    /// - A step's other table (a join's right source, a set operation's peer, a prediction's model) is
+    ///   not its input: its columns are that source's. A set operation requires its input's column
+    ///   NAMES to equal its peer's, which is a refusal of its own (`JoinError`) and not a read.
+    ///
+    /// Total over the closed `Transform` with no catch-all, so a verb this file admits is answered here
+    /// or the package does not compile.
+    let readsOf (step: Transform) : string list =
+        let exprs = List.collect DataFrame.Planner.exprCols
+
+        let reads =
+            match step with
+            | Filter p -> exprs [ p ]
+            | Derive(_, e) -> exprs [ e ]
+            | Project pairs -> pairs |> List.map fst
+            | GroupBy(keys, aggs) -> keys @ (aggs |> List.map _.Of)
+            | Join(_, on, _) -> on |> List.map fst
+            | Window spec ->
+                (if DataFrame.windowReadsOf spec.Fn then [ spec.Of ] else [])
+                @ spec.PartitionBy
+                @ (spec.OrderBy |> List.map fst)
+            | Pivot spec -> spec.Index @ [ spec.On; spec.Values ]
+            | Unpivot(idVars, valueVars) -> idVars @ valueVars
+            | Sort by -> by |> List.choose (fst >> Slot.tryLit)
+            | Fit spec ->
+                (spec.Response :: spec.GroupBy)
+                @ Option.toList spec.Weights
+                @ exprs (FitSpec.exprs spec)
+            | Predict spec -> spec.Fit.GroupBy @ exprs (FitSpec.exprs spec.Fit)
+            | KMeans spec -> spec.GroupBy @ exprs (KMeansSpec.exprs spec)
+            | Bootstrap spec -> spec.GroupBy @ Option.toList spec.Cluster @ (spec.Aggregates |> List.map _.Of)
+            | Distinct
+            | Limit _
+            | Union _
+            | Intersect _
+            | Except _
+            | Define _ -> []
+
+        List.distinct reads
 
     // ---- Phase 557 (D43 choice (c)): the discrete decisions a host-rounded value reaches ----
 

@@ -69,6 +69,8 @@ let private runs =
                    200)
            run "Conformance.paramLaws" 200 (Conformance.paramLaws 7714 200)
            run "Conformance.schemaWalkLaws" 300 (Conformance.schemaWalkLaws 1121 300)
+           // Phase 739 - the step reads, at the size their own suite runs them.
+           run "SchemaWalkReadsConformance.laws" 190 (SchemaWalkReadsConformance.laws 7390 190)
            run "Conformance.nowLaws" 150 (Conformance.nowLaws 1250 150)
            run "Conformance.slotParamLaws" 120 (Conformance.slotParamLaws 12500 120)
            // Phase 269 — the planner held to the reference as written.

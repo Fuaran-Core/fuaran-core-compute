@@ -424,6 +424,7 @@ method Fuaran.Compute.SchemaWalk.ofPipelineFrom(Microsoft.FSharp.Core.FSharpFunc
 method Fuaran.Compute.SchemaWalk.ofSchema(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>) : Fuaran.Compute.SchemaKnowledge
 method Fuaran.Compute.SchemaWalk.ofSource(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>>, Fuaran.Core.DataSource) : Fuaran.Compute.SchemaKnowledge
 method Fuaran.Compute.SchemaWalk.ofTransform(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>>, Fuaran.Compute.SchemaKnowledge, Fuaran.Compute.Transform) : Fuaran.Compute.SchemaKnowledge
+method Fuaran.Compute.SchemaWalk.readsOf(Fuaran.Compute.Transform) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 method Fuaran.Compute.SchemaWalk.reason(Fuaran.Compute.SchemaKnowledge) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 method Fuaran.Compute.SchemaWalk.typeOf(System.String, Fuaran.Compute.SchemaKnowledge) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ColumnType>
 method Fuaran.Compute.SchemaWalk.unitOf(System.String, Fuaran.Compute.SchemaKnowledge) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>
@@ -471,6 +472,7 @@ method Fuaran.Compute.TransformModule.substitute(Microsoft.FSharp.Collections.FS
 method Fuaran.Compute.TransformModule.substituteListParams(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Cell>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>
 method Fuaran.Compute.TransformModule.substituteNow(Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Compute.NowGrain, Fuaran.Core.Cell>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>
 method Fuaran.Compute.TransformModule.usesNow(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : System.Boolean
+method Fuaran.Compute.TransformModule.verbName(Fuaran.Compute.Transform) : System.String
 method Fuaran.Compute.WorkerPool.isActive() : System.Boolean
 method Fuaran.Compute.WorkerPool.optIn(Microsoft.FSharp.Core.FSharpFunc`2<Microsoft.FSharp.Core.Unit, Fuaran.Compute.MorselWorker>, System.Int32) : System.Boolean
 method Fuaran.Compute.WorkerPool.optOut() : System.Void

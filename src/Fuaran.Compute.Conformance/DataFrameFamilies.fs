@@ -60,6 +60,11 @@ module DataFrameFamilies =
               "an op the table refuses and a pipeline that does not evaluate are only skipped"
           r "Conformance.paramLaws" Built "one paramsOf member is dropped each iteration and must refuse UnboundParam"
           r "Conformance.schemaWalkLaws" NoRefusal "an evaluator rejection is skipped"
+          // Phase 739 - the unknown-column refusal is built for every listed column of every accepted step.
+          r
+              "SchemaWalkReadsConformance.laws"
+              Built
+              "each column readsOf lists is dropped alone from every input the step evaluates over and must refuse UnknownColumn naming it, beside the listed columns alone and a drawn subset"
           r "Conformance.nowLaws" Built "the unpinned clock must refuse UnpinnedClock, built each iteration"
           r "Conformance.slotParamLaws" Built "the unbound and mistyped slots are built each iteration"
           r
@@ -114,6 +119,9 @@ module DataFrameFamilies =
               [ "invert's refusal population (delegates to columnarOpLawsWith)"
                 "decimal cell" ]
           "Conformance.schemaWalkLaws", Guarded [ "derivation verdict (its own parity vacuity guard)"; "decimal step" ]
+          // Phase 739 - a draw that never accepts a verb, never reaches a ranking window over an unread
+          // `Of` or never drops an expression's column certifies the reads over less than it says.
+          "SchemaWalkReadsConformance.laws", Guarded [ "step" ]
           // Phase 338 — a draw that reached no decided derive, no cells-decided one, no all-null
           // decided column or no refusal certifies the typing rule over less than it says.
           "DeriveTypingConformance.laws", Guarded [ "typing" ]
@@ -203,6 +211,8 @@ module DataFrameFamilies =
           c "incrementalLawsWith" [ Takes.StreamGen ] optIn []
           c "paramLaws" none optIn []
           c "schemaWalkLaws" none optIn []
+          // Phase 739 - the step reads, in their own module.
+          f "SchemaWalkReadsConformance" "laws" none optIn []
           c "nowLaws" none optIn []
           c "slotParamLaws" none optIn []
           // Phase 269 — the planner held to the reference as written.

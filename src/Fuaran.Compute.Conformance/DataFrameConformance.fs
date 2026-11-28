@@ -2169,3 +2169,367 @@ module DataFrameConformance =
           SampleAdequacy.reached "Conformance.plannerLaws" "declined reorder" seed [ "declined", declined ]
           SampleAdequacy.reached "Conformance.plannerLaws" "refused pipeline" seed [ "refused", refused ]
           SampleAdequacy.reached "Conformance.plannerLaws" "decimal sample" seed [ "decimal", decimals ] ]
+
+/// The step-reads laws (Phase 739, `D739.1`): `SchemaWalk.readsOf` held to the evaluator's own
+/// unknown-column refusals. A module of its own rather than a member of `DataFrameConformance`: it
+/// has no pre-split spelling to forward.
+module SchemaWalkReadsConformance =
+
+    /// The family over a reads function: `SchemaWalk.readsOf` for the shipped run, and a wrong port
+    /// for the suite's go-red (Phase 739). Internal: a consumer reads the reads off `SchemaWalk`, and
+    /// this exists so the suite can show a port that differs from it failing.
+    let internal lawsWith (reads: Transform -> string list) (seed: int) (iterations: int) : LawResult list =
+        let family = "SchemaWalkReadsConformance.laws"
+        let mutable rng = ConfRng.ofSeed seed
+        let mutable necessary = None
+        let mutable sufficient = None
+        let mutable soundRefusal = None
+        let mutable drops = 0
+        let mutable restricted = 0
+        let mutable subsets = 0
+        let mutable rankingOf = 0
+        let mutable expressionDrops = 0
+        let mutable accepted: Map<string, int> = Map.empty
+
+        let draw (n: int) : int =
+            let k, r = ConfRng.intBelow n rng
+            rng <- r
+            k
+
+        let pick (xs: 'T list) : 'T = List.item (draw (List.length xs)) xs
+
+        let col name ty cells : Column = KitColumn.create name ty cells
+
+        // The input: two int columns, three float ones (`w` a positive weight), two string keys, and
+        // `z`, which no drawn step reads. No cell is null, so a clustering's features and a fit's
+        // design are admitted.
+        let build (n: int) (offset: int) : Table =
+            let ints f = [ for i in 0 .. n - 1 -> Int(f i) ]
+            let floats f = [ for i in 0 .. n - 1 -> Float(f i) ]
+
+            let strs (vs: string list) =
+                [ for i in 0 .. n - 1 -> Str(List.item (i % vs.Length) vs) ]
+
+            let schema =
+                [ Field.create "a" IntType
+                  Field.create "b" IntType
+                  Field.create "x" FloatType
+                  Field.create "y" FloatType
+                  Field.create "w" FloatType
+                  Field.create "g" StringType
+                  Field.create "h" StringType
+                  Field.create "z" IntType ]
+
+            { Schema = schema
+              Columns =
+                [ col "a" IntType (ints (fun i -> (i * 3 + offset) % 7 + 1))
+                  col "b" IntType (ints (fun i -> (i * 5 + offset) % 11 - 4))
+                  col "x" FloatType (floats (fun i -> float i * 0.5 + float offset * 0.25))
+                  col "y" FloatType (floats (fun i -> float i * 1.5 + float ((i * 7 + offset) % 5) * 0.125 + 1.0))
+                  col "w" FloatType (floats (fun i -> 1.0 + float ((i + offset) % 3)))
+                  col "g" StringType (strs [ "p"; "q" ])
+                  col "h" StringType (strs [ "u"; "v"; "t" ])
+                  col "z" IntType (ints id) ] }
+
+        let without (names: Set<string>) (t: Table) : Table =
+            { Schema = t.Schema |> List.filter (fun f -> not (names.Contains f.Name))
+              Columns = t.Columns |> List.filter (fun c -> not (names.Contains c.Name)) }
+
+        let keeping (names: Set<string>) (t: Table) : Table =
+            without (t.Schema |> List.map _.Name |> List.filter (names.Contains >> not) |> Set.ofList) t
+
+        let ints = [ "a"; "b" ]
+        let floats = [ "x"; "y"; "w" ]
+        let numeric = ints @ floats
+        let keys = [ "g"; "h" ]
+        let all = numeric @ keys
+
+        // A function of the pipeline, so a step can call it: its body reads its parameter, never a
+        // column, and a call reads what its arguments read.
+        let twice: FnDef =
+            { Name = "twice"
+              Params = [ { Name = "v"; Default = None } ]
+              Body = Binary(Mul, Arg "v", Lit(Int 2)) }
+
+        // Two columns of one numeric family, so an arithmetic over them is admitted.
+        let sameFamily () =
+            let pool = if draw 2 = 0 then ints else floats
+            pick pool, pick pool
+
+        let ols (groupBy: string list) : FitSpec =
+            { FitSpec.ols "y" [ "x", Col "x" ] with
+                GroupBy = groupBy }
+
+        // `Of` is never a key, so a ranking function's is a column only `Of` names.
+        let win (fn: WindowFn) : WindowSpec =
+            { PartitionBy = (if draw 2 = 0 then [] else [ pick keys ])
+              OrderBy = [ pick [ "a"; "x" ], Asc ]
+              Fn = fn
+              Of = pick [ "b"; "y"; "w" ]
+              As = "win" }
+
+        let aggs () : Agg list =
+            [ { Name = "s"
+                Fn = Sum
+                Of = pick numeric }
+              { Name = "n"
+                Fn = Count
+                Of = pick all } ]
+
+        let windowFns =
+            [ RowNumber
+              Rank
+              DenseRank
+              CompetitionRank
+              NTile 2
+              Lag
+              Lead
+              CumulSum
+              RollingMean
+              CumulMax
+              CumulMin
+              RollingSum ]
+
+        let right: Table =
+            { Schema = [ Field.create "k" StringType; Field.create "r" FloatType ]
+              Columns =
+                [ col "k" StringType [ Str "p"; Str "q"; Str "u" ]
+                  col "r" FloatType [ Float 1.0; Float 2.0; Float 3.0 ] ] }
+
+        // One step of verb `v`, its columns drawn. The verb is the iteration's place in a fixed cycle
+        // over every verb, so none can be missed, and a window's function is the cycle's `round`
+        // over the functions, the five ranking ones first; a model or a peer is built from the
+        // input's rows.
+        let stepOf (v: int) (round: int) (table: Table) (peer: Table) : Transform =
+            match v with
+            | 0 ->
+                let l, r = sameFamily ()
+                Filter(Binary(Ge, Binary(Add, Col l, Col r), Col(pick (if List.contains l ints then ints else floats))))
+            | 1 ->
+                let cols = all |> List.filter (fun _ -> draw 2 = 0)
+                let cols = if cols.IsEmpty then [ pick all ] else cols
+                Project(cols |> List.map (fun c -> c, "o_" + c))
+            | 2 ->
+                let l, r = sameFamily ()
+
+                if draw 2 = 0 then
+                    Derive("d", Binary(Mul, Col l, Col r))
+                else
+                    Derive("d", Call("twice", [ Binary(Sub, Col l, Col r) ]))
+            | 3 -> GroupBy(pick [ [ "g" ]; [ "h" ]; [ "g"; "h" ] ], aggs ())
+            | 4 -> Join(Embedded right, [ pick keys, "k" ], pick [ Inner; Left; Right; Outer; Semi; Anti ])
+            | 5 -> Window(win (List.item (round % windowFns.Length) windowFns))
+            | 6 ->
+                Pivot
+                    { Index = [ "g" ]
+                      On = "h"
+                      Values = pick numeric
+                      Agg = Sum }
+            | 7 ->
+                if draw 2 = 0 then
+                    Unpivot([ "g" ], ints)
+                else
+                    Unpivot([ "h"; "g" ], [ "x"; "y" ])
+            | 8 -> Transform.sortBy [ for _ in 0 .. draw 2 -> pick all, pick [ Asc; Desc ] ]
+            | 9 -> Distinct
+            | 10 -> Transform.limit (2 + draw 3) (draw 2)
+            | 11 -> Union(Embedded peer)
+            | 12 -> Intersect(Embedded peer)
+            | 13 -> Except(Embedded peer)
+            | 14 ->
+                Define
+                    { twice with
+                        Name = "thrice"
+                        Body = Binary(Mul, Arg "v", Lit(Int 3)) }
+            | 15 ->
+                Fit
+                    { ols (if draw 2 = 0 then [] else [ "g" ]) with
+                        Weights = (if draw 2 = 0 then None else Some "w")
+                        Offset = (if draw 2 = 0 then None else Some(Col "b"))
+                        Output =
+                            pick
+                                [ FitOutput.Coefficients
+                                  FitOutput.Summary
+                                  FitOutput.Fitted
+                                  FitOutput.Residuals ] }
+            | 16 ->
+                let fit =
+                    { ols (if draw 2 = 0 then [] else [ "g" ]) with
+                        Weights = (if draw 2 = 0 then None else Some "w")
+                        Offset = (if draw 2 = 0 then None else Some(Col "b")) }
+
+                if draw 2 = 0 then
+                    Predict(PredictSpec.ofTraining fit (Embedded table))
+                else
+                    // A coefficient table of the fit's own schema, computed from the same rows.
+                    let coefficients =
+                        match DataFrame.evalPipeline [ Fit fit ] table with
+                        | Ok t -> t
+                        | Error _ -> table
+
+                    Predict
+                        { PredictSpec.ofTraining fit (Embedded table) with
+                            Model = PredictModel.Coefficients(Embedded coefficients) }
+            | 17 ->
+                let f1, f2 = sameFamily ()
+
+                KMeans
+                    { KMeansSpec.create
+                          [ "f1", Col f1; "f2", Binary(Add, Cast(FloatType, Col f2), Lit(Float 0.5)) ]
+                          2
+                          (int64 (seed + v)) with
+                        GroupBy = (if draw 2 = 0 then [] else [ "g" ])
+                        Output = pick [ KMeansOutput.Assignments; KMeansOutput.Centres; KMeansOutput.Summary ] }
+            | _ ->
+                Bootstrap
+                    { BootstrapSpec.create (aggs ()) 3 (int64 seed) with
+                        GroupBy = (if draw 2 = 0 then [] else [ "g" ])
+                        Cluster = (if draw 2 = 0 then None else Some "h")
+                        Level = Some 0.9
+                        Output = pick [ BootstrapOutput.Replicates; BootstrapOutput.Summary ] }
+
+        let verbs = 19
+
+        for i in 0 .. iterations - 1 do
+            let n = 6 + draw 5
+            let table = build n (draw 7)
+            let peer = build (n - 2) (draw 7)
+            let step = stepOf (i % verbs) (i / verbs) table peer
+            let pipeline = [ Define twice; step ]
+            let eval (t: Table) = DataFrame.evalPipeline pipeline t
+            let listed = reads step
+            let names = table.Schema |> List.map _.Name
+
+            let at (what: string) =
+                sprintf "seed=%d iter=%d: %A - %s" seed i step what
+
+            match eval table with
+            | Error _ -> () // a step the evaluator refuses over its whole input reads nothing to judge
+            | Ok _ ->
+                let verb = Transform.verbName step
+                accepted <- Map.add verb (1 + defaultArg (Map.tryFind verb accepted) 0) accepted
+
+                match step with
+                | Window spec ->
+                    match spec.Fn with
+                    | RowNumber
+                    | Rank
+                    | DenseRank
+                    | CompetitionRank
+                    | NTile _ -> rankingOf <- rankingOf + 1
+                    | _ -> ()
+                | _ -> ()
+
+                // Each listed column, dropped alone, is refused by name: the evaluator requires it.
+                for c in listed do
+                    drops <- drops + 1
+
+                    match step with
+                    | Filter _
+                    | Derive _
+                    | KMeans _ -> expressionDrops <- expressionDrops + 1
+                    | _ -> ()
+
+                    if not (List.contains c names) then
+                        if necessary.IsNone then
+                            necessary <- Some(at (sprintf "'%s' is listed, and the input does not carry it" c))
+                    else
+                        match eval (without (Set.singleton c) table) with
+                        | Error(EvalError.UnknownColumn(name, _)) when name = c -> ()
+                        | other ->
+                            if necessary.IsNone then
+                                necessary <- Some(at (sprintf "without '%s' it answered %A" c other))
+
+                // The listed columns are enough: nothing is refused as unknown. They are kept beside
+                // `z`, which no step reads, so the input keeps its rows and every expression is reached
+                // even where nothing is listed.
+                restricted <- restricted + 1
+
+                match eval (keeping (Set.add "z" (Set.ofList listed)) table) with
+                | Error(EvalError.UnknownColumn(name, _)) ->
+                    if sufficient.IsNone then
+                        sufficient <- Some(at (sprintf "over only %A it refused '%s' as unknown" listed name))
+                | _ -> ()
+
+                // Over any subset of the columns, an unknown-column refusal names a listed column.
+                let dropped = names |> List.filter (fun _ -> draw 2 = 0) |> Set.ofList
+                subsets <- subsets + 1
+
+                match eval (without dropped table) with
+                | Error(EvalError.UnknownColumn(name, _)) when not (List.contains name listed) ->
+                    if soundRefusal.IsNone then
+                        soundRefusal <-
+                            Some(at (sprintf "without %A it refused '%s', which is not listed" dropped name))
+                | _ -> ()
+
+        // Every verb by its name, so the guard below names a verb the sample never accepted.
+        let verbNames =
+            [ Filter(Lit(Bool true))
+              Project []
+              Derive("d", Lit(Int 0))
+              GroupBy([], [])
+              Join(Ref "r", [], Inner)
+              Window(win RowNumber)
+              Pivot
+                  { Index = []
+                    On = "g"
+                    Values = "a"
+                    Agg = Sum }
+              Unpivot([], [])
+              Sort []
+              Distinct
+              Transform.limit 0 0
+              Union(Ref "r")
+              Intersect(Ref "r")
+              Except(Ref "r")
+              Define twice
+              Fit(ols [])
+              Predict(PredictSpec.ofTraining (ols []) (Ref "r"))
+              KMeans(KMeansSpec.create [] 2 0L)
+              Bootstrap(BootstrapSpec.create [] 1 0L) ]
+            |> List.map Transform.verbName
+
+        // Each law's arm is counted by the `step` guard below; its evidence is the arm's count.
+        let law = Verdict.covered family "step"
+
+        [ law
+              "every column readsOf lists, dropped alone from an input the step evaluates over, is refused by name as unknown"
+              drops
+              necessary
+          law
+              "an input carrying only the columns readsOf lists is never refused for an unknown column"
+              restricted
+              sufficient
+          law
+              "over any subset of the input's columns, an unknown-column refusal names a column readsOf lists"
+              subsets
+              soundRefusal
+          SampleAdequacy.reached
+              family
+              "step"
+              seed
+              ([ for v in verbNames -> v, defaultArg (Map.tryFind v accepted) 0 ]
+               @ [ "ranking window over an unread of", rankingOf
+                   "expression column dropped", expressionDrops ]) ]
+
+    /// The step-reads laws (Phase 739, `D739.1`): `SchemaWalk.readsOf` against the reference
+    /// evaluator's unknown-column refusals. Self-contained: each iteration builds an input, a peer and
+    /// one step of the verb its place in a fixed cycle names (every verb of `Transform`, so none is
+    /// missed), with its columns, its join kind, its window function and its fit, prediction,
+    /// clustering or resampling output drawn, and evaluates the step behind a `Define` the step may
+    /// call. Only steps the evaluator accepts over the whole input are judged: one it refuses there has
+    /// no reads to be right or wrong about. It certifies:
+    ///
+    ///  - **necessary**: every listed column, dropped alone, is refused as `UnknownColumn` naming it,
+    ///    so `readsOf` lists no column the step can do without (a ranking window's `Of`, a join's right
+    ///    key, a set operation's peer). The sample's expressions read every column they name on every
+    ///    row; `D739.1` says why an expression's column is listed although an untaken branch reads none.
+    ///  - **sufficient**: an input carrying only the listed columns is never refused for an unknown
+    ///    column, so `readsOf` misses no column the step reads (a sort key, a window partition or order
+    ///    key, a call's argument, a fit's weights).
+    ///  - **sound**: over a drawn subset of the input's columns, every unknown-column refusal names a
+    ///    listed column.
+    ///  - **not vacuous**: every verb is accepted at least once, a ranking window whose `Of` is no key
+    ///    is reached, and an expression's column is dropped.
+    let laws (seed: int) (iterations: int) : LawResult list =
+        lawsWith SchemaWalk.readsOf seed iterations
