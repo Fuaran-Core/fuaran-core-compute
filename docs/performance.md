@@ -516,7 +516,7 @@ default kernel set plus a preamble; the full evaluation is the clock leg's denom
 
 **The rule.** A declined shape's edit and append ticks are held to `diff + reference evaluation + floor`,
 the reference evaluation on the kernel set the declined refresh runs on, over the same fresh source
-object the tick is handed, both timed in one interleaved window (`pairedBatchedMs`: one call a sample at
+object the tick is handed, both timed in one interleaved window (`pairedBatchedMs`, `pairedReading` since Phase 605: one call a sample at
 this size, the best of 25 rounds each). What remains above that is the refresh's own preamble, which the
 floor bounds. Every other shape keeps `max(1.6 x full, 1.5 x baseline) + floor`; no factor moved.
 
@@ -525,6 +525,17 @@ and reference evaluation on two legs at calibration 6.20 ms; a third leg at 7.67
 read the `pivot` edit cells x1.09 to x1.17 on two attempts and x1.00 on the third, so green under the
 same-cell rule. With the pipeline walk put back, the `inner join` cells at 20,000 and 100,000 rows read
 x1.24 to x1.33 and were red on all three attempts of both cases, where the old ratio arm had passed them.
+
+**Since Phase 605** the rule above is two rules (`D605.1`). What a declined tick does is counted in the main
+suite: the plan's reason, no row keyed by the refresh, and one diff and one reference evaluation's allocation
+(×1.019 to ×1.021; a second reference evaluation ×1.391, red). On the clock the tick is held to 1.1 times its
+diff and reference evaluation plus the floor, because the floor alone, under 1% of the work at 100,000 rows,
+sat below the spread of two timings of that same work and went red under load on unchanged trees. And every
+clock figure in this file read as a ratio (a tick or a refresh against the full evaluation, a declined tick
+against its fall-back) is, from Phase 605 on, the median of per-round ratios from interleaved samples, not the
+ratio of two best-of-five figures read one after the other; the full evaluation's best figure is still the one
+each bound multiplies. The figures in the sections above were read the old way. The measurements are in
+`incremental-evaluation.md`, "The clock leg reads red only for a regression".
 
 ## The x64 tick baselines (Phase 461)
 

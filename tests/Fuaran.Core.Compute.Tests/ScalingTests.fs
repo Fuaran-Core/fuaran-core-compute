@@ -882,51 +882,37 @@ let private appendFrom (big: Table) (nd: CorpusNode) (k: int) (t: Table) : Table
 let private appendTo (nd: CorpusNode) (k: int) (t: Table) : Table =
     appendFrom (nd.Mk(Table.rowCount t + k)) nd k t
 
-/// Best of `runs` BATCHED samples, in ms per call: each sample repeats `f` until it spans at least
-/// 20 ms, so a 1,000-row node whose one call takes a tenth of a millisecond is timed over a window
-/// the clock can resolve rather than over one call's jitter. The ratio is taken within one run, as
-/// every clock figure here is.
-let private batchedMs (runs: int) (f: unit -> unit) : float =
-    f ()
-    f ()
-
-    let sample (calls: int) =
-        let sw = Stopwatch.StartNew()
-
-        for _ in 1..calls do
-            f ()
-
-        sw.Stop()
-        sw.Elapsed.TotalMilliseconds
-
-    let rec calibrate (calls: int) =
-        if calls >= 100_000 || sample calls >= 20.0 then
-            calls
-        else
-            calibrate (calls * 2)
-
-    let calls = calibrate 1
-
-    [ for _ in 1..runs ->
-          System.GC.Collect()
-          System.GC.WaitForPendingFinalizers()
-          sample calls / float calls ]
-    |> List.min
-
-/// Phase 459 — the rounds and the shortest sample of `pairedBatchedMs`.
+/// Phase 459 — the rounds and the shortest sample of `pairedReading` (an odd count of rounds, so the
+/// median is one round's ratio).
 let private pairedRounds = 25
 
 let private pairedSpanMs = 2.0
 
-/// Phase 459 — `batchedMs` for TWO closures timed against each other: one call count for both
-/// (calibrated on the first, so each sample spans at least `pairedSpanMs`), the samples INTERLEAVED,
-/// the order alternating from one round to the next, and the best of `pairedRounds` taken for each.
-/// Two figures read this way share every window the machine passes through, so a load that slows one
-/// slows the other, and their difference is the work one does and the other does not. Short samples
-/// and many rounds rather than `batchedMs`'s five 20 ms samples: a 100,000-row pivot is 15 ms a call,
-/// so a 20 ms sample is two calls and the best of five still moved by 3% between runs, against a floor
-/// of 1%; one call a sample, the best of 25, read within the floor (DECISIONS.md D33).
-let private pairedBatchedMs (f: unit -> unit) (g: unit -> unit) : float * float =
+/// Phase 605 — what `pairedReading` reports for two closures `f` and `g`.
+type private PairReading =
+    {
+        /// The pair estimator: the MEDIAN, over the rounds, of `f`'s sample over `g`'s sample in the
+        /// same round. Every ratio claim in the clock leg is judged by it.
+        Ratio: float
+        /// The best (minimum) per-call figure of each side, the `bestMs` reading, printed beside it.
+        FBestMs: float
+        GBestMs: float
+    }
+
+/// Phase 459, Phase 605 — two closures timed against each other in BATCHED samples (each sample
+/// repeats a closure until it spans at least `pairedSpanMs`, so a 1,000-row node whose one call takes
+/// a hundredth of a millisecond is timed over a window the clock can resolve): one call count for
+/// both (calibrated on the first), the samples INTERLEAVED, the order alternating from one round to
+/// the next (fg, gf, fg, ...), a full collection before every sample.
+///
+/// Phase 459 took the best of `pairedRounds` of each side. Phase 605 judges a ratio by the median of
+/// the per-round ratios instead: the two samples of one round are what share one machine state, while
+/// the best of each side is two minima that may come from different rounds, so a load that lifts every
+/// `f` sample but spares one `g` sample still moves it. The median discards the rounds a preemption
+/// split. The collection before every sample is load-bearing, measured: with one collection per
+/// four samples (f g g f, then g f f g) a declined 20,000-row pivot read x1.4 to x1.8 of the same work,
+/// each sample paying for its neighbour's garbage, and x1.00 to x1.02 with one per sample.
+let private pairedReading (f: unit -> unit) (g: unit -> unit) : PairReading =
     f ()
     g ()
     f ()
@@ -962,7 +948,15 @@ let private pairedBatchedMs (f: unit -> unit) (g: unit -> unit) : float * float 
         System.GC.WaitForPendingFinalizers()
         secondOut.Add(sample second calls / float calls)
 
-    Seq.min fs, Seq.min gs
+    let ratios = Seq.map2 (/) fs gs |> Seq.sort |> Array.ofSeq
+
+    { Ratio = ratios[ratios.Length / 2]
+      FBestMs = Seq.min fs
+      GBestMs = Seq.min gs }
+
+/// Phase 605 — the GC collections `pairedReading` forces itself (one before every sample), so a caller
+/// counting the generation-2 collections a measurement drew can subtract them.
+let private pairedForcedCollections = 2 * pairedRounds
 
 // ---------------------------------------------------------------------------
 //  Phase 282 — the clock leg.
@@ -1014,7 +1008,7 @@ let private clockAttempts = 3
 /// at exactly the rate the core it is scheduled on retires dependent integer work, and it allocates
 /// and touches no memory at all — it cannot move the collector the cases are timed against. One run
 /// is a fixed 2^22 steps (about 6 ms on the reference machine); a READING is the best of nine runs,
-/// the same minimum-of-runs estimator `bestMs` and `batchedMs` use, so a reading moves with
+/// the same minimum-of-runs estimator `bestMs` uses, so a reading moves with
 /// sustained load and not with one preemption.
 ///
 /// A memory walk was measured and REJECTED (doc, "The clock leg knows when the machine is busy"):
@@ -1180,7 +1174,13 @@ let private tickBaselineAllowanceMs (kind: string) (node: string) (rows: int) : 
 /// seam accepts alike (Phase 448 retired the named exceptions, DECISIONS.md D27; a declined shape is
 /// `judgeDeclinedTick`'s, Phase 459). Answers the failure line for a red cell, `None`
 /// for a green one.
-let private judgeCorpusTick (kind: string) (node: string) (rows: int) (tickMs: float) (fullMs: float) : string option =
+///
+/// Phase 605 — `reading` is the tick (`f`) against the full evaluation (`g`) from `pairedReading`: the
+/// full evaluation is its best figure and the tick is the pair estimator times it, so the condition and
+/// every factor in it are as they were, and only the estimator moved.
+let private judgeCorpusTick (kind: string) (node: string) (rows: int) (reading: PairReading) : string option =
+    let fullMs = reading.GBestMs
+    let tickMs = reading.Ratio * fullMs
     let floorMs = tickFloorMs ()
     let ratioMs = tickBound * fullMs
 
@@ -1196,13 +1196,14 @@ let private judgeCorpusTick (kind: string) (node: string) (rows: int) (tickMs: f
             Some why
 
     printfn
-        "  [%s tick] %-26s @ %6d: tick %8.3f ms vs full %8.3f ms (x%.2f; allowed %s + floor %.3f ms)"
+        "  [%s tick] %-26s @ %6d: tick %8.3f ms vs full %8.3f ms (x%.2f pair median, best tick %.3f ms; allowed %s + floor %.3f ms)"
         (if kind = "edit" then "corpus" else kind)
         node
         rows
         tickMs
         fullMs
-        (tickMs / fullMs)
+        reading.Ratio
+        reading.FBestMs
         shown
         floorMs
 
@@ -1225,42 +1226,53 @@ let private judgeCorpusTick (kind: string) (node: string) (rows: int) (tickMs: f
     else
         None
 
-/// Phase 459 (operator ruling 2026-10-14, DECISIONS.md D33) — the condition for one corpus cell of a
-/// shape the seam DECLINES (`refreshDeclinedShapes`): `tick <= declined + floor`, `declined` what a
-/// declined refresh is, the diff followed by the reference evaluation the refresh falls back to
+/// Phase 605 — the overhead a declined tick may add to its diff and reference evaluation on the clock,
+/// as a fraction of them: the quiet spread of the same-work comparison, measured (docs/incremental-
+/// evaluation.md, "The clock leg reads red only for a regression"). What a declined tick DOES is a
+/// count, in the main suite ("a declined tick does the work its decline names, and no more"); this is
+/// what is left on the clock, an overhead the decline itself adds that no count sees (Phase 459's
+/// pipeline walk was one: x1.24 to x1.33).
+let private declinedOverheadBound = 0.10
+
+/// Phase 459 (operator ruling 2026-10-14, DECISIONS.md D33), Phase 605 — the condition for one corpus
+/// cell of a shape the seam DECLINES (`refreshDeclinedShapes`). `declined` is what a declined refresh
+/// is, the diff followed by the reference evaluation the refresh falls back to
 /// (`DataFrame.evalPreparedCounted`, the kernel set the refresh runs on, over the same fresh source the
-/// tick is handed), timed beside the tick in one interleaved window (`pairedBatchedMs`). A declined tick
+/// tick is handed), timed beside the tick in one interleaved window (`pairedReading`). A declined tick
 /// cannot be cheaper than recomputing, by design, so `tickBound` (maintaining no dearer than 1.6
-/// recomputations) is not its claim; what it can be is dearer than the fall-back it reports, and that
-/// excess, the refresh's own preamble, is what this holds to the per-call floor. Answers the failure
-/// line for a red cell, `None` for a green one.
-let private judgeDeclinedTick
-    (kind: string)
-    (node: string)
-    (rows: int)
-    (tickMs: float)
-    (declinedMs: float)
-    : string option =
+/// recomputations) is not its claim. Phase 459 held the tick to `declined + floor`, which compared two
+/// timings of one piece of work against a margin under 1% at 100,000 rows, below their run-to-run
+/// spread; Phase 605 states the claim as the overhead it is: the pair estimator at most
+/// `1 + declinedOverheadBound`, plus the floor for the cells too short for a ratio to mean anything.
+/// Answers the failure line for a red cell, `None` for a green one.
+let private judgeDeclinedTick (kind: string) (node: string) (rows: int) (reading: PairReading) : string option =
+    let declinedMs = reading.GBestMs
+    let tickMs = reading.Ratio * declinedMs
     let floorMs = tickFloorMs ()
+    let allowedMs = (1.0 + declinedOverheadBound) * declinedMs + floorMs
 
     printfn
-        "  [%s tick] %-26s @ %6d: tick %8.3f ms vs diff + reference %8.3f ms (x%.2f; declined by the seam: allowed diff + reference + floor %.3f ms)"
+        "  [%s tick] %-26s @ %6d: tick %8.3f ms vs diff + reference %8.3f ms (x%.2f pair median, best tick %.3f ms; declined by the seam: allowed x%.2f diff + reference + floor %.3f ms)"
         (if kind = "edit" then "corpus" else kind)
         node
         rows
         tickMs
         declinedMs
-        (tickMs / declinedMs)
+        reading.Ratio
+        reading.FBestMs
+        (1.0 + declinedOverheadBound)
         floorMs
 
-    if tickMs > declinedMs + floorMs then
+    if tickMs > allowedMs then
         Some(
             sprintf
-                "%s %s @ %d: a declined tick cost %.3f ms against the %.3f ms its diff and reference evaluation cost + %.3f ms floor"
+                "%s %s @ %d: a declined tick cost %.3f ms (x%.2f) against x%.2f the %.3f ms its diff and reference evaluation cost + %.3f ms floor"
                 kind
                 node
                 rows
                 tickMs
+                reading.Ratio
+                (1.0 + declinedOverheadBound)
                 declinedMs
                 floorMs
         )
@@ -1313,12 +1325,16 @@ let private judgeCorpusCell
             |> ok
             |> ignore
 
-        let tickMs, declinedMs = pairedBatchedMs tick declined
-        judgeDeclinedTick kind nd.Name rows tickMs declinedMs
+        judgeDeclinedTick kind nd.Name rows (pairedReading tick declined)
     else
-        let fullMs = batchedMs 5 (fun () -> fullAtOneThread nd.Env p after |> ok |> ignore)
-        let tickMs = batchedMs 5 tick
-        judgeCorpusTick kind nd.Name rows tickMs fullMs
+        // Phase 605 — the tick and the full evaluation in interleaved pairs, as the declined shapes
+        // were already measured: each side read in its own five-sample window let a load that arrived
+        // between the two move the ratio while every calibration reading stayed flat.
+        judgeCorpusTick
+            kind
+            nd.Name
+            rows
+            (pairedReading tick (fun () -> fullAtOneThread nd.Env p after |> ok |> ignore))
 
 /// Raised by a clock case that stayed saturated past its budget: NOT an assertion failure, so it is
 /// never read as a timing red, and the entry point turns it into the leg's distinct exit code.
@@ -1402,9 +1418,10 @@ let private clockCase (name: string) (body: unit -> unit) : Test =
                     | Error _ -> "red"
 
                 printfn
-                    "  [clock] %s: window SATURATED, discarded (it read %s; not counted) - calibration [%s] ms against baseline %.3f ms, k %.2f"
+                    "  [clock] %s: window SATURATED, discarded (it read %s; not counted; %.1f s) - calibration [%s] ms against baseline %.3f ms, k %.2f"
                     name
                     said
+                    started.Elapsed.TotalSeconds
                     shown
                     b
                     Calibration.k
@@ -1434,7 +1451,13 @@ let private clockCase (name: string) (body: unit -> unit) : Test =
                 window counted discarded reds
             else
                 let counted = counted + 1
-                printfn "  [clock] %s: window counted - calibration [%s] ms against baseline %.3f ms" name shown b
+
+                printfn
+                    "  [clock] %s: window counted (%.1f s) - calibration [%s] ms against baseline %.3f ms"
+                    name
+                    started.Elapsed.TotalSeconds
+                    shown
+                    b
 
                 let cells =
                     match result with
@@ -1535,12 +1558,22 @@ let clockTests =
                   let refreshed = ok (Incremental.refreshOn idw p state delta after)
                   Expect.equal (Ok(Incremental.result refreshed)) (DataFrame.evalPipeline p after) "refresh = reference"
 
-                  let refreshMs =
-                      bestMs 5 (fun () -> Incremental.refreshOn idw p state delta after |> ok |> ignore)
+                  // Phase 605 — the pair estimator (`pairedReading`).
+                  let reading =
+                      pairedReading (fun () -> Incremental.refreshOn idw p state delta after |> ok |> ignore) (fun () ->
+                          DataFrame.evalPipeline p after |> ok |> ignore)
 
-                  let fullMs = bestMs 5 (fun () -> DataFrame.evalPipeline p after |> ok |> ignore)
+                  let fullMs = reading.GBestMs
+                  let refreshMs = reading.Ratio * fullMs
 
-                  printfn "  [scaling] %-28s refresh %7.2f ms vs full %7.2f ms @ %d" label refreshMs fullMs large
+                  printfn
+                      "  [scaling] %-28s refresh %7.2f ms vs full %7.2f ms (x%.2f pair median, best refresh %.2f ms) @ %d"
+                      label
+                      refreshMs
+                      fullMs
+                      reading.Ratio
+                      reading.FBestMs
+                      large
 
                   refreshMs, fullMs
 
@@ -1601,12 +1634,22 @@ let clockTests =
 
                   Expect.equal (Table.rowCount (Incremental.result refreshed)) 10 "and it is a top-10 board"
 
-                  let refreshMs =
-                      bestMs 5 (fun () -> Incremental.refreshOn idw p state delta after |> ok |> ignore)
+                  // Phase 605 — the pair estimator (`pairedReading`).
+                  let reading =
+                      pairedReading (fun () -> Incremental.refreshOn idw p state delta after |> ok |> ignore) (fun () ->
+                          DataFrame.evalPipeline p after |> ok |> ignore)
 
-                  let fullMs = bestMs 5 (fun () -> DataFrame.evalPipeline p after |> ok |> ignore)
+                  let fullMs = reading.GBestMs
+                  let refreshMs = reading.Ratio * fullMs
 
-                  printfn "  [scaling] %-28s refresh %7.2f ms vs full %7.2f ms @ %d" label refreshMs fullMs large
+                  printfn
+                      "  [scaling] %-28s refresh %7.2f ms vs full %7.2f ms (x%.2f pair median, best refresh %.2f ms) @ %d"
+                      label
+                      refreshMs
+                      fullMs
+                      reading.Ratio
+                      reading.FBestMs
+                      large
 
                   refreshMs, fullMs
 
@@ -1669,12 +1712,22 @@ let clockTests =
                   | GroupsRecomputed _ -> ()
                   | other -> failtestf "%s: expected a maintained-group refresh, got %A" label other
 
-                  let refreshMs =
-                      bestMs 5 (fun () -> Incremental.refreshOn idw p state delta after |> ok |> ignore)
+                  // Phase 605 — the pair estimator (`pairedReading`).
+                  let reading =
+                      pairedReading (fun () -> Incremental.refreshOn idw p state delta after |> ok |> ignore) (fun () ->
+                          DataFrame.evalPipeline p after |> ok |> ignore)
 
-                  let fullMs = bestMs 5 (fun () -> DataFrame.evalPipeline p after |> ok |> ignore)
+                  let fullMs = reading.GBestMs
+                  let refreshMs = reading.Ratio * fullMs
 
-                  printfn "  [scaling] %-28s refresh %7.2f ms vs full %7.2f ms @ %d" label refreshMs fullMs large
+                  printfn
+                      "  [scaling] %-28s refresh %7.2f ms vs full %7.2f ms (x%.2f pair median, best refresh %.2f ms) @ %d"
+                      label
+                      refreshMs
+                      fullMs
+                      reading.Ratio
+                      reading.FBestMs
+                      large
 
                   refreshMs, fullMs
 
@@ -1923,7 +1976,7 @@ let clockTests =
               // What a table-fed caller pays per tick — `Delta.diff` plus the refresh — against the
               // full evaluation of the new source, for a ONE-ROW edit, on the three one-comparison
               // pipelines above (the cheapest full evaluations this family has, so the hardest case
-              // for the seam), at each size, best of five, the ratio taken within one run.
+              // for the seam), at each size, the ratio taken within one interleaved reading (Phase 605).
               //
               // Phase 272 printed this unasserted as the counter-example to the claim; Phase 273
               // removed two of the tick's three key mintings; Phase 274 rewrote the refresh's
@@ -1970,16 +2023,26 @@ let clockTests =
                           (DataFrame.evalPipeline p after)
                           "the one-thread full evaluation answers what the reference answers"
 
-                      let tickMs = bestMs 5 (fun () -> tick () |> ignore)
-                      let fullMs = bestMs 5 (fun () -> fullAtOneThread Map.empty p after |> ok |> ignore)
+                      // Phase 605 — the pair estimator (`pairedReading`): the tick and the full
+                      // evaluation alternately, the ratio the median of the per-round ratios, so both
+                      // sides of it see the same machine state. Read as five tick samples and then
+                      // five full ones, this cell at 100,000 rows read x2.12, x1.69 and x1.70 under a
+                      // load the calibration did not see, and x1.23 quiet.
+                      let reading =
+                          pairedReading (fun () -> tick () |> ignore) (fun () ->
+                              fullAtOneThread Map.empty p after |> ok |> ignore)
+
+                      let fullMs = reading.GBestMs
+                      let tickMs = reading.Ratio * fullMs
                       let floorMs = tickFloorMs ()
 
                       printfn
-                          "  [scaling] %-28s diff+refresh %7.2f ms vs full %7.2f ms (x%.2f, bound x%.1f + floor %.3f ms) @ %d"
+                          "  [scaling] %-28s diff+refresh %7.2f ms vs full %7.2f ms (x%.2f pair median, best tick %.2f ms; bound x%.1f + floor %.3f ms) @ %d"
                           label
                           tickMs
                           fullMs
-                          (tickMs / fullMs)
+                          reading.Ratio
+                          reading.FBestMs
                           tickBound
                           floorMs
                           n
@@ -2001,13 +2064,13 @@ let clockTests =
           // ================= Phase 283 — the tick on every corpus node =================
 
           clockCase
-              "the table-fed tick on every corpus node costs at most 1.6 times the full evaluation, or 1.5 times its recorded pre-423 tick, or on a declined shape its diff and reference evaluation, plus a fixed per-call floor"
+              "the table-fed tick on every corpus node costs at most 1.6 times the full evaluation, or 1.5 times its recorded pre-423 tick, or on a declined shape 1.1 times its diff and reference evaluation, plus a fixed per-call floor"
           <| fun _ ->
               // The case above holds the three `Scaling` pipelines; this one holds EVERY Phase 262
               // corpus node (the shapes the doc's tables measure) at 1,000, 20,000 and 100,000 rows,
               // at `tickBound`. The tick is the one a caller pays: the prior source is the one the
-              // state last evaluated, the new one a fresh table object nothing has keyed. Batched best
-              // of five, both figures from one run, the ratio within it.
+              // state last evaluated, the new one a fresh table object nothing has keyed. Both figures
+              // from one interleaved reading (`pairedReading`, Phase 605), the ratio within it.
               //
               // Phase 283 landed this case under the operator's 2026-09-28 ruling: `lines`,
               // `filter > groupBy` and `filter > sort > limit` held at 2.5 on .NET, every other node
@@ -2036,6 +2099,12 @@ let clockTests =
               // `judgeDeclinedTick`, `tick <= diff + reference evaluation + floor`, both timed in one
               // interleaved window. Held to 1.6 times the one-thread full it flapped by runner: the
               // `v0.39.0` publish read `append pivot @ 100000` at x1.79 to x1.82.
+              //
+              // Phase 605: every cell's two figures in interleaved pairs, judged by the median of the
+              // per-round ratios (`pairedReading`); a declined cell's tick is held to 1.1 times its diff
+              // and reference evaluation plus the floor (`declinedOverheadBound`), because what a
+              // declined tick does is now counted in the main suite and the floor alone sat below the
+              // spread of two timings of the same work.
               //
               // Every cell is measured and printed before any is asserted, so a red attempt still
               // leaves the whole table in the log.
@@ -2085,7 +2154,7 @@ let clockTests =
           // ================= Phase 359 — the append tick on every corpus node =================
 
           clockCase
-              "an append tick on every corpus node costs at most 1.6 times the full evaluation, or 1.5 times its recorded pre-423 tick, or on a declined shape its diff and reference evaluation, plus a fixed per-call floor"
+              "an append tick on every corpus node costs at most 1.6 times the full evaluation, or 1.5 times its recorded pre-423 tick, or on a declined shape 1.1 times its diff and reference evaluation, plus a fixed per-call floor"
           <| fun _ ->
               // The case above with the commonest delta a live table makes in place of the edit: ONE
               // ROW APPENDED, the way `ColumnOps.AppendRows` appends it (every column's list is the
@@ -2195,33 +2264,36 @@ let clockTests =
                                   (DataFrame.evalPipelineInEnv nd.Env p after)
                                   (sprintf "%s %s @ %d: the refresh answers what the reference answers" kind nd.Name n)
 
-                              let runs = 5
-
-                              let fullMs =
-                                  batchedMs runs (fun () -> fullAtOneThread nd.Env p after |> ok |> ignore)
-
                               let mutable next = 0
                               let gen2Before = System.GC.CollectionCount 2
 
-                              let refreshMs =
-                                  batchedMs runs (fun () ->
-                                      refreshOf pool[next] |> ignore
-                                      next <- (next + 1) % pool.Length)
+                              // Phase 605 — the refresh and the full evaluation in interleaved pairs
+                              // (`pairedReading`), judged by the median of the per-round ratios.
+                              let reading =
+                                  pairedReading
+                                      (fun () ->
+                                          refreshOf pool[next] |> ignore
+                                          next <- (next + 1) % pool.Length)
+                                      (fun () -> fullAtOneThread nd.Env p after |> ok |> ignore)
 
-                              // The generation-2 collections the refresh's timing drew, less the one
-                              // `batchedMs` forces before each sample: the figure that moved with the
+                              let fullMs = reading.GBestMs
+                              let refreshMs = reading.Ratio * fullMs
+
+                              // The generation-2 collections the measurement drew, less the ones
+                              // `pairedReading` forces before each sample: the figure that moved with the
                               // heap budget before Phase 451, printed so a reading that moves with it
                               // again is visible in the log.
-                              let gen2 = System.GC.CollectionCount 2 - gen2Before - runs
+                              let gen2 = System.GC.CollectionCount 2 - gen2Before - pairedForcedCollections
 
                               printfn
-                                  "  [refresh] %-26s %-6s @ %6d: refresh %8.3f ms vs full %8.3f ms (x%.2f; allowed x1.0 full + floor %.3f ms; %d gen-2)"
+                                  "  [refresh] %-26s %-6s @ %6d: refresh %8.3f ms vs full %8.3f ms (x%.2f pair median, best refresh %.3f ms; allowed x1.0 full + floor %.3f ms; %d gen-2)"
                                   nd.Name
                                   kind
                                   n
                                   refreshMs
                                   fullMs
-                                  (refreshMs / fullMs)
+                                  reading.Ratio
+                                  reading.FBestMs
                                   floorMs
                                   gen2
 
@@ -2250,6 +2322,29 @@ let private countingId (minted: int ref) : RowIdentity<Cell> =
             fun c ->
                 minted.Value <- minted.Value + 1
                 idw.KeyString c }
+
+/// Phase 605 — `w` counting every row it is asked to key and every key it renders: the witness a
+/// declined tick's refresh is counted with. A scheme of its own, so no key minted under `w`'s is read
+/// back for it.
+let private countingKeys (asked: int ref) (w: RowIdentity<'Id>) : RowIdentity<'Id> =
+    { Scheme = w.Scheme + "+counted"
+      KeyOf =
+        fun t ->
+            let keyAt = w.KeyOf t
+
+            fun i ->
+                asked.Value <- asked.Value + 1
+                keyAt i
+      KeyString =
+        fun k ->
+            asked.Value <- asked.Value + 1
+            w.KeyString k }
+
+/// Phase 605 — what a declined tick may allocate, as a multiple of one diff and one reference
+/// evaluation of the same source. Measured (docs/incremental-evaluation.md, "The clock leg reads red
+/// only for a regression"): the shipped tick reads x1.00 to x1.01, a second reference evaluation x1.6
+/// and above.
+let private declinedTickAllocBound = 1.25
 
 /// The keying floor of a diff by identity: every row's key, minted once through the witness.
 let private keying (w: RowIdentity<Cell>) (t: Table) : string[] =
@@ -2352,6 +2447,112 @@ let scalingTests =
                           Expect.equal why planned (sprintf "%s: the refresh names the plan's reason" nd.Name)
                       | other, _ ->
                           failtestf "%s: a declined shape's refresh must report a full evaluation, got %A" nd.Name other
+
+          testCase
+              "a declined tick does the work its decline names, and no more: one diff, one reference evaluation, no refresh"
+          <| fun _ ->
+              // Phase 605 — the claim the declined cells of the two corpus tick cases made on the clock,
+              // as COUNTS (Phase 282's rule: a count where a count exists). A declined tick IS a diff
+              // and a reference evaluation, so timing it against a diff and a reference evaluation
+              // compared two timings of one piece of work, and at 100,000 rows the per-call floor was
+              // under 1% of them, below their spread: three Compute landings went red or reached no
+              // verdict on unchanged trees that way. What the tick DOES is stated here: the seam
+              // declined it for the plan's own reason, its refresh keyed no row and evaluated the
+              // pipeline once, and the tick allocated what one diff and one reference evaluation
+              // allocate, within `declinedTickAllocBound`. A second reference evaluation is red here
+              // (shown with a temporary patch, docs/incremental-evaluation.md, "The clock leg reads
+              // red only for a regression"); the clock leg keeps the figures, and the one overhead a
+              // count cannot see (`declinedOverheadBound`).
+              let fresh (t: Table) : Table = { t with Columns = t.Columns }
+
+              for nd in corpusNodes do
+                  if List.contains nd.Name refreshDeclinedShapes then
+                      for kind in [ "edit"; "append" ] do
+                          let asked = ref 0
+                          let w = countingKeys asked (RowIdentity.byColumn nd.IdCol)
+                          let before = nd.Mk small
+
+                          let after =
+                              if kind = "edit" then
+                                  setCell nd.EditCol (small / 2) nd.EditTo before
+                              else
+                                  appendTo nd 1 before
+
+                          let p = nd.Pipe small
+                          let state = ok (Incremental.prime DataFrame.noResolve nd.Env w p before)
+                          let cell = sprintf "%s %s @ %d" kind nd.Name small
+
+                          let tick (a: Table) =
+                              let d = ok (Delta.diff w before a)
+                              ok (Incremental.refresh DataFrame.noResolve nd.Env w p state d a)
+
+                          let reference (a: Table) =
+                              DataFrame.evalPreparedCounted DataFrame.noResolve nd.Env p (DataFrame.prepare a)
+                              |> ok
+
+                          // The work, counted: what the refresh keyed, and what its footprint says it
+                          // evaluated, against what ONE reference evaluation of the same source evaluates.
+                          let a = fresh after
+                          let d = ok (Delta.diff w before a)
+                          asked.Value <- 0
+                          let refreshed = ok (Incremental.refresh DataFrame.noResolve nd.Env w p state d a)
+                          let refreshKeyed = asked.Value
+                          let output, evaluatedOnce = reference (fresh after)
+
+                          Expect.equal
+                              (Incremental.result refreshed)
+                              output
+                              (sprintf "%s: the tick answers what the reference answers" cell)
+
+                          match (Incremental.footprint refreshed).Recompute, (Incremental.plan p).Strategy with
+                          | FullRecompute(evaluated, why), ReferenceOnly planned ->
+                              Expect.equal why planned (sprintf "%s: declined for the plan's own reason" cell)
+
+                              Expect.equal
+                                  evaluated
+                                  evaluatedOnce
+                                  (sprintf
+                                      "%s: the refresh evaluated the pipeline once, as one reference evaluation does"
+                                      cell)
+                          | other, _ -> failtestf "%s: a declined tick must report a full evaluation, got %A" cell other
+
+                          Expect.equal
+                              refreshKeyed
+                              0
+                              (sprintf "%s: a declined refresh keys no row - it attempted no restricted refresh" cell)
+
+                          // The work, by its allocation: the tick against one diff and one reference
+                          // evaluation, each over a fresh source object as the tick's is.
+                          let tickBytes = allocatedBytes (fun () -> tick (fresh after) |> ignore)
+
+                          let diffBytes =
+                              allocatedBytes (fun () -> Delta.diff w before (fresh after) |> ok |> ignore)
+
+                          let referenceBytes = allocatedBytes (fun () -> reference (fresh after) |> ignore)
+                          let allocRatio = float tickBytes / float (diffBytes + referenceBytes)
+
+                          printfn
+                              "  [declined] %-26s %-6s @ %6d: %s; refresh keyed %d rows, evaluated %d; tick %d B vs diff %d B + reference %d B (x%.3f, bound x%.2f)"
+                              nd.Name
+                              kind
+                              small
+                              (match (Incremental.plan p).Strategy with
+                               | ReferenceOnly why -> Incremental.reasonString why
+                               | _ -> "NOT DECLINED")
+                              refreshKeyed
+                              evaluatedOnce
+                              tickBytes
+                              diffBytes
+                              referenceBytes
+                              allocRatio
+                              declinedTickAllocBound
+
+                          Expect.isLessThanOrEqual
+                              allocRatio
+                              declinedTickAllocBound
+                              (sprintf
+                                  "%s: a declined tick allocates one diff and one reference evaluation and a little more, not a second evaluation"
+                                  cell)
 
           testCase "the clock leg's saturation rule: above k times the baseline, or a bracket disagreeing by k"
           <| fun _ ->

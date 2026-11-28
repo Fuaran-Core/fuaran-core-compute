@@ -933,13 +933,14 @@ time. It printed figures and moved to the leg only so that the main suite ran no
 | a step's cost does not depend on which column | time ratio, guards a per-row name lookup | CLOCK — no counter sees the lookup | leg |
 | a join / a pivot / a group-by over n keys / a distinct is linear | complexity; guard quadratic scans | CLOCK — same | leg |
 | the table-fed tick at most 1.6× the full evaluation plus a fixed per-call floor (Phase 274; floor Phase 327; 1,000 / 20,000 / 100,000 rows) | time: the seam costs no more than re-running, per row and per call | CLOCK; its countable part is the Phase 274 row below | leg |
-| the table-fed tick on every Phase 262 corpus node at most 1.6× the full evaluation, or 1.5× its recorded pre-423 tick, plus a fixed per-call floor; a node the seam declines at most its diff and reference evaluation plus the floor (Phase 283; floor Phase 327; baseline arm Phase 439; declined rule Phase 459; 1,000 / 20,000 / 100,000 rows) | time: the seam costs no more than re-running, or no more than it did, per row and per call, on every corpus shape | CLOCK; its countable part is the Phase 283 `KeyString` count | leg |
-| the APPEND tick on every Phase 262 corpus node at most 1.6× the full evaluation, or 1.5× its recorded pre-423 tick, plus a fixed per-call floor; a node the seam declines at most its diff and reference evaluation plus the floor (Phase 359; baseline arm Phase 439; declined rule Phase 459; one row appended; 1,000 / 20,000 / 100,000 rows) | time: an append costs no more than re-running, or no more than it did, on every corpus shape | CLOCK; its countable part is the Phase 359 count (k keys minted for k rows appended) | leg |
+| the table-fed tick on every Phase 262 corpus node at most 1.6× the full evaluation, or 1.5× its recorded pre-423 tick, plus a fixed per-call floor; a node the seam declines at most 1.1× its diff and reference evaluation plus the floor (Phase 283; floor Phase 327; baseline arm Phase 439; declined rule Phase 459, its overhead bound and the pair estimator Phase 605; 1,000 / 20,000 / 100,000 rows) | time: the seam costs no more than re-running, or no more than it did, per row and per call, on every corpus shape | CLOCK; its countable part is the Phase 283 `KeyString` count | leg |
+| the APPEND tick on every Phase 262 corpus node at most 1.6× the full evaluation, or 1.5× its recorded pre-423 tick, plus a fixed per-call floor; a node the seam declines at most 1.1× its diff and reference evaluation plus the floor (Phase 359; baseline arm Phase 439; declined rule Phase 459, its overhead bound and the pair estimator Phase 605; one row appended; 1,000 / 20,000 / 100,000 rows) | time: an append costs no more than re-running, or no more than it did, on every corpus shape | CLOCK; its countable part is the Phase 359 count (k keys minted for k rows appended) | leg |
 | a REFRESH alone on every Phase 262 corpus node the seam accepts no dearer than the full evaluation it replaces, plus a fixed per-call floor; the declined nodes named, not timed (Phase 448; the edit at 1,000 / 20,000 / 100,000 rows, the append at 1,000 / 100,000) | time: maintaining a result is no dearer than recomputing it | CLOCK; which nodes are declined is pinned in the main suite | leg |
 | `Delta.diff` costs what keying costs (1,000 and 20,000 rows) | work: the keying and a constant | COUNTABLE — keys minted, bytes allocated | main suite |
 | `Filter > Sort > Limit 10`: the fused pair against the full sort (`PlanTests`) | work: the top-n does less than the sort | COUNTABLE — bytes allocated | main suite |
 | the top-N step is a single pass (Phase 207) | work | already counted (visits) | main suite |
 | a one-row refresh allocates a bounded few words per source row (Phase 274) | work: the bookkeeping per row | COUNTABLE — bytes allocated | main suite |
+| a declined tick does the work its decline names: the plan's reason, no row keyed by the refresh, one diff and one reference evaluation's bytes (Phase 605) | work: a declined tick is a diff and a reference evaluation | COUNTABLE — keys the witness was asked for, the footprint, bytes allocated | main suite |
 
 Fourteen cases in the leg (fifteen since Phase 283 added the corpus tick case, sixteen since Phase 359 added the append tick case, seventeen since Phase 448 added the refresh case). The rest of the premise needed correcting too. The seam's counters see
 the work a refresh does: rows evaluated, chunks touched (Phase 268's regression, an untouched chunk
@@ -1955,6 +1956,129 @@ chunk of the prior caches it does not write. The refresh-against-full case now d
 source from a pool of prepared (source, delta) pairs, because one source refreshed over and over
 measured the collector's heap budget. The A/B is in [`performance.md`](performance.md), "A 20,000-row
 append refresh is held against the full evaluation" (`DECISIONS.md` D42).
+
+### The clock leg reads red only for a regression (Phase 605)
+
+Eleven Compute landings on 2026-11-04/05, none touching the seam, met a clock leg that
+went red, or reached no verdict, on unchanged trees and went green when re-run. Phase 605 reproduced the
+two defects behind it on the pre-phase tree, fixed the first, measured the second, and changed how
+every ratio in the leg is estimated ([`D605.1`](decisions/D0605.1.md)).
+
+**Instrument.** The leg as `verify.ps1` runs it (`dotnet <Release dll> --clock-leg`), .NET 10, Arm64
+(Snapdragon X Elite, 12 cores), with other work holding the machine at 57% to 85% CPU throughout:
+no quiet machine was available, so "ambient" below is that. The loads: an all-core CPU burner (12
+threads of the calibration's own integer chain), a memory-bandwidth burner (6 threads, each streaming
+reads and writes over its own 64 MB array), and a concurrent full `verify.ps1` of this repository. Each
+burner starts 20 s before the first leg of its batch and runs to the end of the last. The pre-phase
+tree is the build of `6680457`; the logs are kept with the phase record.
+
+**Defect 1: a declined shape timed the same work twice.** A declined tick IS a diff and a reference
+evaluation, and Phase 459 held it to `diff + reference evaluation + floor`. Both sides were already
+timed in one interleaved window, best of 25 each, so this is not a machine-state difference between
+them; it is the margin. The floor is 0.03 calibration baselines, 0.157 to 0.201 ms here, and at
+100,000 rows that is 0.6% to 1.1% of the work it is added to. Ambient, the four declined cells at
+100,000 rows read ×0.90 to ×1.01 of their diff and reference evaluation, `append pivot @ 100000`
+passing by 0.089 ms. Under the memory burner the same leg went RED twice in three runs, both times on
+declined cells only (`append inner join @ 100000` on all three counted attempts, `append pivot @ 100000`
+on all three in the first), with every calibration window unsaturated (worst reading ×1.15 and ×1.24
+of the baseline, against k = 1.25). Two best-of-25 figures of one piece of work disagree by more than
+1% under ordinary load; no attempt rule can rescue a comparison whose expected ratio is 1.00 and
+whose margin is below that.
+
+**The declined-shape rule.** What a declined tick does is now COUNTED, in the main suite ("a declined
+tick does the work its decline names, and no more", Phase 282's rule): for both declined shapes, the
+edit and the append, at 1,000 rows,
+
+- the refresh reports `FullRecompute` with the plan's own `FallBackReason`;
+- the witness the refresh is handed (`countingKeys`, which counts every row it is asked to key and every
+  key it renders) is asked for no row: the refresh attempted no restricted walk;
+- the footprint's row count is one reference evaluation's (for a join and a pivot it is 0 either way,
+  since neither step evaluates a row expression, so this pins the footprint and the next item is the
+  evaluation's witness);
+- the tick allocates at most `declinedTickAllocBound` = 1.25 times what one diff and one reference
+  evaluation of the same fresh source allocate (`allocatedBytes`, on the calling thread).
+
+| Cell, 1,000 rows | Tick | Diff | Reference | Tick / (diff + reference) |
+|---|---:|---:|---:|---:|
+| `inner join` edit | 191,688 B | 114,888 B | 73,224 B | ×1.019 |
+| `inner join` append | 192,040 B | 115,232 B | 73,256 B | ×1.019 |
+| `pivot` edit | 276,544 B | 116,144 B | 154,672 B | ×1.021 |
+| `pivot` append | 280,904 B | 116,936 B | 158,296 B | ×1.021 |
+
+A second reference evaluation, patched into `Incremental.runReference` for the run and not committed,
+reads ×1.391 on the first cell and the case is red. The clock figures stay printed. What is left on the
+clock is the one claim no count sees, an overhead the decline itself adds (Phase 459's structural
+pipeline comparison was one: ×1.24 to ×1.33): the tick at most `1 + declinedOverheadBound` = 1.1 times
+its diff and reference evaluation, plus the floor for the cells too short for a ratio to mean
+anything. The bound is the spread of the same-work comparison under the pair estimator below: ambient,
+×0.96 to ×1.06 in 41 of 42 declined readings over three legs, one at ×1.13 (`edit pivot @ 100000`, ×1.02 on
+the next attempt); under the memory burner, ×0.90 to ×1.16 over 24, one above ×1.10, never the same cell
+high on two attempts.
+
+**Ratios are measured in interleaved pairs.** Every ratio claim in the leg, the tick against the full
+evaluation (the Phase 274 case and every accepted corpus cell), the refresh against the full
+evaluation (the Phase 448 case and the three "beats the full evaluation" cases) and the declined
+tick against its diff and reference evaluation, is now read by `pairedReading`: one call count for both
+sides, the samples alternating (fg, gf, ...) over 25 rounds with a full collection before every
+sample, and the ratio judged is the **median of the per-round ratios**. The best of each side
+(`FBestMs`, `GBestMs`, the `bestMs` reading) is printed beside it, and the full evaluation's best is the
+figure a bound multiplies, so every condition and factor is as it was: `tickBound` stays the
+operator's 1.6, the floor and the baseline arm did not move. Before, each side of a ratio was its own
+best of five, read one after the other, so a load that arrived between them moved the ratio and no
+calibration reading saw it. A pair's two samples share one machine state; a best-of-each is two minima
+that may come from different moments.
+
+The collection before every sample is load-bearing, measured: with one collection per block of four
+samples (f g g f, then g f f g, the median of the block ratios), a declined `pivot` at 20,000 rows read
+×1.37 to ×1.81 of the same work on all three attempts of both tick cases, each sample paying for its
+neighbour's garbage; with one per sample it reads ×1.00 to ×1.02.
+
+**Defect 2: the probe does not see what a large case suffers, and pairs do not cure that.** 285's
+calibration is an allocation-free, cache-resident integer chain. Under the memory burner it read flat
+(×1.15 of the baseline at worst, adjacent readings within 1.01) while the pre-phase leg's `tick: filter >
+groupBy @ 100000` read ×1.67 on one attempt (×1.03 to ×1.23 on the others) and `tick: decimal group tail
+@ 20000` went red on one. With pairs, the post-phase leg under the same burner went RED in
+`byRegion @ 100000`: the append tick, and the refresh alone at ×1.54 to ×2.42 of the full evaluation on
+all three counted attempts, edit and append (×0.48 to ×0.49 ambient), calibration again flat. That cell's
+two sides were read in the same rounds; the RATIO itself moved. Each refresh call reads a cache-cold
+source from Phase 451's pool and the state's per-row caches, latency-bound work that DRAM contention
+slows several-fold, while the full evaluation streams its columns and slows by a fifth. So interleaving
+removes the machine-state difference between the two sides of a ratio, and does not remove a ratio's
+dependence on the machine state when the two sides use the machine differently. No memory component was
+added: a component judged against the leg's own start-of-leg baseline, as 285's is, reads a burner that
+runs from before the leg as quiet, which is exactly this case, so it could not turn these reds into
+no-verdicts. Seeing constant contention needs an absolute reference for the machine, which is a design
+decision this phase left to the operator (D605.1, and the phase's deferral).
+
+**A reachable verdict, and what it costs.** The saturation rule, k = 1.25, `maxDiscarded` = 5 and
+`legBudgetSeconds` = 600 are unchanged, and the leg still never reports green without an unsaturated
+verdict. What the leg needs from them is what it needed before: on every load below except one ambient
+run, no window was discarded at all. That run ended NO VERDICT in the refresh case, its one window
+longer than a minute and a half (94 s when counted), the clock frequency stepping from 4.91 ms to
+6.20 ms readings (×1.26 of the baseline) inside it, which is 285's frequency case, not this phase's
+measurement: a pre-phase leg under the concurrent gate discarded 8 windows the same way (readings 4.91 to
+6.68 ms) and reached its verdict at 617 s. The pair estimator costs about 30 s a leg: 147 s against 114 s for the clean ambient legs,
+167 to 193 s against 137 to 219 s under the CPU burner. Each counted or discarded window now prints how
+long it took.
+
+**The acceptance, as run.** Leg runs on the post-phase tree (`ScalingTests` at this phase's commit) and on
+the pre-phase build, the loads as above; exit 0 green, 1 RED, 3 NO VERDICT.
+
+| Load | Pre-phase tree | Post-phase tree |
+|---|---|---|
+| ambient (other work at 57% to 85% CPU) | 1 run: green | 3 runs: green, NO VERDICT (the refresh case, frequency), green |
+| all-core CPU burner | 3 runs: green ×3 | 5 runs: green ×5 |
+| concurrent full `verify.ps1` | 3 runs: green ×3, one after 8 discarded windows (readings 4.91 to 6.68 ms) | 5 runs: green ×5, no window discarded |
+| memory-bandwidth burner | 3 runs: RED, RED (declined cells), green | 1 run: RED, `byRegion @ 100000` (defect 2, above) |
+
+The injected regressions, on the post-phase tree, ambient: two extra `Delta.diff` calls per diff (285's) is
+RED in all three tick cases (`tick: filter > groupBy` at ×7.5 to ×11.4 of the full evaluation), and RED
+in the same three under the CPU burner; a
+second reference evaluation on a declined tick is RED in the main suite (×1.391 of its allocation) and in
+both corpus tick cases on the clock (every declined cell at 20,000 and 100,000 rows, ×1.60 to ×2.24). The
+per-row walk and the re-minted key are guarded by cases this phase did not change (the linearity cases on
+`bestMs`, the key count in the main suite). Ten runs per load were not made: the memory arm cannot pass
+(defect 2), and the runs above are what the phase's budget held.
 
 ## Across a process boundary (Phase 355)
 
