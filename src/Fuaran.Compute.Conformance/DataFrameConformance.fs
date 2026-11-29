@@ -2886,3 +2886,252 @@ module SchemaWalkReadsConformance =
     ///  - **not vacuous**: every verb that reads another table and every form of a prediction's model
     ///    is judged, and a source is denied, a column dropped, a name list differed and a table renamed.
     let laws (seed: int) (iterations: int) : LawResult list = lawsWith shipped seed iterations
+
+/// The knot-parameter laws (Phase 744, `docs/decisions/D0744.1.md`) — the teeth on
+/// `ColExpr.InterpolateParam`, the curve whose knots a pipeline reads from a LIST-valued named
+/// parameter. The parameter form is admitted only as a widening of the list-param seam
+/// (`Transform.substituteListParams`), never as a second one, so every law below states that the
+/// parameter form is nothing but the literal form once bound:
+///
+///  - **bound as its literal** — over a drawn table and drawn knots, the substituted pipeline
+///    evaluates byte-identically to the same pipeline with the knots written literally, for every
+///    `InterpKind` under every `InterpOutside` (the iteration index cycles the six pairs, so none is
+///    missed), over a float and an int operand;
+///  - **the substituted form IS the literal** — its wire string equals the literal pipeline's, so
+///    the literal's bytes are what a bound document becomes;
+///  - **the knot rule is the literal's** — a bound value that breaks it (one knot, a repeated or a
+///    falling `x`, a coordinate that is not finite) is refused `InvalidKnots` with the very detail the
+///    literal form is refused with;
+///  - **a value that is no knot list binds nothing** — an odd count, or a cell that is neither an `Int`
+///    nor a `Float`, leaves the parameter, and evaluation refuses it `UnboundParam` naming it;
+///  - **unbound is `UnboundParam`** naming the parameter and the bound set, never a default;
+///  - **the census names it** — `Transform.paramsOf` reports the knot parameter, and nothing once it
+///    is bound;
+///  - **the codec** — the parameter form round-trips byte-stably with `param` in place of `knots`,
+///    and the literal form carries no `param`.
+///
+/// Every law's evidence is BUILT each iteration over the same drawn table; the draw varies the rows,
+/// the knots and which cells are written as ints, never which branch is taken.
+module KnotParamConformance =
+
+    let private name = "curve"
+
+    let private encodeTable (t: Table) = ColumnCodec.encode (Embedded t)
+
+    /// The cells a knot list binds as: `x0, y0, x1, y1, …`, an integral coordinate an `Int` where
+    /// `asInt` says so (so the int reading is exercised) and a `Float` otherwise.
+    let private cellsOf (asInt: int -> bool) (knots: (float * float) list) : Cell list =
+        knots
+        |> List.collect (fun (x, y) -> [ x; y ])
+        |> List.mapi (fun k v ->
+            if asInt k && v = floor v && abs v < 1e6 then
+                Int(int v)
+            else
+                Float v)
+
+    let private kinds = [ InterpKind.Linear; InterpKind.Step; InterpKind.MonotoneCubic ]
+    let private outsides = [ InterpOutside.Clamp; InterpOutside.Null ]
+
+    /// The laws over a caller's substitution — `Transform.substituteListParams` in `laws`, a wrong port
+    /// in the suite's go-red cases.
+    let internal lawsWith
+        (substitute: Map<string, Cell list> -> Transform list -> Transform list)
+        (seed: int)
+        (iterations: int)
+        : LawResult list =
+        let mutable rng = ConfRng.ofSeed seed
+        let mutable asLiteral = None
+        let mutable isLiteral = None
+        let mutable knotRule = None
+        let mutable noKnotList = None
+        let mutable unbound = None
+        let mutable census = None
+        let mutable codec = None
+
+        for i in 0 .. iterations - 1 do
+            let extra, r1 = ConfRng.intBelow 5 rng
+            let offset, r2 = ConfRng.intBelow 7 r1
+            let rows = extra + 3
+            let mutable r = r2
+
+            let draw n =
+                let v, r' = ConfRng.intBelow n r
+                r <- r'
+                v
+
+            let table =
+                { Schema = [ Field.create "w" FloatType; Field.create "v" IntType ]
+                  Columns =
+                    [ KitColumn.create
+                          "w"
+                          FloatType
+                          [ for k in 0 .. rows - 1 ->
+                                if (k + offset) % 5 = 4 then
+                                    Null
+                                else
+                                    Float(float (k + offset) / 4.0 - 1.0) ]
+                      KitColumn.create "v" IntType [ for k in 0 .. rows - 1 -> Int(k + offset - 4) ] ] }
+
+            // Two to five knots, `x` strictly increasing by a quarter to three quarters, `y` in quarters.
+            let knotCount = 2 + draw 4
+            let x0 = float (draw 5 - 3)
+
+            let knots =
+                ((x0, []), [ 0 .. knotCount - 1 ])
+                ||> List.fold (fun (x, acc) _ ->
+                    let y = float (draw 17 - 8) / 4.0
+                    x + float (1 + draw 3) / 4.0, (x, y) :: acc)
+                |> snd
+                |> List.rev
+
+            let intMask = draw 2
+            let cells = cellsOf (fun k -> (k + intMask) % 2 = 0) knots
+            let kind = List.item (i % 3) kinds
+            let outside = List.item (i / 3 % 2) outsides
+            let invalidPick = draw 5
+            let malformedPick = draw 2
+            rng <- r
+
+            let param =
+                [ Derive("y", InterpolateParam(Col "w", name, kind, outside))
+                  Derive("z", InterpolateParam(Col "v", name, kind, outside)) ]
+
+            let literalOf ks =
+                [ Derive("y", Interpolate(Col "w", ks, kind, outside))
+                  Derive("z", Interpolate(Col "v", ks, kind, outside)) ]
+
+            let bound = substitute (Map.ofList [ name, cells ]) param
+            let literal = literalOf knots
+            let at = sprintf "seed=%d iter=%d (%A, %A, knots %A)" seed i kind outside knots
+
+            // ---- bound as its literal ----
+            (match DataFrame.evalPipeline bound table, DataFrame.evalPipeline literal table with
+             | Ok a, Ok b when encodeTable a = encodeTable b -> ()
+             | a, b ->
+                 if asLiteral.IsNone then
+                     asLiteral <-
+                         Some(sprintf "%s: the bound knot parameter gave %A where the literal knots gave %A" at a b))
+
+            // ---- the substituted form IS the literal ----
+            if
+                DataFrameCodec.encodePipeline bound <> DataFrameCodec.encodePipeline literal
+                && isLiteral.IsNone
+            then
+                isLiteral <-
+                    Some(
+                        sprintf
+                            "%s: substitution wrote %s, not the literal pipeline %s"
+                            at
+                            (DataFrameCodec.encodePipeline bound)
+                            (DataFrameCodec.encodePipeline literal)
+                    )
+
+            // ---- the knot rule is the literal's ----
+            let broken =
+                match invalidPick with
+                | 0 -> List.truncate 1 knots
+                | 1 -> knots |> List.mapi (fun k (x, y) -> if k = 1 then fst knots.Head, y else x, y)
+                | 2 -> List.rev knots
+                | 3 -> knots |> List.mapi (fun k (x, y) -> if k = knotCount - 1 then x, nan else x, y)
+                | _ -> knots |> List.mapi (fun k (x, y) -> if k = 0 then -infinity, y else x, y)
+
+            let brokenEnv = Map.ofList [ name, cellsOf (fun _ -> false) broken ]
+
+            (match
+                DataFrame.evalPipeline (substitute brokenEnv param) table,
+                DataFrame.evalPipeline (literalOf broken) table
+             with
+             | Error(InvalidKnots a), Error(InvalidKnots b) when a = b -> ()
+             | a, b ->
+                 if knotRule.IsNone then
+                     knotRule <-
+                         Some(sprintf "%s: knots %A bound gave %A where written literally they gave %A" at broken a b))
+
+            // ---- a value that is no knot list binds nothing ----
+            let malformed =
+                match malformedPick with
+                | 0 -> List.truncate (List.length cells - 1) cells
+                | _ -> cells |> List.mapi (fun k c -> if k = 1 then Str "1" else c)
+
+            let left = substitute (Map.ofList [ name, malformed ]) param
+
+            (match Transform.paramsOf left, DataFrame.evalPipeline left table with
+             | [ n ], Error(UnboundParam(m, _)) when n = name && m = name -> ()
+             | ps, other ->
+                 if noKnotList.IsNone then
+                     noKnotList <-
+                         Some(
+                             sprintf
+                                 "%s: the value %A, which is no knot list, left params %A and evaluated to %A; it must bind nothing and refuse UnboundParam naming the parameter"
+                                 at
+                                 malformed
+                                 ps
+                                 other
+                         ))
+
+            // ---- unbound is UnboundParam ----
+            (match DataFrame.evalPipelineInEnv (Map.ofList [ "other", Int 1 ]) param table with
+             | Error(UnboundParam(n, [ "other" ])) when n = name -> ()
+             | other ->
+                 if unbound.IsNone then
+                     unbound <-
+                         Some(sprintf "%s: an unbound knot parameter gave %A, not UnboundParam naming it" at other))
+
+            // ---- the census names it ----
+            if
+                (Transform.paramsOf param <> [ name ]
+                 || not (List.isEmpty (Transform.paramsOf bound)))
+                && census.IsNone
+            then
+                census <-
+                    Some(
+                        sprintf
+                            "%s: paramsOf read %A before binding and %A after; it must name the knot parameter and then nothing"
+                            at
+                            (Transform.paramsOf param)
+                            (Transform.paramsOf bound)
+                    )
+
+            // ---- the codec ----
+            let wire = DataFrameCodec.encodePipeline param
+            let literalWire = DataFrameCodec.encodePipeline literal
+
+            let roundTrips =
+                match DataFrameCodec.decodePipeline wire with
+                | Ok back -> back = param && DataFrameCodec.encodePipeline back = wire
+                | Error _ -> false
+
+            if
+                (not roundTrips
+                 || not (wire.Contains "\"param\":\"curve\"")
+                 || wire.Contains "\"knots\""
+                 || literalWire.Contains "\"param\"")
+                && codec.IsNone
+            then
+                codec <- Some(sprintf "%s: the parameter form encoded as %s and the literal as %s" at wire literalWire)
+
+        let law = Verdict.subject "KnotParamConformance.laws"
+
+        [ law
+              "a bound knot parameter evaluates byte-identically to the knots written literally, for every kind and outside rule"
+              iterations
+              asLiteral
+          law "the substituted pipeline's wire string is the literal pipeline's" iterations isLiteral
+          law
+              "a bound value that breaks the knot rule is refused InvalidKnots with the literal form's detail"
+              iterations
+              knotRule
+          law
+              "a value that is no knot list binds nothing, and evaluation refuses UnboundParam naming it"
+              iterations
+              noKnotList
+          law "an unbound knot parameter is EvalError.UnboundParam naming it and the bound set" iterations unbound
+          law "Transform.paramsOf names the knot parameter, and nothing once it is bound" iterations census
+          law
+              "the parameter form round-trips the codec with param in place of knots; the literal carries no param"
+              iterations
+              codec ]
+
+    /// The laws over the shipped substitution.
+    let laws (seed: int) (iterations: int) : LawResult list =
+        lawsWith Transform.substituteListParams seed iterations

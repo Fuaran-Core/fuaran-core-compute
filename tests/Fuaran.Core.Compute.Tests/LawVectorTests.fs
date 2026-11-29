@@ -147,7 +147,8 @@ let private checkVector (v: ParsedVector) : string option =
 //  Phase 321 — the columnar op and delta wire vectors, read and checked as a host would.
 // ---------------------------------------------------------------------------
 
-/// One `columnOp` or `delta` vector: its case, its id, and its input and expected members.
+/// One `columnOp`, `delta` or (Phase 744) `listParams` vector: its case, its id, and its input and
+/// expected members.
 type private WireVector =
     { Id: string
       Case: string
@@ -163,7 +164,7 @@ let private parseWireVectors (json: string) : Result<WireVector list, string> =
             Ok
                 [ for v in items do
                       match str "case" v, str "id" v, field "input" v, field "expected" v with
-                      | Some("columnOp" | "delta" as case), Some id, Some input, Some expected ->
+                      | Some("columnOp" | "delta" | "listParams" as case), Some id, Some input, Some expected ->
                           yield
                               { Id = id
                                 Case = case
@@ -205,6 +206,62 @@ let private checkWireVector (v: WireVector) : string option =
                     | Ok t, Some "ok" -> disagree "the table" (ColumnCodec.encode (Embedded t)) (str "table" v.Expected)
                     | Error _, Some "error" -> None
                     | r, verdict -> Some(sprintf "%s: the reference answered %A, the vector says %A" v.Id r verdict)
+    // Phase 744: bind, compare the census and the substituted pipeline, then evaluate.
+    | "listParams" ->
+        let all (results: Result<'a, string> list) : Result<'a list, string> =
+            List.foldBack
+                (fun r acc ->
+                    match r, acc with
+                    | Ok x, Ok xs -> Ok(x :: xs)
+                    | Error m, _
+                    | _, Error m -> Error m)
+                results
+                (Ok [])
+
+        let cellOf (n: string) (c: JVal) =
+            match DataFrameCodec.decodeExpr (JObj [ "$type", JStr "lit"; "cell", c ]) with
+            | Ok(Lit cell) -> Ok cell
+            | other -> Error(sprintf "%s: a %s element did not decode as a cell (%A)" v.Id n other)
+
+        let bindings =
+            match field "listParams" v.Input with
+            | Some(JObj members) ->
+                members
+                |> List.map (fun (n, cells) ->
+                    match cells with
+                    | JArr items -> items |> List.map (cellOf n) |> all |> Result.map (fun xs -> n, xs)
+                    | _ -> Error(sprintf "%s: input.listParams.%s is not an array" v.Id n))
+                |> all
+            | _ -> Error(v.Id + ": input.listParams is not an object")
+
+        match embedded "source" v (str "source" v.Input), str "pipeline" v.Input, bindings with
+        | Error m, _, _
+        | _, _, Error m -> Some m
+        | _, None, _ -> Some(v.Id + ": input.pipeline missing")
+        | Ok source, Some wire, Ok bindings ->
+            match DataFrameCodec.decodePipeline wire with
+            | Error e -> Some(sprintf "%s: input.pipeline did not decode (%s)" v.Id (ColumnCodec.errorString e))
+            | Ok pipeline ->
+                let bound = Transform.substituteListParams (Map.ofList bindings) pipeline
+                let names = Transform.paramsOf pipeline
+
+                match field "params" v.Expected with
+                | Some(JArr recorded) when recorded = (names |> List.map JStr) ->
+                    match
+                        disagree
+                            "the substituted pipeline"
+                            (DataFrameCodec.encodePipeline bound)
+                            (str "pipeline" v.Expected)
+                    with
+                    | Some m -> Some m
+                    | None ->
+                        match DataFrame.evalPipeline bound source, str "verdict" v.Expected with
+                        | Ok t, Some "ok" ->
+                            disagree "the table" (ColumnCodec.encode (Embedded t)) (str "table" v.Expected)
+                        | Error e, Some "error" ->
+                            disagree "the refusal" (LawVectorExport.errorClass e) (str "error" v.Expected)
+                        | r, verdict -> Some(sprintf "%s: the reference answered %A, the vector says %A" v.Id r verdict)
+                | other -> Some(sprintf "%s: paramsOf is %A, the vector records %A" v.Id names other)
     | _ ->
         match
             embedded "before" v (str "before" v.Input), embedded "after" v (str "after" v.Input), str "key" v.Input
@@ -926,6 +983,29 @@ let tests =
                            | Some d -> d.Contains "m:"
                            | None -> false))
                       "a delta vector keys a row by a decimal's canonical token"
+
+          testCase
+              "the knot-parameter vectors bind through the public seam and record what the reference answered (Phase 744)"
+          <| fun _ ->
+              match parseWireVectors (LawVectorExport.renderTransformVectors ()) with
+              | Error m -> failtest m
+              | Ok vectors ->
+                  let knots = vectors |> List.filter (fun v -> v.Case = "listParams")
+                  Expect.isEmpty (knots |> List.choose checkWireVector) "every listParams vector replays"
+
+                  for kind in [ "linear"; "step"; "monotone-cubic" ] do
+                      for outside in [ "clamp"; "null" ] do
+                          Expect.isTrue
+                              (knots
+                               |> List.exists (fun v ->
+                                   v.Id.EndsWith(sprintf "curve-%s-%s" kind outside)
+                                   && str "verdict" v.Expected = Some "ok"))
+                              (sprintf "an answered %s curve under %s" kind outside)
+
+                  for refusal in [ "InvalidKnots"; "UnboundParam" ] do
+                      Expect.isTrue
+                          (knots |> List.exists (fun v -> str "error" v.Expected = Some refusal))
+                          (sprintf "a vector refused %s" refusal)
 
           testCase "the rendered artefact is LF-only and byte-stable across renders"
           <| fun _ ->
