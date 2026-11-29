@@ -2401,9 +2401,13 @@ module SchemaWalkReadsConformance =
         let verbNames = shapes |> List.map Transform.verbName
 
         let right: Table =
-            { Schema = [ Field.create "k" StringType; Field.create "r" FloatType ]
+            { Schema =
+                [ Field.create "k" StringType
+                  Field.create "k2" StringType
+                  Field.create "r" FloatType ]
               Columns =
                 [ col "k" StringType [ Str "p"; Str "q"; Str "u" ]
+                  col "k2" StringType [ Str "u"; Str "v"; Str "t" ]
                   col "r" FloatType [ Float 1.0; Float 2.0; Float 3.0 ] ] }
 
         // Every other table a step reads is a `Ref` the step names and the iteration resolves (Phase
@@ -2462,7 +2466,15 @@ module SchemaWalkReadsConformance =
                 else
                     Derive("d", Call("twice", [ Binary(Sub, Col l, Col r) ]))
             | GroupBy _ -> GroupBy(pick [ [ "g" ]; [ "h" ]; [ "g"; "h" ] ], aggs ())
-            | Join _ -> Join(naming "right" right, [ pick keys, "k" ], pick [ Inner; Left; Right; Outer; Semi; Anti ])
+            | Join _ ->
+                // One key pair or two, so a law cannot tell a port that reads every pair from one that
+                // reads only the head: the second pair names a different input key and right column.
+                let pairs =
+                    match draw 2 with
+                    | 0 -> [ pick keys, "k" ]
+                    | _ -> [ "g", "k"; "h", "k2" ]
+
+                Join(naming "right" right, pairs, pick [ Inner; Left; Right; Outer; Semi; Anti ])
             | Window _ -> Window(win (List.item (round % windowFns.Length) windowFns))
             | Pivot _ ->
                 Pivot
