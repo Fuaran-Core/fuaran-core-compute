@@ -1,6 +1,6 @@
 ### `Root.bracketedNewton` refuses a start outside the bracket, and a `shrink` that is no fraction, before it answers a zero at an end (Phase 654, `D654.1`) — none, `behaviour`
 
-No signature moves, so this change RIDES `0.49.0`: every baseline under `api/` and `api/wire/` is unchanged.
+No signature moves, so this change RIDES `0.50.0`: every baseline under `api/` and `api/wire/` is unchanged.
 
 **What changed.** `Root.bracketedNewton` of `Fuaran.Compute.Solvers` read the function at both ends and answered an
 end whose value was exactly zero (`ExactZero`, zero iterations) before it looked at the start or at `shrink`, so a
