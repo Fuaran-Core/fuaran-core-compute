@@ -1198,6 +1198,53 @@ let tests =
               Expect.equal (Incremental.footprint same).Recompute (RowsRecomputed 0) "an unmoved relation costs nothing"
               Expect.equal (Incremental.result same) (Incremental.result state) "and answers exactly as before"
 
+          testCase "a prediction over a NAMED model table is not reused when that table moved"
+          <| fun _ ->
+              // `Predict` reads its model from a named table, like a join reads its right source. The
+              // source does not move at all and the delta is quiet; only the training table changes,
+              // and the prediction must change with it rather than hand back the prior answer.
+              let scored =
+                  { Schema = [ Field.create "id" StringType; Field.create "x" FloatType ]
+                    Columns =
+                      [ KitColumn.create "id" StringType [ Str "p0"; Str "p1" ]
+                        KitColumn.create "x" FloatType [ Float 10.0; Float 20.0 ] ] }
+
+              let training (slope: float) =
+                  { Schema = [ Field.create "x" FloatType; Field.create "y" FloatType ]
+                    Columns =
+                      [ KitColumn.create "x" FloatType [ for x in 1..6 -> Float(float x) ]
+                        KitColumn.create "y" FloatType [ for x in 1..6 -> Float(slope * float x + 1.0) ] ] }
+
+              let resolveTo (slope: float) =
+                  fun (name: string) ->
+                      if name = "train" then
+                          Ok(training slope)
+                      else
+                          Error(UnresolvedSource name)
+
+              let pipeline =
+                  [ Predict(PredictSpec.ofTraining (FitSpec.ols "y" [ "x", Col "x" ]) (Ref "train")) ]
+
+              let before = resolveTo 2.0
+              let after = resolveTo 5.0
+              let state = ok (Incremental.prime before Map.empty idw pipeline scored)
+              let quiet = ok (Delta.diff idw scored scored)
+              Expect.isTrue (Delta.isQuiet quiet) "the delta names nothing, and the source is the same table"
+
+              let next = ok (Incremental.refresh after Map.empty idw pipeline state quiet scored)
+
+              Expect.notEqual (Incremental.footprint next).Recompute ReusedPrior "the prior result was NOT reused"
+
+              Expect.equal
+                  (Ok(Incremental.result next))
+                  (DataFrame.evalPipelineWith after pipeline scored)
+                  "the answer is the reference's over the model table AS IT NOW STANDS"
+
+              Expect.notEqual
+                  (Incremental.result next)
+                  (Incremental.result state)
+                  "and the prediction genuinely moved, so the test is not vacuous"
+
           // ================= Phase 265 — the maintained grouping's two lookups =================
 
           testCase "a row found by its key cells joins the group a carried token opened"
