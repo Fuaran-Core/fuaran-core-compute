@@ -14,6 +14,10 @@
          and, outside Fable, a native member over System.Runtime.Intrinsics and the thread pool,
          chosen at compile time. Before DataFrame.fs: the evaluator takes its kernel set as a value. -->
     <Compile Include="Kernels.fs" />
+    <!-- Phase 736 (D736.1) - the algebra's vocabulary (ColExpr, Transform, the types they carry
+         and their total derivations), moved out of DataFrame.fs. Before every file that is written
+         over it; it reads only Fuaran.Core. -->
+    <Compile Include="Algebra.fs" />
     <Compile Include="DataFrame.fs" />
     <!-- Phase 736 (D736.1) - the static schema walk (Phase 112) and the knowledge it carries, moved
          out of DataFrame.fs. After it: the walk types a step through the evaluator's own rules. -->
