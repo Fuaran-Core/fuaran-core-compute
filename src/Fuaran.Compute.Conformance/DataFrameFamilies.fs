@@ -60,8 +60,19 @@ module DataFrameFamilies =
               "an op the table refuses and a pipeline that does not evaluate are only skipped"
           r "Conformance.paramLaws" Built "one paramsOf member is dropped each iteration and must refuse UnboundParam"
           r "Conformance.schemaWalkLaws" NoRefusal "an evaluator rejection is skipped"
+          // Phase 739 - the unknown-column refusal is built for every listed column of every accepted step;
+          // Phase 743 - and the unresolved-source and name refusals for every other table it reads.
+          r
+              "SchemaWalkReadsConformance.laws"
+              Built
+              "each column readsOf lists is dropped alone from every input the step evaluates over and must refuse UnknownColumn naming it, beside the listed columns alone and a drawn subset; each other table the step reads is denied (UnresolvedSource), has each column peerReadsOf lists dropped alone (UnknownColumn) and, where namesMustMatch names it, its names altered (JoinError), every iteration"
           r "Conformance.nowLaws" Built "the unpinned clock must refuse UnpinnedClock, built each iteration"
           r "Conformance.slotParamLaws" Built "the unbound and mistyped slots are built each iteration"
+          // Phase 744 - the knot parameter's refusals are built each iteration.
+          r
+              "KnotParamConformance.laws"
+              Built
+              "a value breaking the knot rule, a value that is no knot list and an unbound parameter are built each iteration and must refuse InvalidKnots, UnboundParam and UnboundParam"
           r
               "Conformance.plannerLaws"
               Drawn
@@ -114,6 +125,11 @@ module DataFrameFamilies =
               [ "invert's refusal population (delegates to columnarOpLawsWith)"
                 "decimal cell" ]
           "Conformance.schemaWalkLaws", Guarded [ "derivation verdict (its own parity vacuity guard)"; "decimal step" ]
+          // Phase 739 - a draw that never accepts a verb, never reaches a ranking window over an unread
+          // `Of` or never drops an expression's column certifies the reads over less than it says; Phase
+          // 743 - and one that never judges a verb reading another table, or a model form, certifies its
+          // other tables over less.
+          "SchemaWalkReadsConformance.laws", Guarded [ "step"; "peer" ]
           // Phase 338 — a draw that reached no decided derive, no cells-decided one, no all-null
           // decided column or no refusal certifies the typing rule over less than it says.
           "DeriveTypingConformance.laws", Guarded [ "typing" ]
@@ -143,6 +159,10 @@ module DataFrameFamilies =
           Unconditional "each iteration compares evalFrom against a full evalPipeline over the same change"
           // Phase 321 — guarded on the decimal params it binds (one draw in three).
           "Conformance.paramLaws", Guarded [ "decimal param" ]
+          // Phase 744 - the iteration index cycles the six kind and outside pairs.
+          "KnotParamConformance.laws",
+          Unconditional
+              "each iteration BUILDS the bound, literal, broken, malformed and unbound runs over the same drawn table, and the iteration index cycles every kind under every outside rule - the draw varies the table, the knots and which cells are ints, never which branch is taken"
           "Conformance.slotParamLaws",
           Unconditional
               "each iteration BUILDS the bound, substituted, unbound, mistyped and literal-only runs over the same drawn table — the draw varies the table, the page size and which column is ordered on, never which branch is taken"
@@ -203,8 +223,12 @@ module DataFrameFamilies =
           c "incrementalLawsWith" [ Takes.StreamGen ] optIn []
           c "paramLaws" none optIn []
           c "schemaWalkLaws" none optIn []
+          // Phase 739 - the step reads, in their own module.
+          f "SchemaWalkReadsConformance" "laws" none optIn []
           c "nowLaws" none optIn []
           c "slotParamLaws" none optIn []
+          // Phase 744 - the knot parameter, in its own module.
+          f "KnotParamConformance" "laws" none optIn []
           // Phase 269 — the planner held to the reference as written.
           c "plannerLaws" none optIn []
 

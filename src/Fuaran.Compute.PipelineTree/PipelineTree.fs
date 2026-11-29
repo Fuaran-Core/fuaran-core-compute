@@ -360,7 +360,8 @@ module PipelineTree =
         | InParam(x, _)
         | Rounded(x, _)
         | Convert(x, _)
-        | Interpolate(x, _, _, _) -> exprCols x
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> exprCols x
         | Coalesce xs
         | ApplyFn(_, xs)
         | Call(_, xs) -> xs |> List.collect exprCols

@@ -77,6 +77,7 @@ rewrites it); no count here is written by hand.
 | `Fuaran.Compute.DataFrame` | `DataFrameCodec` | 7 | 0 | 0 | 0 | 0 | 0 | 7 |
 | `Fuaran.Compute.DataFrame` | `Delta` | 21 | 0 | 0 | 0 | 0 | 0 | 21 |
 | `Fuaran.Compute.DataFrame` | `DeltaCodec` | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+| `Fuaran.Compute.DataFrame` | `EvalError` | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | `Fuaran.Compute.DataFrame` | `FitSpec` | 6 | 0 | 0 | 0 | 0 | 0 | 6 |
 | `Fuaran.Compute.DataFrame` | `FnDef` | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | `Fuaran.Compute.DataFrame` | `Incremental` | 25 | 3 | 0 | 0 | 0 | 0 | 22 |
@@ -88,12 +89,12 @@ rewrites it); no count here is written by hand.
 | `Fuaran.Compute.DataFrame` | `Plan` | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
 | `Fuaran.Compute.DataFrame` | `PredictSpec` | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
 | `Fuaran.Compute.DataFrame` | `RowIdentity` | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
-| `Fuaran.Compute.DataFrame` | `SchemaWalk` | 17 | 2 | 0 | 1 | 0 | 0 | 14 |
+| `Fuaran.Compute.DataFrame` | `SchemaWalk` | 20 | 2 | 0 | 1 | 0 | 0 | 17 |
 | `Fuaran.Compute.DataFrame` | `Slot` | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
 | `Fuaran.Compute.DataFrame` | `Syntax` | 33 | 0 | 33 | 0 | 0 | 0 | 0 |
-| `Fuaran.Compute.DataFrame` | `Transform` | 27 | 14 | 0 | 0 | 0 | 0 | 13 |
+| `Fuaran.Compute.DataFrame` | `Transform` | 29 | 14 | 0 | 0 | 0 | 0 | 15 |
 | `Fuaran.Compute.DataFrame` | `WorkerPool` | 5 | 0 | 0 | 0 | 0 | 2 | 3 |
-| **Total** |  | 254 | 35 | 49 | 8 | 0 | 5 | 157 |
+| **Total** |  | 260 | 35 | 49 | 8 | 0 | 5 | 163 |
 <!-- operation-coverage:end -->
 
 ## Adopted from the kit's release asset

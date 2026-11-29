@@ -446,6 +446,19 @@ type ColExpr =
     /// Wire: `{"$type":"interpolate","expr":…,"knots":[[x,y],…],"kind":"linear"|"step"|"monotoneCubic",
     /// "outside":"clamp"|"null"}`.
     | Interpolate of ColExpr * knots: (float * float) list * kind: InterpKind * outside: InterpOutside
+    /// `Interpolate` whose knots are a LIST-valued named parameter (Phase 744, `docs/decisions/D0744.1.md`)
+    /// — the curve a control's value states, read by the pipeline rather than spliced into it. It is to
+    /// `Interpolate` what `InParam` is to `InList`: it resolves by SUBSTITUTION, through the same seam
+    /// (`substituteListParams`), into `Interpolate` with the bound knots, so everything after
+    /// substitution — the knot rule (`EvalError.InvalidKnots` when the step resolves), typing, units,
+    /// totality and every answer — is the literal form's. The value is the cells `x0, y0, x1, y1, …`, two
+    /// to a knot, each an `Int` (read as its float) or a `Float`; a value of any other shape binds
+    /// nothing, and one that reaches evaluation unsubstituted is a strict `EvalError.UnboundParam`
+    /// naming it. It shares the scalar params' namespace, so `paramsOf` reports it.
+    ///
+    /// Wire: `{"$type":"interpolate","expr":…,"param":"<name>","kind":…,"outside":…}` — the same
+    /// `interpolate` tag as the literal form, with `param` in place of `knots` (exactly one of the two).
+    | InterpolateParam of ColExpr * name: string * kind: InterpKind * outside: InterpOutside
 
 /// One aggregate in a `GroupBy` / `Pivot`: an output `Name`, the aggregate `Fn`, over column `Of`.
 type Agg = { Name: string; Fn: AggFn; Of: string }
@@ -1064,6 +1077,8 @@ module ColExpr =
         | Arg _ -> []
         | Call(_, args) -> args |> List.collect paramNames
         | Interpolate(x, _, _, _) -> paramNames x
+        // Phase 744: a knot parameter is a list param, in the same namespace.
+        | InterpolateParam(x, n, _, _) -> paramNames x @ [ n ]
 
     /// The distinct `Param` names an expression references, first-occurrence order, deduplicated.
     let paramsOf (e: ColExpr) : string list = paramNames e |> List.distinct
@@ -1109,11 +1124,41 @@ module ColExpr =
         | Arg _ -> e
         | Call(name, args) -> Call(name, args |> List.map (substitute env))
         | Interpolate(x, knots, kind, outside) -> Interpolate(substitute env x, knots, kind, outside)
+        // A knot parameter is a LIST param: scalar substitution walks through and never binds it.
+        | InterpolateParam(x, n, kind, outside) -> InterpolateParam(substitute env x, n, kind, outside)
+
+    /// A knot parameter's value read as knots (Phase 744, D744.1): the cells in order, two to a knot
+    /// — `x0, y0, x1, y1, …` — each an `Int`, read as its float, or a `Float`. Any other value (an odd
+    /// count, or a cell of another case) is no knot list, and `None`. Nothing else is checked here: the
+    /// knot rule is `Interpolate`'s, applied when the step resolves.
+    let private knotsOfCells (cells: Cell list) : (float * float) list option =
+        let coordinate (c: Cell) =
+            match c with
+            | Int v -> Some(float v)
+            | Float v -> Some v
+            | _ -> None
+
+        let rec pairs acc cells =
+            match cells with
+            | [] -> Some(List.rev acc)
+            | x :: y :: rest ->
+                match coordinate x, coordinate y with
+                | Some x, Some y -> pairs ((x, y) :: acc) rest
+                | _ -> None
+            | [ _ ] -> None
+
+        pairs [] cells
 
     /// Substitute every `InParam(x, n)` bound in `listEnv` with `InList(x, <items as literals>)`,
     /// leaving unbound list params intact — the list-valued twin of `substitute` (Phase 91). A host
     /// binds a multi-select control's selection here; the "empty selection ⇒ no constraint" idiom
     /// is host-side policy (prune the step), exactly as for scalar params.
+    ///
+    /// The same seam binds a knot parameter (Phase 744, D744.1): `InterpolateParam(x, n, kind, outside)`
+    /// bound to a knot list (`x0, y0, x1, y1, …`, each an `Int` or a `Float`) becomes
+    /// `Interpolate(x, <those knots>, kind, outside)`, the literal form, whose knot rule the step
+    /// applies when it resolves. A value of any other shape binds nothing and is left as the parameter,
+    /// so evaluation refuses it `UnboundParam` naming it.
     let rec substituteListParams (listEnv: Map<string, Cell list>) (e: ColExpr) : ColExpr =
         match e with
         | Col _
@@ -1145,6 +1190,12 @@ module ColExpr =
         | Arg _ -> e
         | Call(name, args) -> Call(name, args |> List.map (substituteListParams listEnv))
         | Interpolate(x, knots, kind, outside) -> Interpolate(substituteListParams listEnv x, knots, kind, outside)
+        | InterpolateParam(x, n, kind, outside) ->
+            let x = substituteListParams listEnv x
+
+            match Map.tryFind n listEnv |> Option.bind knotsOfCells with
+            | Some knots -> Interpolate(x, knots, kind, outside)
+            | None -> InterpolateParam(x, n, kind, outside)
 
     /// Replace every `Now g` with `Lit (clock g)` — the clock-pinning twin of `substitute`
     /// (Phase 125). A `Now` resolves this way and no other: Core holds no clock, so the reading is
@@ -1200,6 +1251,7 @@ module ColExpr =
         | Arg _ -> e
         | Call(name, args) -> Call(name, args |> List.map go)
         | Interpolate(x, knots, kind, outside) -> Interpolate(go x, knots, kind, outside)
+        | InterpolateParam(x, n, kind, outside) -> InterpolateParam(go x, n, kind, outside)
 
     /// Does the expression name `now` anywhere? The `paramsOf` analogue for the clock: a host that
     /// needs to know whether a pipeline is clock-dependent (to decide caching, or to refuse to
@@ -1224,13 +1276,70 @@ module ColExpr =
         | Convert(x, _) -> usesNow x
         | Arg _ -> false
         | Call(_, args) -> args |> List.exists usesNow
-        | Interpolate(x, _, _, _) -> usesNow x
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> usesNow x
 
 /// Pure, total derivations over a `Transform` pipeline (Phase 77) — the load-bearing helper for a
 /// host that wires a filter/state value into a declarative pipeline: `paramsOf` names every param the
 /// pipeline depends on, so dependency edges + reactivity + unbound-param pruning are all *derived*.
 [<RequireQualifiedAccess>]
 module Transform =
+
+    /// The step's verb, as a finding about it names it: the verb's canonical wire tag (`"groupBy"`,
+    /// `"kmeans"`), the spelling the planner's report, the incremental seam's fall-back reasons and a
+    /// consumer's own message all read, so none of them keeps a copy (Phase 739). Total over the closed
+    /// `Transform`: a verb this file admits is named here or the package does not compile.
+    let verbName (t: Transform) : string =
+        match t with
+        | Filter _ -> "filter"
+        | Project _ -> "project"
+        | Derive _ -> "derive"
+        | GroupBy _ -> "groupBy"
+        | Join _ -> "join"
+        | Window _ -> "window"
+        | Pivot _ -> "pivot"
+        | Unpivot _ -> "unpivot"
+        | Sort _ -> "sort"
+        | Distinct -> "distinct"
+        | Limit _ -> "limit"
+        | Union _ -> "union"
+        | Intersect _ -> "intersect"
+        | Except _ -> "except"
+        | Define _ -> "define"
+        | Fit _ -> "fit"
+        | Predict _ -> "predict"
+        | KMeans _ -> "kmeans"
+        | Bootstrap _ -> "bootstrap"
+
+    /// The tables a step reads besides its input, in the order the step names them (Phase 743,
+    /// `D743.1`): a join's right source, a set operation's peer, a prediction's model (its training rows
+    /// or its coefficient table); `[]` for a step that reads none. Every one is a source the evaluator
+    /// resolves, so a consumer that admits only the sources a pipeline names reads them here. Total over
+    /// the closed `Transform`: a verb this file admits is answered here or the package does not compile.
+    let sourcesOf (t: Transform) : DataSource list =
+        match t with
+        | Join(source, _, _)
+        | Union source
+        | Intersect source
+        | Except source -> [ source ]
+        | Predict spec ->
+            match spec.Model with
+            | PredictModel.Training source
+            | PredictModel.Coefficients source -> [ source ]
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Sort _
+        | Distinct
+        | Limit _
+        | Define _
+        | Fit _
+        | KMeans _
+        | Bootstrap _ -> []
 
     /// The `Param` names a single step references (only `Filter` / `Derive` carry a `ColExpr`; every
     /// other verb contributes none). Occurrence order, with duplicates.
@@ -1492,6 +1601,36 @@ type EvalError =
     /// the group, the replicate and the aggregate.
     | BootstrapError of detail: string
 
+/// Derivations over an `EvalError` (Phase 743).
+[<RequireQualifiedAccess>]
+module EvalError =
+
+    /// The error's discriminator (Phase 743, `D743.1`): its case's name, exactly as this file spells it
+    /// (`"UnknownColumn"`, `"KMeansError"`), and nothing else, so it names no column, no value and no
+    /// detail and is safe to log or to carry as a halt reason. A rename of a case is a change of this
+    /// string, which the suite pins case by case. Total over the closed `EvalError` with no catch-all:
+    /// an error this file adds is named here or the package does not compile.
+    let kind (e: EvalError) : string =
+        match e with
+        | UnknownColumn _ -> "UnknownColumn"
+        | TypeError _ -> "TypeError"
+        | AggError _ -> "AggError"
+        | JoinError _ -> "JoinError"
+        | ArityError _ -> "ArityError"
+        | UnresolvedSource _ -> "UnresolvedSource"
+        | OverflowError _ -> "OverflowError"
+        | UnboundParam _ -> "UnboundParam"
+        | UnpinnedClock _ -> "UnpinnedClock"
+        | UnitMismatch _ -> "UnitMismatch"
+        | FunctionError _ -> "FunctionError"
+        | RecursiveFunction _ -> "RecursiveFunction"
+        | ExpansionTooLarge _ -> "ExpansionTooLarge"
+        | InvalidKnots _ -> "InvalidKnots"
+        | UnsupportedFit _ -> "UnsupportedFit"
+        | FitError _ -> "FitError"
+        | KMeansError _ -> "KMeansError"
+        | BootstrapError _ -> "BootstrapError"
+
 /// A curve prepared once per step (Phase 596, `DECISIONS.md` D48): the knots as arrays, and for a
 /// monotone cubic the tangent at every knot under the pinned slope rule.
 type internal PreparedCurve =
@@ -1703,7 +1842,8 @@ module FnDef =
         | InParam(x, _)
         | Rounded(x, _)
         | Convert(x, _)
-        | Interpolate(x, _, _, _) -> [ x ]
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> [ x ]
         | Coalesce xs
         | ApplyFn(_, xs)
         | Call(_, xs) -> xs
@@ -1925,6 +2065,7 @@ module FnDef =
         | Rounded(x, r) -> Rounded(go x, r)
         | Convert(x, u) -> Convert(go x, u)
         | Interpolate(x, knots, kind, outside) -> Interpolate(go x, knots, kind, outside)
+        | InterpolateParam(x, n, kind, outside) -> InterpolateParam(go x, n, kind, outside)
 
     /// Callee first: every definition's size over its parameters, refusing one whose body alone
     /// expands past the bound. The call graph is acyclic (checked first), so every pass sizes one.
@@ -3822,6 +3963,10 @@ module DataFrame =
             |> Result.bind (fun (_, x') ->
                 Interpolation.validate knots
                 |> Result.map (fun () -> None, Interpolate(x', knots, kind, outside)))
+        // Phase 744: a knot parameter resolves by substitution before this walk, as `InParam` does; one
+        // still here is unbound, and the resolver refuses it by name.
+        | InterpolateParam(x, n, kind, outside) ->
+            go x |> Result.map (fun (_, x') -> None, InterpolateParam(x', n, kind, outside))
         // Phase 596: expansion (`FnDef.expand`) removes every call and argument before a step
         // resolves; one that reaches here is refused by name.
         | Call(name, _) ->
@@ -3939,6 +4084,9 @@ module DataFrame =
             | Ok(_, resolved) -> go resolved
             | Error err -> RFail err
         | Interpolate(x, knots, kind, outside) -> RInterpolate(Interpolation.prepare knots kind outside, go x)
+        // Phase 744: a knot parameter resolves by substitution (`substituteListParams`) BEFORE
+        // evaluation, as `InParam` does; one that reaches here is unbound, with `InParam`'s strictness.
+        | InterpolateParam(_, name, _, _) -> RFail(UnboundParam(name, env |> Map.toList |> List.map fst))
         // Phase 596: expanded away before evaluation; one that reaches here is refused by name.
         | Call(name, _) ->
             RFail(
@@ -4422,7 +4570,8 @@ module DataFrame =
         // A conversion answers a float (D29): the typing of the cast it resolves to, a factor or not.
         | Convert(x, _) -> Typing.cast FloatType (go x)
         // Phase 596: a curve answers a float, null where its operand is.
-        | Interpolate(x, _, _, _) -> Typing.interpolate (go x)
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> Typing.interpolate (go x)
         // Expanded away before a step is typed; unexpanded, the typer does not decide it.
         | Call _
         | Arg _ -> Unknown
@@ -4487,7 +4636,8 @@ module DataFrame =
         | Convert _
         | Arg _
         | Call _
-        | Interpolate _ -> typing cols e = Of ty
+        | Interpolate _
+        | InterpolateParam _ -> typing cols e = Of ty
 
     /// A float arm beside a decimal arm in one derived column (Phase 338, carried from 321): the
     /// static half of the refusal. Every such expression is `Unknown` to the typer, because the
@@ -4745,7 +4895,8 @@ module DataFrame =
             | Quotient(a, b, _) -> exprCols a @ exprCols b
             | Rounded(x, _) -> exprCols x
             | Convert(x, _) -> exprCols x
-            | Interpolate(x, _, _, _) -> exprCols x
+            | Interpolate(x, _, _, _)
+            | InterpolateParam(x, _, _, _) -> exprCols x
             // A body reads no column, so a call reads exactly what its arguments read.
             | Call(_, xs) -> xs |> List.collect exprCols
             | Arg _ -> []
@@ -4837,7 +4988,8 @@ module DataFrame =
             // error, and the verdict answers over the schema alone.
             | Param _
             | Now _
-            | InParam _ -> false
+            | InParam _
+            | InterpolateParam _ -> false
             | Binary(op, a, b) ->
                 exprTotal cols a
                 && exprTotal cols b
@@ -5180,28 +5332,6 @@ module DataFrame =
 
             go (Some start) [] pipeline |> List.toArray
 
-        let private verbName (t: Transform) : string =
-            match t with
-            | Filter _ -> "filter"
-            | Project _ -> "project"
-            | Derive _ -> "derive"
-            | GroupBy _ -> "groupBy"
-            | Join _ -> "join"
-            | Window _ -> "window"
-            | Pivot _ -> "pivot"
-            | Unpivot _ -> "unpivot"
-            | Sort _ -> "sort"
-            | Distinct -> "distinct"
-            | Limit _ -> "limit"
-            | Union _ -> "union"
-            | Intersect _ -> "intersect"
-            | Except _ -> "except"
-            | Define _ -> "define"
-            | Fit _ -> "fit"
-            | Predict _ -> "predict"
-            | KMeans _ -> "kmeans"
-            | Bootstrap _ -> "bootstrap"
-
         // ---- reordering: a Filter bubbles ahead of the Sort / Derive it follows ----
 
         /// Why a `Filter` may not move ahead of `prev`, over the schema before `prev`; `None`
@@ -5282,7 +5412,7 @@ module DataFrame =
                                   At = step.WrittenAt
                                   Detail =
                                     "filter moved ahead of the "
-                                    + verbName prev.Step
+                                    + Transform.verbName prev.Step
                                     + " at "
                                     + string prev.WrittenAt }
 
@@ -5383,7 +5513,11 @@ module DataFrame =
                                 kept,
                                 { Class = RewriteClass.PruneColumns
                                   At = wi
-                                  Detail = "dropped " + String.concat ", " dropped + " ahead of the " + verbName t }
+                                  Detail =
+                                    "dropped "
+                                    + String.concat ", " dropped
+                                    + " ahead of the "
+                                    + Transform.verbName t }
                             )
                         | _ -> None
 
@@ -10517,7 +10651,7 @@ module DataFrame =
     /// (`RowNumber` / the three ranks / `NTile`) is computed entirely from the ORDER key, so its
     /// `Of` is unused and an unresolvable name there is not an error (Phase 101 extends the
     /// pre-existing `RowNumber`/`Rank` carve-out to the ranking family it grew into).
-    let private windowReadsOf (fn: WindowFn) : bool =
+    let internal windowReadsOf (fn: WindowFn) : bool =
         match fn with
         | RowNumber
         | Rank
@@ -15021,33 +15155,8 @@ module DataFrame =
 
     let private unionAll (xs: Set<string> list) : Set<string> = (Set.empty, xs) ||> List.fold Set.union
 
-    /// The source columns a `ColExpr` references.
-    let rec private exprCols (e: ColExpr) : Set<string> =
-        match e with
-        | Col n -> Set.singleton n
-        | Lit _ -> Set.empty
-        // A `Param` references the evaluation env, not a source column (Phase 77) — no column dep.
-        | Param _ -> Set.empty
-        | Binary(_, a, b) -> Set.union (exprCols a) (exprCols b)
-        | Not x -> exprCols x
-        | Coalesce xs -> unionAll (xs |> List.map exprCols)
-        | Case(cases, els) ->
-            unionAll (
-                exprCols els
-                :: (cases |> List.collect (fun (w, t) -> [ exprCols w; exprCols t ]))
-            )
-        | Cast(_, x) -> exprCols x
-        | ApplyFn(_, xs) -> unionAll (xs |> List.map exprCols)
-        | InList(x, items) -> unionAll ((x :: items) |> List.map exprCols)
-        | IsNull x -> exprCols x
-        | InParam(x, _) -> exprCols x
-        | Now _ -> Set.empty
-        | Quotient(a, b, _) -> Set.union (exprCols a) (exprCols b)
-        | Rounded(x, _) -> exprCols x
-        | Convert(x, _) -> exprCols x
-        | Interpolate(x, _, _, _) -> exprCols x
-        | Call(_, xs) -> unionAll (xs |> List.map exprCols)
-        | Arg _ -> Set.empty
+    /// The source columns a `ColExpr` references: the planner's walk, as a set.
+    let private exprCols (e: ColExpr) : Set<string> = Set.ofList (Planner.exprCols e)
 
     /// The source columns a single step references — an over-approximation is safe (it only makes the
     /// incremental check more conservative, never less). A right-hand `Join`/`Union` source is a
@@ -15175,6 +15284,7 @@ module DataFrame =
         | Rounded(x, _) -> "rounded(" + exprText x + ")"
         | Convert(x, u) -> "convert(" + exprText x + ", " + Unit.render u + ")"
         | Interpolate(x, _, _, _) -> "interpolate(" + exprText x + ")"
+        | InterpolateParam(x, n, _, _) -> "interpolate(" + exprText x + "; $" + n + ")"
         | Call(name, xs) -> name + "(" + args xs + ")"
         | Arg a -> "arg(" + a + ")"
 
@@ -15526,7 +15636,8 @@ module SchemaWalk =
         | Cast(_, a)
         | Rounded(a, _)
         | Convert(a, _)
-        | Interpolate(a, _, _, _) -> go a
+        | Interpolate(a, _, _, _)
+        | InterpolateParam(a, _, _, _) -> go a
         | Case(cases, els) -> first ((cases |> List.collect (fun (w, t) -> [ w; t ])) @ [ els ])
         | InList(a, items) -> first (a :: items)
         // Phase 596: the walk reads the EXPANDED pipeline (`ofPipelineFrom`), so a call is its body
@@ -16065,6 +16176,128 @@ module SchemaWalk =
     let ofPipeline (schema: Schema) (pipeline: Transform list) : SchemaKnowledge =
         ofPipelineFrom noSources (ofSchema schema) pipeline
 
+    /// The input columns a step REQUIRES (Phase 739, `D739.1`): exactly the names whose absence from
+    /// its input the evaluator refuses as `EvalError.UnknownColumn`, distinct, in the order the step
+    /// names them. `ofTransform` says what a step answers; this says what it reads, so a consumer that
+    /// checks a pipeline before running it holds each step's reads against the knowledge before that
+    /// step and keeps no per-verb copy of either.
+    ///
+    /// - A column of an EXPRESSION (a filter's predicate, a derive's, a fit's or a prediction's terms
+    ///   and offset, a clustering's features) is required although the evaluator refuses it only where
+    ///   an evaluation reaches it (`ResolvedExpr`): over no rows, in an untaken `Case` branch or behind
+    ///   a `Coalesce` that stopped early it is not read. Which branch is reached is the data's, and a
+    ///   static reader holds none.
+    /// - A `Sort` key and a `Window` partition and order key are refused by name (`unknownKey`, D21 and
+    ///   D26), and are required; a key held in a `Slot.Param` is named only once it is bound
+    ///   (`Transform.substitute`), so the step as written requires nothing of it. A ranking window
+    ///   function (`RowNumber`, the three ranks, `NTile`) never reads its `Of`.
+    /// - A step's other table (a join's right source, a set operation's peer, a prediction's model) is
+    ///   not its input: what the step requires of it is `peerReadsOf`'s. A set operation requires its
+    ///   input's column NAMES to equal its peer's, which is a refusal of its own (`JoinError`, answered
+    ///   by `namesMustMatch`) and not a read.
+    ///
+    /// Total over the closed `Transform` with no catch-all, so a verb this file admits is answered here
+    /// or the package does not compile.
+    let readsOf (step: Transform) : string list =
+        let exprs = List.collect DataFrame.Planner.exprCols
+
+        let reads =
+            match step with
+            | Filter p -> exprs [ p ]
+            | Derive(_, e) -> exprs [ e ]
+            | Project pairs -> pairs |> List.map fst
+            | GroupBy(keys, aggs) -> keys @ (aggs |> List.map _.Of)
+            | Join(_, on, _) -> on |> List.map fst
+            | Window spec ->
+                (if DataFrame.windowReadsOf spec.Fn then [ spec.Of ] else [])
+                @ spec.PartitionBy
+                @ (spec.OrderBy |> List.map fst)
+            | Pivot spec -> spec.Index @ [ spec.On; spec.Values ]
+            | Unpivot(idVars, valueVars) -> idVars @ valueVars
+            | Sort by -> by |> List.choose (fst >> Slot.tryLit)
+            | Fit spec ->
+                (spec.Response :: spec.GroupBy)
+                @ Option.toList spec.Weights
+                @ exprs (FitSpec.exprs spec)
+            | Predict spec -> spec.Fit.GroupBy @ exprs (FitSpec.exprs spec.Fit)
+            | KMeans spec -> spec.GroupBy @ exprs (KMeansSpec.exprs spec)
+            | Bootstrap spec -> spec.GroupBy @ Option.toList spec.Cluster @ (spec.Aggregates |> List.map _.Of)
+            | Distinct
+            | Limit _
+            | Union _
+            | Intersect _
+            | Except _
+            | Define _ -> []
+
+        List.distinct reads
+
+    /// What a step requires of each table it reads besides its input (Phase 743, `D743.1`), one entry
+    /// per source `Transform.sourcesOf` names, in its order: the names whose absence from THAT table the
+    /// evaluator refuses as `EvalError.UnknownColumn`, distinct, in the order the step names them.
+    /// `readsOf`'s twin for the other tables, so a consumer holds each list against
+    /// `ofSource` of its source exactly as it holds `readsOf` against the step's input.
+    ///
+    /// - A `Join` requires the RIGHT key of every pair, for every kind (`joinKeyIdx` resolves both
+    ///   sides before a kind is read).
+    /// - A `Predict` from its training rows requires of them what a `Fit` of its spec requires of its
+    ///   input (the training design is the fit's: the response, the group keys, the weights, every
+    ///   column a term or the offset names); from a coefficient table, the spec's group keys, `term`
+    ///   and `estimate` (its other columns are not read).
+    /// - A set operation requires no column of its peer by name: it refuses a peer whose names differ
+    ///   from its input's as a `JoinError` (`namesMustMatch`), so its entry lists nothing.
+    ///
+    /// Total over the closed `Transform` with no catch-all.
+    let peerReadsOf (step: Transform) : (DataSource * string list) list =
+        match step with
+        | Join(source, on, _) -> [ source, on |> List.map snd |> List.distinct ]
+        | Union source
+        | Intersect source
+        | Except source -> [ source, [] ]
+        | Predict spec ->
+            match spec.Model with
+            | PredictModel.Training source -> [ source, readsOf (Fit spec.Fit) ]
+            | PredictModel.Coefficients source -> [ source, List.distinct (spec.Fit.GroupBy @ [ "term"; "estimate" ]) ]
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Sort _
+        | Distinct
+        | Limit _
+        | Define _
+        | Fit _
+        | KMeans _
+        | Bootstrap _ -> []
+
+    /// The table whose column NAMES, in order, the step's input must carry exactly (Phase 743,
+    /// `D743.1`): the peer of a `Union`, an `Intersect` or an `Except`, each of which the evaluator
+    /// refuses as a `JoinError` when the two name lists differ, before it reads a row; `None` for every
+    /// other step. Total over the closed `Transform` with no catch-all.
+    let namesMustMatch (step: Transform) : DataSource option =
+        match step with
+        | Union source
+        | Intersect source
+        | Except source -> Some source
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Join _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Sort _
+        | Distinct
+        | Limit _
+        | Define _
+        | Fit _
+        | Predict _
+        | KMeans _
+        | Bootstrap _ -> None
+
     // ---- Phase 557 (D43 choice (c)): the discrete decisions a host-rounded value reaches ----
 
     /// The decisions inside ONE expression at step `i`: a `Round` / `Floor` / `Ceil` / `Rounded`
@@ -16104,7 +16337,8 @@ module SchemaWalk =
         | Convert(a, _) -> go a
         // Phase 596: a curve that jumps — a step, or a null outside its knots — decides which side of
         // a knot its operand fell; a continuous one (linear or monotone cubic, clamped) decides nothing.
-        | Interpolate(a, _, kind, outside) ->
+        | Interpolate(a, _, kind, outside)
+        | InterpolateParam(a, _, kind, outside) ->
             match kind, outside with
             | InterpKind.Step, _
             | _, InterpOutside.Null -> over "interpolate" a @ go a
@@ -16629,6 +16863,15 @@ module DataFrameCodec =
                   "knots", knotsJson knots
                   "kind", JStr(tagIn interpKinds kind)
                   "outside", JStr(tagIn interpOutsides outside) ]
+        // Phase 744: the same tag, with `param` in place of `knots`, as `in` carries `param` in place of
+        // `items`; the literal form's bytes do not move.
+        | InterpolateParam(x, name, kind, outside) ->
+            Canonical.typed
+                "interpolate"
+                [ "expr", encodeExpr x
+                  "param", JStr name
+                  "kind", JStr(tagIn interpKinds kind)
+                  "outside", JStr(tagIn interpOutsides outside) ]
 
     let private field k el =
         match el with
@@ -16855,15 +17098,31 @@ module DataFrameCodec =
                 field "expr" el
                 |> Result.bind decodeExpr
                 |> Result.bind (fun x ->
-                    field "knots" el
-                    |> Result.bind knotsOf
+                    // Phase 744 — exactly one of `knots` (the literal curve) / `param` (a knot parameter),
+                    // as `in` takes exactly one of `items` / `param`.
+                    let knots =
+                        match tryField "knots" el, tryField "param" el with
+                        | Some kj, None -> knotsOf kj |> Result.map Choice1Of2
+                        | None, Some pj -> strOf pj |> Result.map Choice2Of2
+                        | Some _, Some _ ->
+                            Error(
+                                MalformedShape(
+                                    "interpolate: give exactly ONE of \"knots\" (the curve's [x, y] pairs) or \"param\" (a knot parameter), not both"
+                                )
+                            )
+                        | None, None -> Error(MissingField "knots")
+
+                    knots
                     |> Result.bind (fun knots ->
                         field "kind" el
                         |> Result.bind (tagOf interpKinds)
                         |> Result.bind (fun kind ->
                             field "outside" el
                             |> Result.bind (tagOf interpOutsides)
-                            |> Result.map (fun outside -> Interpolate(x, knots, kind, outside)))))
+                            |> Result.map (fun outside ->
+                                match knots with
+                                | Choice1Of2 knots -> Interpolate(x, knots, kind, outside)
+                                | Choice2Of2 name -> InterpolateParam(x, name, kind, outside)))))
             | "convert" ->
                 field "unit" el
                 |> Result.bind strOf
