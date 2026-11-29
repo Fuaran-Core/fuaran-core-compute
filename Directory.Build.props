@@ -60,7 +60,7 @@
          tagged, so Phase 734's change (the release record leaves STABILITY.md for a directory per version
          under docs/releases/, a file per change; no package surface moves) advanced the slot to 0.48.0,
          a DRAFT: docs/releases/0.48.0/README.md heads it. -->
-    <Version>0.49.0</Version>
+    <Version>0.50.0</Version>
     <Authors>Andrew J. Willshire</Authors>
     <Company>Diametrical Ltd</Company>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
