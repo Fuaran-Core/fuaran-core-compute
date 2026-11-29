@@ -15,6 +15,10 @@
          chosen at compile time. Before DataFrame.fs: the evaluator takes its kernel set as a value. -->
     <Compile Include="Kernels.fs" />
     <Compile Include="DataFrame.fs" />
+    <!-- Phase 736 (D736.1) - the step as data and the worker pool (Phases 375, 376), moved out of
+         DataFrame.fs. After it: a hand-off runs its step through the evaluator's own resolve and
+         row loops, and the pool is the runner the evaluator's `DataFrame.pool` hook names. -->
+    <Compile Include="WorkerPool.fs" />
     <!-- Phase 269 — the planner's public face over the engine in DataFrame.fs. After DataFrame.fs
          (it forwards to `DataFrame.Planner`), before Incremental.fs (the seam plans through it). -->
     <Compile Include="Plan.fs" />
