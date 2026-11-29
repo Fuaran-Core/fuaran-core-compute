@@ -14,7 +14,7 @@ open Fuaran.Core
 //  tier's grid validator refusing a field no step can produce, a planner sizing
 //  a result, a domain checking a reader against its producer. `Transform` is
 //  data, so the answer is derivable from the input schema alone — and deriving
-//  it in a CONSUMER is where it goes wrong, because the next verb this file
+//  it in a CONSUMER is where it goes wrong, because the next verb this package
 //  admits silently invalidates a copy nobody recompiles.
 //
 //  ── Why a static walk can answer this, and where it stops ───────────────────
@@ -877,7 +877,7 @@ module SchemaWalk =
     ///   input's column NAMES to equal its peer's, which is a refusal of its own (`JoinError`, answered
     ///   by `namesMustMatch`) and not a read.
     ///
-    /// Total over the closed `Transform` with no catch-all, so a verb this file admits is answered here
+    /// Total over the closed `Transform` with no catch-all, so a verb this package admits is answered here
     /// or the package does not compile.
     let readsOf (step: Transform) : string list =
         let exprs = List.collect DataFrame.Planner.exprCols

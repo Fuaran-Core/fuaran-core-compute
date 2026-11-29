@@ -981,7 +981,7 @@ type Transform =
 
 // ---------------------------------------------------------------------------
 //  Phase 269 — the planner's report vocabulary. The planner itself is `Plan` (Plan.fs), over the
-//  engine `DataFrame.Planner` below; the types live here because the driver reads them.
+//  engine `DataFrame.Planner` (DataFrame.fs); the types live here because the driver reads them.
 // ---------------------------------------------------------------------------
 
 /// One class of rewrite the planner performs (Phase 269). Three classes, and the rule that admits

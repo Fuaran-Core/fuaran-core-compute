@@ -20,6 +20,11 @@ open type Vec
 //  (filter / group / derive / pivot / window) run anywhere as *data* rather than
 //  code (Compute Layer spec §2). FSharp.Core only, Fable-clean — pure folds over
 //  the columnar model, no platform primitives.
+//
+//  This file holds the reference evaluator, `module DataFrame`, and nothing
+//  else (Phase 736, `D736.1`). The algebra it evaluates is `Algebra.fs`, what it
+//  stands on is `EvalSupport.fs`, and the static schema walk, the wire codec and
+//  the worker pool are `SchemaWalk.fs`, `DataFrameCodec.fs` and `WorkerPool.fs`.
 // ============================================================================
 
 /// The pure reference evaluator + the algebra's pinned semantics. Every host evaluator is
