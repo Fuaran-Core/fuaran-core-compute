@@ -1,6 +1,6 @@
 ### The pipeline wire specification states the tree form, and its corpus gains the `tree` family (Phase 668, `D668.1`) — none, `behaviour`
 
-No signature moves and no byte a hash is computed over moves, so this change RIDES `0.48.0`: every baseline
+No signature moves and no byte a hash is computed over moves, so this change RIDES `0.49.0`: every baseline
 under `api/` and `api/wire/` is unchanged, and so is every law file.
 
 **What changed.** The specification's corpus, which this repository's suite certifies against as a build
