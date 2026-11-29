@@ -2170,17 +2170,38 @@ module DataFrameConformance =
           SampleAdequacy.reached "Conformance.plannerLaws" "refused pipeline" seed [ "refused", refused ]
           SampleAdequacy.reached "Conformance.plannerLaws" "decimal sample" seed [ "decimal", decimals ] ]
 
-/// The step-reads laws (Phase 739, `D739.1`): `SchemaWalk.readsOf` held to the evaluator's own
-/// unknown-column refusals. A module of its own rather than a member of `DataFrameConformance`: it
+/// The step-reads laws (Phase 739, `D739.1`; Phase 743, `D743.1`): `SchemaWalk.readsOf`,
+/// `Transform.sourcesOf`, `SchemaWalk.peerReadsOf` and `SchemaWalk.namesMustMatch` held to the
+/// evaluator's own refusals. A module of its own rather than a member of `DataFrameConformance`: it
 /// has no pre-split spelling to forward.
 module SchemaWalkReadsConformance =
 
-    /// The family over a reads function: `SchemaWalk.readsOf` for the shipped run, and a wrong port
-    /// for the suite's go-red (Phase 739). Internal: a consumer reads the reads off `SchemaWalk`, and
-    /// this exists so the suite can show a port that differs from it failing.
-    let internal lawsWith (reads: Transform -> string list) (seed: int) (iterations: int) : LawResult list =
+    /// The four answers the family judges (Phase 743): what a step reads of its input, which other
+    /// tables it reads, what it requires of each, and the one whose names its input's must equal.
+    /// Internal: a consumer reads them off `Transform` and `SchemaWalk`, and this exists so the suite
+    /// can show a port that differs from one of them failing.
+    type internal StepReads =
+        { Input: Transform -> string list
+          Sources: Transform -> DataSource list
+          Peers: Transform -> (DataSource * string list) list
+          NamesMatch: Transform -> DataSource option }
+
+    /// The shipped answers, which `laws` judges.
+    let internal shipped: StepReads =
+        { Input = SchemaWalk.readsOf
+          Sources = Transform.sourcesOf
+          Peers = SchemaWalk.peerReadsOf
+          NamesMatch = SchemaWalk.namesMustMatch }
+
+    /// The family over a set of answers: `shipped` for the shipped run, and a wrong port in one of
+    /// them for the suite's go-red (Phase 739, Phase 743).
+    let internal lawsWith (ports: StepReads) (seed: int) (iterations: int) : LawResult list =
         let family = "SchemaWalkReadsConformance.laws"
+        let reads = ports.Input
         let mutable rng = ConfRng.ofSeed seed
+        // The other tables' draws (Phase 743) come from a generator of their own, so the input laws
+        // draw exactly the steps and the subsets they drew before the other tables were judged.
+        let mutable peerRng = ConfRng.ofSeed (seed + 743)
         let mutable necessary = None
         let mutable sufficient = None
         let mutable soundRefusal = None
@@ -2191,10 +2212,30 @@ module SchemaWalkReadsConformance =
         let mutable windowsAccepted: Map<string, int> = Map.empty
         let mutable expressionDrops = 0
         let mutable accepted: Map<string, int> = Map.empty
+        let mutable sourceDenied = None
+        let mutable sourcesOnly = None
+        let mutable peerNecessary = None
+        let mutable peerSufficient = None
+        let mutable peerSound = None
+        let mutable namesRefused = None
+        let mutable namesFree = None
+        let mutable denials = 0
+        let mutable onlyRuns = 0
+        let mutable peerDrops = 0
+        let mutable peerRestricted = 0
+        let mutable peerSubsets = 0
+        let mutable namesDiffered = 0
+        let mutable unlistedRenamed = 0
+        let mutable peersJudged: Map<string, int> = Map.empty
 
         let draw (n: int) : int =
             let k, r = ConfRng.intBelow n rng
             rng <- r
+            k
+
+        let peerDraw (n: int) : int =
+            let k, r = ConfRng.intBelow n peerRng
+            peerRng <- r
             k
 
         let pick (xs: 'T list) : 'T = List.item (draw (List.length xs)) xs
@@ -2238,6 +2279,19 @@ module SchemaWalkReadsConformance =
 
         let keeping (names: Set<string>) (t: Table) : Table =
             without (t.Schema |> List.map _.Name |> List.filter (names.Contains >> not) |> Set.ofList) t
+
+        // A table with the columns in `names` renamed apart from every name it carries, and one with
+        // its columns in reverse order: the two ways a peer's names can differ from its input's.
+        let renaming (names: Set<string>) (t: Table) : Table =
+            let rename (name: string) =
+                if names.Contains name then name + "_renamed" else name
+
+            { Schema = t.Schema |> List.map (fun f -> Field.create (rename f.Name) f.Type)
+              Columns = t.Columns |> List.map (fun c -> { c with Name = rename c.Name }) }
+
+        let reversed (t: Table) : Table =
+            { Schema = List.rev t.Schema
+              Columns = List.rev t.Columns }
 
         let ints = [ "a"; "b" ]
         let floats = [ "x"; "y"; "w" ]
@@ -2352,6 +2406,41 @@ module SchemaWalkReadsConformance =
                 [ col "k" StringType [ Str "p"; Str "q"; Str "u" ]
                   col "r" FloatType [ Float 1.0; Float 2.0; Float 3.0 ] ] }
 
+        // Every other table a step reads is a `Ref` the step names and the iteration resolves (Phase
+        // 743), so a law can deny it, or hand the step an altered copy, without rebuilding the step;
+        // `evalSource` reads an `Embedded` table exactly as a resolved one. `named` is the iteration's
+        // record of what its step names, which the laws read rather than any answer under test.
+        let mutable named: Map<string, Table> = Map.empty
+
+        let naming (name: string) (t: Table) : DataSource =
+            named <- Map.add name t named
+            Ref name
+
+        // Every form of a prediction's model, as the unfold of an exhaustive match with no catch-all,
+        // so a form `PredictModel` gains is a compile error here and the guard then reports one the
+        // sample never judged.
+        let nextModel (m: PredictModel) : PredictModel option =
+            match m with
+            | PredictModel.Training _ -> Some(PredictModel.Coefficients(Ref "coefficients"))
+            | PredictModel.Coefficients _ -> None
+
+        let modelName (m: PredictModel) : string =
+            match m with
+            | PredictModel.Training _ -> "predict from training rows"
+            | PredictModel.Coefficients _ -> "predict from a coefficient table"
+
+        let firstModel = PredictModel.Training(Ref "training")
+
+        let modelNames =
+            firstModel :: List.unfold (nextModel >> Option.map (fun m -> m, m)) firstModel
+            |> List.map modelName
+
+        // The verbs whose step reads another table, by the shapes `Transform.sourcesOf` answers for.
+        let peerVerbs =
+            shapes
+            |> List.filter (Transform.sourcesOf >> List.isEmpty >> not)
+            |> List.map Transform.verbName
+
         // One step of the verb `shape` names, its columns drawn. The verb is the iteration's place in a
         // fixed cycle over `shapes`, so none can be missed, and a window's function is the cycle's
         // `round` over `windowFns`, so a run of `shapes.Length * windowFns.Length` iterations reaches
@@ -2373,7 +2462,7 @@ module SchemaWalkReadsConformance =
                 else
                     Derive("d", Call("twice", [ Binary(Sub, Col l, Col r) ]))
             | GroupBy _ -> GroupBy(pick [ [ "g" ]; [ "h" ]; [ "g"; "h" ] ], aggs ())
-            | Join _ -> Join(Embedded right, [ pick keys, "k" ], pick [ Inner; Left; Right; Outer; Semi; Anti ])
+            | Join _ -> Join(naming "right" right, [ pick keys, "k" ], pick [ Inner; Left; Right; Outer; Semi; Anti ])
             | Window _ -> Window(win (List.item (round % windowFns.Length) windowFns))
             | Pivot _ ->
                 Pivot
@@ -2389,9 +2478,9 @@ module SchemaWalkReadsConformance =
             | Sort _ -> Transform.sortBy [ for _ in 0 .. draw 2 -> pick all, pick [ Asc; Desc ] ]
             | Distinct -> Distinct
             | Limit _ -> Transform.limit (2 + draw 3) (draw 2)
-            | Union _ -> Union(Embedded peer)
-            | Intersect _ -> Intersect(Embedded peer)
-            | Except _ -> Except(Embedded peer)
+            | Union _ -> Union(naming "peer" peer)
+            | Intersect _ -> Intersect(naming "peer" peer)
+            | Except _ -> Except(naming "peer" peer)
             | Define _ ->
                 Define
                     { twice with
@@ -2415,7 +2504,7 @@ module SchemaWalkReadsConformance =
                         Offset = (if draw 2 = 0 then None else Some(Col "b")) }
 
                 if draw 2 = 0 then
-                    Predict(PredictSpec.ofTraining fit (Embedded table))
+                    Predict(PredictSpec.ofTraining fit (naming "training" table))
                 else
                     // A coefficient table of the fit's own schema, computed from the same rows.
                     let coefficients =
@@ -2425,7 +2514,7 @@ module SchemaWalkReadsConformance =
 
                     Predict
                         { PredictSpec.ofTraining fit (Embedded table) with
-                            Model = PredictModel.Coefficients(Embedded coefficients) }
+                            Model = PredictModel.Coefficients(naming "coefficients" coefficients) }
             | KMeans _ ->
                 let f1, f2 = sameFamily ()
 
@@ -2450,9 +2539,21 @@ module SchemaWalkReadsConformance =
             let n = 6 + draw 5
             let table = build n (draw 7)
             let peer = build (n - 2) (draw 7)
+            named <- Map.empty
             let step = stepOf (List.item (i % verbs) shapes) (i / verbs) table peer
+            let tables = named
             let pipeline = [ Define twice; step ]
-            let eval (t: Table) = DataFrame.evalPipeline pipeline t
+
+            // The step over an input, its other tables resolved from `among`.
+            let evalAmong (among: Map<string, Table>) (t: Table) =
+                let resolve (name: string) =
+                    match Map.tryFind name among with
+                    | Some found -> Ok found
+                    | None -> Error(EvalError.UnresolvedSource name)
+
+                DataFrame.evalPipelineWith resolve pipeline t
+
+            let eval = evalAmong tables
             let listed = reads step
             let names = table.Schema |> List.map _.Name
 
@@ -2521,8 +2622,173 @@ module SchemaWalkReadsConformance =
                             Some(at (sprintf "without %A it refused '%s', which is not listed" dropped name))
                 | _ -> ()
 
+                // ---- the other tables (Phase 743): judged with the input whole ----
+
+                let bump (key: string) =
+                    peersJudged <- Map.add key (1 + defaultArg (Map.tryFind key peersJudged) 0) peersJudged
+
+                if not tables.IsEmpty then
+                    bump verb
+
+                match step with
+                | Predict spec -> bump (modelName spec.Model)
+                | _ -> ()
+
+                let refName (s: DataSource) : string option =
+                    match s with
+                    | Ref name -> Some name
+                    | Embedded _ -> None
+
+                let tableOf (s: DataSource) : (string * Table) option =
+                    refName s
+                    |> Option.bind (fun name -> Map.tryFind name tables |> Option.map (fun t -> name, t))
+
+                let sources = ports.Sources step
+                let peers = ports.Peers step
+
+                let listedOf (name: string) : string list =
+                    peers
+                    |> List.tryFind (fun (s, _) -> refName s = Some name)
+                    |> Option.map snd
+                    |> Option.defaultValue []
+
+                // Each listed source, denied alone, is refused as unresolved by name: the step reads it.
+                for s in sources do
+                    denials <- denials + 1
+
+                    match tableOf s with
+                    | None ->
+                        if sourceDenied.IsNone then
+                            sourceDenied <- Some(at (sprintf "%A is listed, and the step names no such table" s))
+                    | Some(name, _) ->
+                        match evalAmong (Map.remove name tables) table with
+                        | Error(EvalError.UnresolvedSource r) when r = name -> ()
+                        | other ->
+                            if sourceDenied.IsNone then
+                                sourceDenied <- Some(at (sprintf "without the source '%s' it answered %A" name other))
+
+                // The listed sources are enough: with only them resolvable, none is refused as unresolved.
+                onlyRuns <- onlyRuns + 1
+
+                match
+                    evalAmong
+                        (tables
+                         |> Map.filter (fun name _ -> List.exists (refName >> (=) (Some name)) sources))
+                        table
+                with
+                | Error(EvalError.UnresolvedSource r) ->
+                    if sourcesOnly.IsNone then
+                        sourcesOnly <- Some(at (sprintf "with only %A resolvable it refused the source '%s'" sources r))
+                | _ -> ()
+
+                // Each column listed of a table, dropped alone from it, is refused by name as unknown.
+                for s, cols in peers do
+                    match tableOf s with
+                    | None ->
+                        if peerNecessary.IsNone then
+                            peerNecessary <- Some(at (sprintf "%A is listed, and the step names no such table" s))
+                    | Some(name, t) ->
+                        let carried = t.Schema |> List.map _.Name
+
+                        for c in cols do
+                            peerDrops <- peerDrops + 1
+
+                            if not (List.contains c carried) then
+                                if peerNecessary.IsNone then
+                                    peerNecessary <-
+                                        Some(at (sprintf "'%s' is listed of '%s', and it does not carry it" c name))
+                            else
+                                match evalAmong (Map.add name (without (Set.singleton c) t) tables) table with
+                                | Error(EvalError.UnknownColumn(n, _)) when n = c -> ()
+                                | other ->
+                                    if peerNecessary.IsNone then
+                                        peerNecessary <-
+                                            Some(at (sprintf "with '%s' without '%s' it answered %A" name c other))
+
+                // The step names a table whose names its input's must equal only if it reads that table.
+                match ports.NamesMatch step with
+                | Some s when Option.isNone (tableOf s) ->
+                    if namesRefused.IsNone then
+                        namesRefused <- Some(at (sprintf "names %A, and the step names no such table" s))
+                | _ -> ()
+
+                for KeyValue(name, t) in tables do
+                    let listedHere = listedOf name
+                    let carried = t.Schema |> List.map _.Name
+
+                    // A table carrying only the columns listed of it is never refused for an unknown one.
+                    peerRestricted <- peerRestricted + 1
+
+                    match evalAmong (Map.add name (keeping (Set.ofList listedHere) t) tables) table with
+                    | Error(EvalError.UnknownColumn(n, _)) ->
+                        if peerSufficient.IsNone then
+                            peerSufficient <-
+                                Some(
+                                    at (
+                                        sprintf
+                                            "with '%s' carrying only %A it refused '%s' as unknown"
+                                            name
+                                            listedHere
+                                            n
+                                    )
+                                )
+                    | _ -> ()
+
+                    // Over any subset of its columns, an unknown-column refusal names one listed of it.
+                    let droppedHere = carried |> List.filter (fun _ -> peerDraw 2 = 0) |> Set.ofList
+                    peerSubsets <- peerSubsets + 1
+
+                    match evalAmong (Map.add name (without droppedHere t) tables) table with
+                    | Error(EvalError.UnknownColumn(n, _)) when not (List.contains n listedHere) ->
+                        if peerSound.IsNone then
+                            peerSound <-
+                                Some(
+                                    at (
+                                        sprintf
+                                            "with '%s' without %A it refused '%s', which is not listed"
+                                            name
+                                            droppedHere
+                                            n
+                                    )
+                                )
+                    | _ -> ()
+
+                    match ports.NamesMatch step |> Option.bind refName with
+                    | Some m when m = name && not carried.IsEmpty ->
+                        // Its names differing from the input's, one renamed or all reversed, it is refused.
+                        let c = List.item (peerDraw carried.Length) carried
+
+                        for altered, how in
+                            [ renaming (Set.singleton c) t, sprintf "'%s' renamed" c
+                              reversed t, "reversed" ] do
+                            if (altered.Schema |> List.map _.Name) <> names then
+                                namesDiffered <- namesDiffered + 1
+
+                                match evalAmong (Map.add name altered tables) table with
+                                | Error(EvalError.JoinError _) -> ()
+                                | other ->
+                                    if namesRefused.IsNone then
+                                        namesRefused <- Some(at (sprintf "with '%s' %s it answered %A" name how other))
+                    | _ ->
+                        // Its names free, every column not listed of it renamed, it is not refused for its names.
+                        let unlisted = carried |> List.filter (fun c -> not (List.contains c listedHere))
+
+                        if not unlisted.IsEmpty then
+                            unlistedRenamed <- unlistedRenamed + 1
+
+                            match evalAmong (Map.add name (renaming (Set.ofList unlisted) t) tables) table with
+                            | Error(EvalError.JoinError _ as e) ->
+                                if namesFree.IsNone then
+                                    namesFree <-
+                                        Some(
+                                            at (sprintf "with '%s''s columns %A renamed it refused %A" name unlisted e)
+                                        )
+                            | _ -> ()
+
         // Each law's arm is counted by the `step` guard below; its evidence is the arm's count.
         let law = Verdict.covered family "step"
+        // The other tables' laws are counted by the `peer` guard (Phase 743).
+        let peerLaw = Verdict.covered family "peer"
 
         [ law
               "every column readsOf lists, dropped alone from an input the step evaluates over, is refused by name as unknown"
@@ -2545,7 +2811,42 @@ module SchemaWalkReadsConformance =
                        let name = Incremental.windowFnName fn
                        "window " + name, defaultArg (Map.tryFind name windowsAccepted) 0 ]
                @ [ "ranking window over an unread of", rankingOf
-                   "expression column dropped", expressionDrops ]) ]
+                   "expression column dropped", expressionDrops ])
+          peerLaw "every source sourcesOf lists, denied alone, is refused by name as unresolved" denials sourceDenied
+          peerLaw
+              "with only the sources sourcesOf lists resolvable, no source is refused as unresolved"
+              onlyRuns
+              sourcesOnly
+          peerLaw
+              "every column peerReadsOf lists of a table, dropped alone from it, is refused by name as unknown"
+              peerDrops
+              peerNecessary
+          peerLaw
+              "a table carrying only the columns peerReadsOf lists of it is never refused for an unknown column"
+              peerRestricted
+              peerSufficient
+          peerLaw
+              "over any subset of a table's columns, an unknown-column refusal names a column peerReadsOf lists of it"
+              peerSubsets
+              peerSound
+          peerLaw
+              "the table namesMustMatch names, its column names differing from the input's, is refused as JoinError"
+              namesDiffered
+              namesRefused
+          peerLaw
+              "a table namesMustMatch does not name, its unlisted columns renamed, is never refused as JoinError"
+              unlistedRenamed
+              namesFree
+          SampleAdequacy.reached
+              family
+              "peer"
+              seed
+              ([ for v in peerVerbs -> v, defaultArg (Map.tryFind v peersJudged) 0 ]
+               @ [ for m in modelNames -> m, defaultArg (Map.tryFind m peersJudged) 0 ]
+               @ [ "source denied", denials
+                   "other table's column dropped", peerDrops
+                   "names differed", namesDiffered
+                   "unlisted columns renamed", unlistedRenamed ]) ]
 
     /// The step-reads laws (Phase 739, `D739.1`): `SchemaWalk.readsOf` against the reference
     /// evaluator's unknown-column refusals. Self-contained: each iteration builds an input, a peer and
@@ -2568,5 +2869,20 @@ module SchemaWalkReadsConformance =
     ///    listed column.
     ///  - **not vacuous**: every verb and every window function is accepted at least once, a ranking
     ///    window whose `Of` is no key is reached, and an expression's column is dropped.
-    let laws (seed: int) (iterations: int) : LawResult list =
-        lawsWith SchemaWalk.readsOf seed iterations
+    ///
+    /// And (Phase 743, `D743.1`) the step's other tables, each a `Ref` the iteration resolves, judged
+    /// with the input whole:
+    ///
+    ///  - **sources**: every source `Transform.sourcesOf` lists, denied alone, is refused as
+    ///    `UnresolvedSource` naming it, and with only the listed sources resolvable none is refused as
+    ///    unresolved, so the list is exactly the tables the evaluator resolves.
+    ///  - **peer reads**: `SchemaWalk.peerReadsOf` is necessary, sufficient and sound for each table
+    ///    as `readsOf` is for the input: a listed column dropped alone from it is refused as
+    ///    `UnknownColumn` naming it, the table carrying only its listed columns is never refused for an
+    ///    unknown column, and over a drawn subset of its columns every such refusal names one listed of it.
+    ///  - **names**: the table `SchemaWalk.namesMustMatch` names, with one of its columns renamed or
+    ///    its columns reversed, is refused as `JoinError`; every other table, with each column not
+    ///    listed of it renamed, never is.
+    ///  - **not vacuous**: every verb that reads another table and every form of a prediction's model
+    ///    is judged, and a source is denied, a column dropped, a name list differed and a table renamed.
+    let laws (seed: int) (iterations: int) : LawResult list = lawsWith shipped seed iterations

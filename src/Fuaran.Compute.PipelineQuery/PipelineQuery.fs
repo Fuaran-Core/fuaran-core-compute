@@ -266,37 +266,13 @@ module PipelineQuery =
         | Ref name -> [ name ]
         | Embedded _ -> []
 
-    /// Every named source the pair reads, in order: the declaration's own, then each step's
-    /// operand. Closed over `Transform` with no catch-all, so a new verb carrying a source stops
-    /// the compiler here.
+    /// Every named source the pair reads, in order: the declaration's own, then each step's other
+    /// tables (`Transform.sourcesOf`, closed over `Transform` with no catch-all, so a verb carrying a
+    /// source is answered there and stops the compiler there; Phase 743).
     let namedSources (pq: PipelineQuery) : string list =
-        let stepRefs (step: Transform) =
-            match step with
-            | Join(source, _, _)
-            | Union source
-            | Intersect source
-            | Except source -> refOf source
-            // Phase 597: the model's training rows or coefficient table.
-            | Predict spec ->
-                match spec.Model with
-                | PredictModel.Training source
-                | PredictModel.Coefficients source -> refOf source
-            | Filter _
-            | Project _
-            | Derive _
-            | GroupBy _
-            | Window _
-            | Pivot _
-            | Unpivot _
-            | Sort _
-            | Distinct
-            | Limit _
-            | Define _
-            | Fit _
-            | KMeans _
-            | Bootstrap _ -> []
-
-        refOf pq.Query.Source @ (pq.Pipeline |> List.collect stepRefs) |> List.distinct
+        refOf pq.Query.Source
+        @ (pq.Pipeline |> List.collect (Transform.sourcesOf >> List.collect refOf))
+        |> List.distinct
 
     /// `checkResult` once every named source is declared.
     let private checkWalk (pq: PipelineQuery) : Result<unit, PipelineQueryError> =

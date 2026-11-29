@@ -1258,6 +1258,36 @@ module Transform =
         | KMeans _ -> "kmeans"
         | Bootstrap _ -> "bootstrap"
 
+    /// The tables a step reads besides its input, in the order the step names them (Phase 743,
+    /// `D743.1`): a join's right source, a set operation's peer, a prediction's model (its training rows
+    /// or its coefficient table); `[]` for a step that reads none. Every one is a source the evaluator
+    /// resolves, so a consumer that admits only the sources a pipeline names reads them here. Total over
+    /// the closed `Transform`: a verb this file admits is answered here or the package does not compile.
+    let sourcesOf (t: Transform) : DataSource list =
+        match t with
+        | Join(source, _, _)
+        | Union source
+        | Intersect source
+        | Except source -> [ source ]
+        | Predict spec ->
+            match spec.Model with
+            | PredictModel.Training source
+            | PredictModel.Coefficients source -> [ source ]
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Sort _
+        | Distinct
+        | Limit _
+        | Define _
+        | Fit _
+        | KMeans _
+        | Bootstrap _ -> []
+
     /// The `Param` names a single step references (only `Filter` / `Derive` carry a `ColExpr`; every
     /// other verb contributes none). Occurrence order, with duplicates.
     let internal stepParamNames (t: Transform) : string list =
@@ -1517,6 +1547,36 @@ type EvalError =
     /// cluster column, naming the row, or a replicate whose aggregate a summary cannot state, naming
     /// the group, the replicate and the aggregate.
     | BootstrapError of detail: string
+
+/// Derivations over an `EvalError` (Phase 743).
+[<RequireQualifiedAccess>]
+module EvalError =
+
+    /// The error's discriminator (Phase 743, `D743.1`): its case's name, exactly as this file spells it
+    /// (`"UnknownColumn"`, `"KMeansError"`), and nothing else, so it names no column, no value and no
+    /// detail and is safe to log or to carry as a halt reason. A rename of a case is a change of this
+    /// string, which the suite pins case by case. Total over the closed `EvalError` with no catch-all:
+    /// an error this file adds is named here or the package does not compile.
+    let kind (e: EvalError) : string =
+        match e with
+        | UnknownColumn _ -> "UnknownColumn"
+        | TypeError _ -> "TypeError"
+        | AggError _ -> "AggError"
+        | JoinError _ -> "JoinError"
+        | ArityError _ -> "ArityError"
+        | UnresolvedSource _ -> "UnresolvedSource"
+        | OverflowError _ -> "OverflowError"
+        | UnboundParam _ -> "UnboundParam"
+        | UnpinnedClock _ -> "UnpinnedClock"
+        | UnitMismatch _ -> "UnitMismatch"
+        | FunctionError _ -> "FunctionError"
+        | RecursiveFunction _ -> "RecursiveFunction"
+        | ExpansionTooLarge _ -> "ExpansionTooLarge"
+        | InvalidKnots _ -> "InvalidKnots"
+        | UnsupportedFit _ -> "UnsupportedFit"
+        | FitError _ -> "FitError"
+        | KMeansError _ -> "KMeansError"
+        | BootstrapError _ -> "BootstrapError"
 
 /// A curve prepared once per step (Phase 596, `DECISIONS.md` D48): the knots as arrays, and for a
 /// monotone cubic the tangent at every knot under the pinned slope rule.
@@ -16064,8 +16124,9 @@ module SchemaWalk =
     ///   (`Transform.substitute`), so the step as written requires nothing of it. A ranking window
     ///   function (`RowNumber`, the three ranks, `NTile`) never reads its `Of`.
     /// - A step's other table (a join's right source, a set operation's peer, a prediction's model) is
-    ///   not its input: its columns are that source's. A set operation requires its input's column
-    ///   NAMES to equal its peer's, which is a refusal of its own (`JoinError`) and not a read.
+    ///   not its input: what the step requires of it is `peerReadsOf`'s. A set operation requires its
+    ///   input's column NAMES to equal its peer's, which is a refusal of its own (`JoinError`, answered
+    ///   by `namesMustMatch`) and not a read.
     ///
     /// Total over the closed `Transform` with no catch-all, so a verb this file admits is answered here
     /// or the package does not compile.
@@ -16101,6 +16162,73 @@ module SchemaWalk =
             | Define _ -> []
 
         List.distinct reads
+
+    /// What a step requires of each table it reads besides its input (Phase 743, `D743.1`), one entry
+    /// per source `Transform.sourcesOf` names, in its order: the names whose absence from THAT table the
+    /// evaluator refuses as `EvalError.UnknownColumn`, distinct, in the order the step names them.
+    /// `readsOf`'s twin for the other tables, so a consumer holds each list against
+    /// `ofSource` of its source exactly as it holds `readsOf` against the step's input.
+    ///
+    /// - A `Join` requires the RIGHT key of every pair, for every kind (`joinKeyIdx` resolves both
+    ///   sides before a kind is read).
+    /// - A `Predict` from its training rows requires of them what a `Fit` of its spec requires of its
+    ///   input (the training design is the fit's: the response, the group keys, the weights, every
+    ///   column a term or the offset names); from a coefficient table, the spec's group keys, `term`
+    ///   and `estimate` (its other columns are not read).
+    /// - A set operation requires no column of its peer by name: it refuses a peer whose names differ
+    ///   from its input's as a `JoinError` (`namesMustMatch`), so its entry lists nothing.
+    ///
+    /// Total over the closed `Transform` with no catch-all.
+    let peerReadsOf (step: Transform) : (DataSource * string list) list =
+        match step with
+        | Join(source, on, _) -> [ source, on |> List.map snd |> List.distinct ]
+        | Union source
+        | Intersect source
+        | Except source -> [ source, [] ]
+        | Predict spec ->
+            match spec.Model with
+            | PredictModel.Training source -> [ source, readsOf (Fit spec.Fit) ]
+            | PredictModel.Coefficients source -> [ source, List.distinct (spec.Fit.GroupBy @ [ "term"; "estimate" ]) ]
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Sort _
+        | Distinct
+        | Limit _
+        | Define _
+        | Fit _
+        | KMeans _
+        | Bootstrap _ -> []
+
+    /// The table whose column NAMES, in order, the step's input must carry exactly (Phase 743,
+    /// `D743.1`): the peer of a `Union`, an `Intersect` or an `Except`, each of which the evaluator
+    /// refuses as a `JoinError` when the two name lists differ, before it reads a row; `None` for every
+    /// other step. Total over the closed `Transform` with no catch-all.
+    let namesMustMatch (step: Transform) : DataSource option =
+        match step with
+        | Union source
+        | Intersect source
+        | Except source -> Some source
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Join _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Sort _
+        | Distinct
+        | Limit _
+        | Define _
+        | Fit _
+        | Predict _
+        | KMeans _
+        | Bootstrap _ -> None
 
     // ---- Phase 557 (D43 choice (c)): the discrete decisions a host-rounded value reaches ----
 

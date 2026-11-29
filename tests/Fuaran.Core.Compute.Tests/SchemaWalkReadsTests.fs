@@ -15,12 +15,34 @@ let private failures (rs: LawResult list) =
 
 let private necessaryLaw = "every column readsOf lists, dropped alone"
 let private sufficientLaw = "an input carrying only the columns readsOf lists"
+let private sourcesNecessaryLaw = "every source sourcesOf lists, denied alone"
 
-/// Does a law whose name starts with `law` fail over the port `reads`?
+let private sourcesSufficientLaw =
+    "with only the sources sourcesOf lists resolvable"
+
+let private peerNecessaryLaw =
+    "every column peerReadsOf lists of a table, dropped alone"
+
+let private peerSufficientLaw =
+    "a table carrying only the columns peerReadsOf lists of it"
+
+let private namesRefusedLaw = "the table namesMustMatch names"
+let private namesFreeLaw = "a table namesMustMatch does not name"
+
+/// The laws the family fails over the answers `ports`.
+let private failingOver (ports: SchemaWalkReadsConformance.StepReads) : string list =
+    SchemaWalkReadsConformance.lawsWith ports 7390 228 |> failures
+
+/// Does a law whose name starts with `law` fail over the answers `ports`?
+let private redOver (law: string) (ports: SchemaWalkReadsConformance.StepReads) : bool =
+    failingOver ports |> List.exists (fun name -> name.StartsWith law)
+
+/// Does a law whose name starts with `law` fail over the port `reads` of the input?
 let private redOn (law: string) (reads: Transform -> string list) : bool =
-    SchemaWalkReadsConformance.lawsWith reads 7390 228
-    |> failures
-    |> List.exists (fun name -> name.StartsWith law)
+    redOver
+        law
+        { SchemaWalkReadsConformance.shipped with
+            Input = reads }
 
 let private win fn ofCol : WindowSpec =
     { PartitionBy = [ "g" ]
@@ -262,3 +284,305 @@ let schemaWalkReadsTests =
                   let name = Transform.verbName step
                   let wire = DataFrameCodec.encodePipeline [ step ]
                   Expect.stringStarts wire ("[{\"$type\":\"" + name + "\"") name ]
+
+// Phase 743 — the tables a step reads besides its input (`Transform.sourcesOf`), what it requires of each
+// (`SchemaWalk.peerReadsOf`) and the one whose names its input's must equal (`SchemaWalk.namesMustMatch`),
+// certified by the same family against the evaluator's unresolved-source, unknown-column and `JoinError`
+// refusals, and shown to go red against a port of each that differs from the evaluator; and the error's
+// discriminator (`EvalError.kind`), pinned case by case.
+
+/// The tables the hand-pinned readings resolve: the input under another name, and a right source keyed by `k`.
+let private sources: Map<string, Table> =
+    let col name ty cells =
+        Vec.columnOfCells (Field.create name ty) cells
+
+    Map.ofList
+        [ "same", table
+          "right",
+          { Schema = [ Field.create "k" StringType; Field.create "r" IntType ]
+            Columns = [ col "k" StringType [ Str "p"; Str "q" ]; col "r" IntType [ Int 1; Int 2 ] ] } ]
+
+let private evalAmong (among: Map<string, Table>) (pipeline: Transform list) : Result<Table, EvalError> =
+    let resolve name =
+        match Map.tryFind name among with
+        | Some t -> Ok t
+        | None -> Error(EvalError.UnresolvedSource name)
+
+    DataFrame.evalPipelineWith resolve pipeline table
+
+[<Tests>]
+let schemaWalkPeerReadsTests =
+    testList
+        "SchemaWalk.peerReadsOf"
+        [
+
+          testCase "the peer guard judges every verb that reads another table, and every form of a model"
+          <| fun _ ->
+              let guard =
+                  SchemaWalkReadsConformance.laws 7390 228
+                  |> List.filter (fun r -> r.Kind = LawKind.Guard "peer")
+
+              Expect.hasLength guard 1 "one peer guard"
+              Expect.isTrue guard.Head.Passed "the reference run reaches every one"
+              let reached = guard.Head.Reached |> Map.ofList
+
+              for key in
+                  [ "join"
+                    "union"
+                    "intersect"
+                    "except"
+                    "predict"
+                    "predict from training rows"
+                    "predict from a coefficient table"
+                    "source denied"
+                    "other table's column dropped"
+                    "names differed"
+                    "unlisted columns renamed" ] do
+                  Expect.isGreaterThan (defaultArg (Map.tryFind key reached) 0) 0 key
+
+          // ---- go-red: Transform.sourcesOf ----
+
+          testCase "a port that misses a prediction's model goes red: the evaluator resolves it"
+          <| fun _ ->
+              let port t =
+                  match t with
+                  | Predict _ -> []
+                  | _ -> Transform.sourcesOf t
+
+              Expect.isTrue
+                  (redOver
+                      sourcesSufficientLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          Sources = port })
+                  "the sufficient law finds the model resolved"
+
+          testCase "a wildcard port that lists a table for every step goes red: most steps resolve none"
+          <| fun _ ->
+              let port t =
+                  Ref "right" :: Transform.sourcesOf t |> List.distinct
+
+              Expect.isTrue
+                  (redOver
+                      sourcesNecessaryLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          Sources = port })
+                  "the necessary law finds a listed table no step resolves"
+
+          // ---- go-red: SchemaWalk.peerReadsOf ----
+
+          testCase "a port that requires a join's left keys of its right source goes red"
+          <| fun _ ->
+              let port t =
+                  match t with
+                  | Join(source, on, _) -> [ source, on |> List.collect (fun (l, r) -> [ l; r ]) ]
+                  | _ -> SchemaWalk.peerReadsOf t
+
+              Expect.isTrue
+                  (redOver
+                      peerNecessaryLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          Peers = port })
+                  "the necessary law refutes a left key required of the right"
+
+          testCase "a port that requires a set operation's peer's column by name goes red: it requires its names"
+          <| fun _ ->
+              let port t =
+                  match t with
+                  | Union source
+                  | Intersect source
+                  | Except source -> [ source, [ "a" ] ]
+                  | _ -> SchemaWalk.peerReadsOf t
+
+              Expect.isTrue
+                  (redOver
+                      peerNecessaryLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          Peers = port })
+                  "the necessary law: dropping the column is a JoinError, not an unknown column"
+
+          testCase "a port that misses a coefficient table's term goes red"
+          <| fun _ ->
+              let port t =
+                  match t with
+                  | Predict({ Model = PredictModel.Coefficients source } as spec) ->
+                      [ source, spec.Fit.GroupBy @ [ "estimate" ] ]
+                  | _ -> SchemaWalk.peerReadsOf t
+
+              Expect.isTrue
+                  (redOver
+                      peerSufficientLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          Peers = port })
+                  "the sufficient law finds the term read"
+
+          testCase "a port that reads a prediction's training rows as its input goes red: they carry the response"
+          <| fun _ ->
+              let port t =
+                  match t with
+                  | Predict({ Model = PredictModel.Training source }) -> [ source, SchemaWalk.readsOf t ]
+                  | _ -> SchemaWalk.peerReadsOf t
+
+              Expect.isTrue
+                  (redOver
+                      peerSufficientLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          Peers = port })
+                  "the sufficient law finds the response read of the training rows"
+
+          // ---- go-red: SchemaWalk.namesMustMatch ----
+
+          testCase "a port that holds only a union to its peer's names goes red: intersect and except are held too"
+          <| fun _ ->
+              let port t =
+                  match t with
+                  | Union source -> Some source
+                  | _ -> None
+
+              Expect.isTrue
+                  (redOver
+                      namesFreeLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          NamesMatch = port })
+                  "the names law finds an intersect or an except refusing renamed names"
+
+          testCase "a port that holds a join to its right source's names goes red"
+          <| fun _ ->
+              let port t =
+                  match t with
+                  | Join(source, _, _) -> Some source
+                  | _ -> SchemaWalk.namesMustMatch t
+
+              Expect.isTrue
+                  (redOver
+                      namesRefusedLaw
+                      { SchemaWalkReadsConformance.shipped with
+                          NamesMatch = port })
+                  "the names law finds a join accepting a renamed right"
+
+          // ---- the readings D743.1 rules on ----
+
+          testCase "every step's peer reads and name requirement are over its sources, in their order"
+          <| fun _ ->
+              for step in everyVerb do
+                  let verb = Transform.verbName step
+
+                  Expect.equal (SchemaWalk.peerReadsOf step |> List.map fst) (Transform.sourcesOf step) verb
+
+                  match SchemaWalk.namesMustMatch step with
+                  | Some s -> Expect.contains (Transform.sourcesOf step) s verb
+                  | None -> ()
+
+              let reading =
+                  everyVerb
+                  |> List.filter (Transform.sourcesOf >> List.isEmpty >> not)
+                  |> List.map Transform.verbName
+
+              Expect.equal
+                  reading
+                  [ "join"; "union"; "intersect"; "except"; "predict" ]
+                  "the verbs that read another table"
+
+          testCase "a join requires its right keys of its right source, for every kind"
+          <| fun _ ->
+              for how in [ Inner; Left; Right; Outer; Semi; Anti ] do
+                  let step = Join(Ref "right", [ "g", "k"; "a", "r"; "g", "k" ], how)
+                  Expect.equal (SchemaWalk.peerReadsOf step) [ Ref "right", [ "k"; "r" ] ] (sprintf "%A" how)
+
+                  match evalAmong sources [ Join(Ref "right", [ "g", "zz" ], how) ] with
+                  | Error(EvalError.UnknownColumn("zz", _)) -> ()
+                  | other -> failtestf "%A: an absent right key answered %A" how other
+
+          testCase "a set operation requires its peer's names, in order, and no column of it by name"
+          <| fun _ ->
+              let reversed: Table =
+                  { Schema = List.rev table.Schema
+                    Columns = List.rev table.Columns }
+
+              for make in [ Union; Intersect; Except ] do
+                  let step = make (Ref "same")
+                  let verb = Transform.verbName step
+                  Expect.equal (SchemaWalk.peerReadsOf step) [ Ref "same", [] ] verb
+                  Expect.equal (SchemaWalk.namesMustMatch step) (Some(Ref "same")) verb
+                  Expect.isOk (evalAmong sources [ step ]) (verb + " over its own names")
+
+                  match evalAmong (Map.add "same" reversed sources) [ step ] with
+                  | Error(EvalError.JoinError _) -> ()
+                  | other -> failtestf "%s over the names reversed answered %A" verb other
+
+          testCase "a prediction requires of its model what the evaluator reads of it"
+          <| fun _ ->
+              let fit =
+                  { FitSpec.ols "y" [ "x", Col "x"; "xa", Binary(Mul, Col "x", Col "a") ] with
+                      GroupBy = [ "g" ]
+                      Weights = Some "w"
+                      Offset = Some(Col "o") }
+
+              let training = Predict(PredictSpec.ofTraining fit (Ref "m"))
+
+              Expect.equal
+                  (SchemaWalk.peerReadsOf training)
+                  [ Ref "m", [ "y"; "g"; "w"; "x"; "a"; "o" ] ]
+                  "the training rows: what a fit of the spec reads"
+
+              let coefficients =
+                  Predict
+                      { PredictSpec.ofTraining fit (Ref "m") with
+                          Model = PredictModel.Coefficients(Ref "c") }
+
+              Expect.equal (Transform.sourcesOf coefficients) [ Ref "c" ] "the coefficient table is the source"
+
+              Expect.equal
+                  (SchemaWalk.peerReadsOf coefficients)
+                  [ Ref "c", [ "g"; "term"; "estimate" ] ]
+                  "a coefficient table: the group keys, term and estimate"
+
+              Expect.isNone (SchemaWalk.namesMustMatch coefficients) "no name requirement" ]
+
+/// One error of every case, beside the kind it is pinned to.
+let private everyError: (EvalError * string) list =
+    [ EvalError.UnknownColumn("secret", [ "a" ]), "UnknownColumn"
+      EvalError.TypeError "secret", "TypeError"
+      EvalError.AggError "secret", "AggError"
+      EvalError.JoinError "secret", "JoinError"
+      EvalError.ArityError("secret", 1, 2), "ArityError"
+      EvalError.UnresolvedSource "secret", "UnresolvedSource"
+      EvalError.OverflowError "secret", "OverflowError"
+      EvalError.UnboundParam("secret", []), "UnboundParam"
+      EvalError.UnpinnedClock NowGrain.Date, "UnpinnedClock"
+      EvalError.UnitMismatch("secret", Col "secret", "m", "s"), "UnitMismatch"
+      EvalError.FunctionError("secret", "secret"), "FunctionError"
+      EvalError.RecursiveFunction [ "secret" ], "RecursiveFunction"
+      EvalError.ExpansionTooLarge("secret", 1), "ExpansionTooLarge"
+      EvalError.InvalidKnots "secret", "InvalidKnots"
+      EvalError.UnsupportedFit("secret", "secret"), "UnsupportedFit"
+      EvalError.FitError "secret", "FitError"
+      EvalError.KMeansError "secret", "KMeansError"
+      EvalError.BootstrapError "secret", "BootstrapError" ]
+
+[<Tests>]
+let evalErrorKindTests =
+    testList
+        "EvalError.kind"
+        [
+
+          testCase "every case's kind is pinned, and is its case's name with no detail"
+          <| fun _ ->
+              for e, expected in everyError do
+                  Expect.equal (EvalError.kind e) expected expected
+                  Expect.isFalse ((EvalError.kind e).Contains "secret") (expected + " carries no detail")
+
+          testCase "every case of EvalError has a pinned kind, each kind its own"
+          <| fun _ ->
+              let caseName (e: EvalError) =
+                  let case, _ =
+                      Microsoft.FSharp.Reflection.FSharpValue.GetUnionFields(e, typeof<EvalError>)
+
+                  case.Name
+
+              let cases =
+                  Microsoft.FSharp.Reflection.FSharpType.GetUnionCases typeof<EvalError>
+                  |> Array.map _.Name
+                  |> Set.ofArray
+
+              Expect.equal (everyError |> List.map (fst >> caseName) |> Set.ofList) cases "one pinned row per case"
+              Expect.hasLength (everyError |> List.map snd |> List.distinct) cases.Count "named apart" ]

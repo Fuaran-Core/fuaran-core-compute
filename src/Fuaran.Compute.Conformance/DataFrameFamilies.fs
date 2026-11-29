@@ -60,11 +60,12 @@ module DataFrameFamilies =
               "an op the table refuses and a pipeline that does not evaluate are only skipped"
           r "Conformance.paramLaws" Built "one paramsOf member is dropped each iteration and must refuse UnboundParam"
           r "Conformance.schemaWalkLaws" NoRefusal "an evaluator rejection is skipped"
-          // Phase 739 - the unknown-column refusal is built for every listed column of every accepted step.
+          // Phase 739 - the unknown-column refusal is built for every listed column of every accepted step;
+          // Phase 743 - and the unresolved-source and name refusals for every other table it reads.
           r
               "SchemaWalkReadsConformance.laws"
               Built
-              "each column readsOf lists is dropped alone from every input the step evaluates over and must refuse UnknownColumn naming it, beside the listed columns alone and a drawn subset"
+              "each column readsOf lists is dropped alone from every input the step evaluates over and must refuse UnknownColumn naming it, beside the listed columns alone and a drawn subset; each other table the step reads is denied (UnresolvedSource), has each column peerReadsOf lists dropped alone (UnknownColumn) and, where namesMustMatch names it, its names altered (JoinError), every iteration"
           r "Conformance.nowLaws" Built "the unpinned clock must refuse UnpinnedClock, built each iteration"
           r "Conformance.slotParamLaws" Built "the unbound and mistyped slots are built each iteration"
           r
@@ -120,8 +121,10 @@ module DataFrameFamilies =
                 "decimal cell" ]
           "Conformance.schemaWalkLaws", Guarded [ "derivation verdict (its own parity vacuity guard)"; "decimal step" ]
           // Phase 739 - a draw that never accepts a verb, never reaches a ranking window over an unread
-          // `Of` or never drops an expression's column certifies the reads over less than it says.
-          "SchemaWalkReadsConformance.laws", Guarded [ "step" ]
+          // `Of` or never drops an expression's column certifies the reads over less than it says; Phase
+          // 743 - and one that never judges a verb reading another table, or a model form, certifies its
+          // other tables over less.
+          "SchemaWalkReadsConformance.laws", Guarded [ "step"; "peer" ]
           // Phase 338 — a draw that reached no decided derive, no cells-decided one, no all-null
           // decided column or no refusal certifies the typing rule over less than it says.
           "DeriveTypingConformance.laws", Guarded [ "typing" ]

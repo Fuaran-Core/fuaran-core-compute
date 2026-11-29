@@ -348,6 +348,7 @@ method Fuaran.Compute.DeltaCodec.decode(System.String) : Microsoft.FSharp.Core.F
 method Fuaran.Compute.DeltaCodec.decodeJson(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Compute.TableDelta, Fuaran.Core.ColumnError>
 method Fuaran.Compute.DeltaCodec.encode(Fuaran.Compute.TableDelta) : System.String
 method Fuaran.Compute.DeltaCodec.encodeJson(Fuaran.Compute.TableDelta) : Fuaran.Core.JVal
+method Fuaran.Compute.EvalErrorModule.kind(Fuaran.Compute.EvalError) : System.String
 method Fuaran.Compute.FitSpecModule.estimationResponse(Fuaran.Compute.FitSpec) : Fuaran.Compute.ColExpr
 method Fuaran.Compute.FitSpecModule.exprs(Fuaran.Compute.FitSpec) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.ColExpr>
 method Fuaran.Compute.FitSpecModule.mapExprs(Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Compute.ColExpr, Fuaran.Compute.ColExpr>, Fuaran.Compute.FitSpec) : Fuaran.Compute.FitSpec
@@ -417,6 +418,7 @@ method Fuaran.Compute.SchemaWalk.hostRoundedDecisions(Microsoft.FSharp.Collectio
 method Fuaran.Compute.SchemaWalk.hostRoundedDecisionsFrom(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>>, Fuaran.Compute.SchemaKnowledge, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.HostRoundedDecision>
 method Fuaran.Compute.SchemaWalk.isClosed(Fuaran.Compute.SchemaKnowledge) : System.Boolean
 method Fuaran.Compute.SchemaWalk.names(Fuaran.Compute.SchemaKnowledge) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
+method Fuaran.Compute.SchemaWalk.namesMustMatch(Fuaran.Compute.Transform) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.DataSource>
 method Fuaran.Compute.SchemaWalk.noSources(System.String) : Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>
 method Fuaran.Compute.SchemaWalk.ofMap(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>, System.String) : Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>
 method Fuaran.Compute.SchemaWalk.ofPipeline(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Fuaran.Compute.SchemaKnowledge
@@ -424,6 +426,7 @@ method Fuaran.Compute.SchemaWalk.ofPipelineFrom(Microsoft.FSharp.Core.FSharpFunc
 method Fuaran.Compute.SchemaWalk.ofSchema(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>) : Fuaran.Compute.SchemaKnowledge
 method Fuaran.Compute.SchemaWalk.ofSource(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>>, Fuaran.Core.DataSource) : Fuaran.Compute.SchemaKnowledge
 method Fuaran.Compute.SchemaWalk.ofTransform(Microsoft.FSharp.Core.FSharpFunc`2<System.String, Microsoft.FSharp.Core.FSharpOption`1<Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Field>>>, Fuaran.Compute.SchemaKnowledge, Fuaran.Compute.Transform) : Fuaran.Compute.SchemaKnowledge
+method Fuaran.Compute.SchemaWalk.peerReadsOf(Fuaran.Compute.Transform) : Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<Fuaran.Core.DataSource, Microsoft.FSharp.Collections.FSharpList`1<System.String>>>
 method Fuaran.Compute.SchemaWalk.readsOf(Fuaran.Compute.Transform) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 method Fuaran.Compute.SchemaWalk.reason(Fuaran.Compute.SchemaKnowledge) : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 method Fuaran.Compute.SchemaWalk.typeOf(System.String, Fuaran.Compute.SchemaKnowledge) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ColumnType>
@@ -468,6 +471,7 @@ method Fuaran.Compute.TransformModule.limit(System.Int32, System.Int32) : Fuaran
 method Fuaran.Compute.TransformModule.paramsOf(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 method Fuaran.Compute.TransformModule.slotParamsOf(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 method Fuaran.Compute.TransformModule.sortBy(Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, Fuaran.Compute.SortDir>>) : Fuaran.Compute.Transform
+method Fuaran.Compute.TransformModule.sourcesOf(Fuaran.Compute.Transform) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.DataSource>
 method Fuaran.Compute.TransformModule.substitute(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Cell>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>
 method Fuaran.Compute.TransformModule.substituteListParams(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Cell>>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>
 method Fuaran.Compute.TransformModule.substituteNow(Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Compute.NowGrain, Fuaran.Core.Cell>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>
@@ -640,6 +644,7 @@ type Fuaran.Compute.EvalError+UnknownColumn (type)
 type Fuaran.Compute.EvalError+UnpinnedClock (type)
 type Fuaran.Compute.EvalError+UnresolvedSource (type)
 type Fuaran.Compute.EvalError+UnsupportedFit (type)
+type Fuaran.Compute.EvalErrorModule (module)
 type Fuaran.Compute.Exactness (union)
 type Fuaran.Compute.Exactness+Tags (type)
 type Fuaran.Compute.FallBackReason (union)

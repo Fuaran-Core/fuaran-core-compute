@@ -683,6 +683,17 @@
     },
     {
       "members": [
+        "Transform.sourcesOf",
+        "SchemaWalk.peerReadsOf",
+        "SchemaWalk.namesMustMatch",
+        "EvalError.kind"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "A step's other tables, what it requires of each, the one whose names its input's must equal, and an error's discriminator (Phase 743, D743.1): `SchemaWalkReadsConformance.laws` certifies the first three against the evaluator's own unresolved-source, unknown-column and JoinError refusals over generated steps of every verb, and the suite pins each error case's kind and holds the pinned set to every case of `EvalError`. `proofs/Relational.fst` models the join's key resolution and the set operations' name check but states no function over them.",
+      "standIn": "tests/Fuaran.Core.Compute.Tests/SchemaWalkReadsTests.fs"
+    },
+    {
+      "members": [
         "SchemaWalk.exactnessOf",
         "SchemaWalk.hostRoundedDecisionsFrom"
       ],
