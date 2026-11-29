@@ -446,6 +446,19 @@ type ColExpr =
     /// Wire: `{"$type":"interpolate","expr":…,"knots":[[x,y],…],"kind":"linear"|"step"|"monotoneCubic",
     /// "outside":"clamp"|"null"}`.
     | Interpolate of ColExpr * knots: (float * float) list * kind: InterpKind * outside: InterpOutside
+    /// `Interpolate` whose knots are a LIST-valued named parameter (Phase 744, `docs/decisions/D0744.1.md`)
+    /// — the curve a control's value states, read by the pipeline rather than spliced into it. It is to
+    /// `Interpolate` what `InParam` is to `InList`: it resolves by SUBSTITUTION, through the same seam
+    /// (`substituteListParams`), into `Interpolate` with the bound knots, so everything after
+    /// substitution — the knot rule (`EvalError.InvalidKnots` when the step resolves), typing, units,
+    /// totality and every answer — is the literal form's. The value is the cells `x0, y0, x1, y1, …`, two
+    /// to a knot, each an `Int` (read as its float) or a `Float`; a value of any other shape binds
+    /// nothing, and one that reaches evaluation unsubstituted is a strict `EvalError.UnboundParam`
+    /// naming it. It shares the scalar params' namespace, so `paramsOf` reports it.
+    ///
+    /// Wire: `{"$type":"interpolate","expr":…,"param":"<name>","kind":…,"outside":…}` — the same
+    /// `interpolate` tag as the literal form, with `param` in place of `knots` (exactly one of the two).
+    | InterpolateParam of ColExpr * name: string * kind: InterpKind * outside: InterpOutside
 
 /// One aggregate in a `GroupBy` / `Pivot`: an output `Name`, the aggregate `Fn`, over column `Of`.
 type Agg = { Name: string; Fn: AggFn; Of: string }
@@ -1064,6 +1077,8 @@ module ColExpr =
         | Arg _ -> []
         | Call(_, args) -> args |> List.collect paramNames
         | Interpolate(x, _, _, _) -> paramNames x
+        // Phase 744: a knot parameter is a list param, in the same namespace.
+        | InterpolateParam(x, n, _, _) -> paramNames x @ [ n ]
 
     /// The distinct `Param` names an expression references, first-occurrence order, deduplicated.
     let paramsOf (e: ColExpr) : string list = paramNames e |> List.distinct
@@ -1109,11 +1124,41 @@ module ColExpr =
         | Arg _ -> e
         | Call(name, args) -> Call(name, args |> List.map (substitute env))
         | Interpolate(x, knots, kind, outside) -> Interpolate(substitute env x, knots, kind, outside)
+        // A knot parameter is a LIST param: scalar substitution walks through and never binds it.
+        | InterpolateParam(x, n, kind, outside) -> InterpolateParam(substitute env x, n, kind, outside)
+
+    /// A knot parameter's value read as knots (Phase 744, D744.1): the cells in order, two to a knot
+    /// — `x0, y0, x1, y1, …` — each an `Int`, read as its float, or a `Float`. Any other value (an odd
+    /// count, or a cell of another case) is no knot list, and `None`. Nothing else is checked here: the
+    /// knot rule is `Interpolate`'s, applied when the step resolves.
+    let private knotsOfCells (cells: Cell list) : (float * float) list option =
+        let coordinate (c: Cell) =
+            match c with
+            | Int v -> Some(float v)
+            | Float v -> Some v
+            | _ -> None
+
+        let rec pairs acc cells =
+            match cells with
+            | [] -> Some(List.rev acc)
+            | x :: y :: rest ->
+                match coordinate x, coordinate y with
+                | Some x, Some y -> pairs ((x, y) :: acc) rest
+                | _ -> None
+            | [ _ ] -> None
+
+        pairs [] cells
 
     /// Substitute every `InParam(x, n)` bound in `listEnv` with `InList(x, <items as literals>)`,
     /// leaving unbound list params intact — the list-valued twin of `substitute` (Phase 91). A host
     /// binds a multi-select control's selection here; the "empty selection ⇒ no constraint" idiom
     /// is host-side policy (prune the step), exactly as for scalar params.
+    ///
+    /// The same seam binds a knot parameter (Phase 744, D744.1): `InterpolateParam(x, n, kind, outside)`
+    /// bound to a knot list (`x0, y0, x1, y1, …`, each an `Int` or a `Float`) becomes
+    /// `Interpolate(x, <those knots>, kind, outside)`, the literal form, whose knot rule the step
+    /// applies when it resolves. A value of any other shape binds nothing and is left as the parameter,
+    /// so evaluation refuses it `UnboundParam` naming it.
     let rec substituteListParams (listEnv: Map<string, Cell list>) (e: ColExpr) : ColExpr =
         match e with
         | Col _
@@ -1145,6 +1190,12 @@ module ColExpr =
         | Arg _ -> e
         | Call(name, args) -> Call(name, args |> List.map (substituteListParams listEnv))
         | Interpolate(x, knots, kind, outside) -> Interpolate(substituteListParams listEnv x, knots, kind, outside)
+        | InterpolateParam(x, n, kind, outside) ->
+            let x = substituteListParams listEnv x
+
+            match Map.tryFind n listEnv |> Option.bind knotsOfCells with
+            | Some knots -> Interpolate(x, knots, kind, outside)
+            | None -> InterpolateParam(x, n, kind, outside)
 
     /// Replace every `Now g` with `Lit (clock g)` — the clock-pinning twin of `substitute`
     /// (Phase 125). A `Now` resolves this way and no other: Core holds no clock, so the reading is
@@ -1200,6 +1251,7 @@ module ColExpr =
         | Arg _ -> e
         | Call(name, args) -> Call(name, args |> List.map go)
         | Interpolate(x, knots, kind, outside) -> Interpolate(go x, knots, kind, outside)
+        | InterpolateParam(x, n, kind, outside) -> InterpolateParam(go x, n, kind, outside)
 
     /// Does the expression name `now` anywhere? The `paramsOf` analogue for the clock: a host that
     /// needs to know whether a pipeline is clock-dependent (to decide caching, or to refuse to
@@ -1224,7 +1276,8 @@ module ColExpr =
         | Convert(x, _) -> usesNow x
         | Arg _ -> false
         | Call(_, args) -> args |> List.exists usesNow
-        | Interpolate(x, _, _, _) -> usesNow x
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> usesNow x
 
 /// Pure, total derivations over a `Transform` pipeline (Phase 77) — the load-bearing helper for a
 /// host that wires a filter/state value into a declarative pipeline: `paramsOf` names every param the
@@ -1789,7 +1842,8 @@ module FnDef =
         | InParam(x, _)
         | Rounded(x, _)
         | Convert(x, _)
-        | Interpolate(x, _, _, _) -> [ x ]
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> [ x ]
         | Coalesce xs
         | ApplyFn(_, xs)
         | Call(_, xs) -> xs
@@ -2011,6 +2065,7 @@ module FnDef =
         | Rounded(x, r) -> Rounded(go x, r)
         | Convert(x, u) -> Convert(go x, u)
         | Interpolate(x, knots, kind, outside) -> Interpolate(go x, knots, kind, outside)
+        | InterpolateParam(x, n, kind, outside) -> InterpolateParam(go x, n, kind, outside)
 
     /// Callee first: every definition's size over its parameters, refusing one whose body alone
     /// expands past the bound. The call graph is acyclic (checked first), so every pass sizes one.
@@ -3908,6 +3963,10 @@ module DataFrame =
             |> Result.bind (fun (_, x') ->
                 Interpolation.validate knots
                 |> Result.map (fun () -> None, Interpolate(x', knots, kind, outside)))
+        // Phase 744: a knot parameter resolves by substitution before this walk, as `InParam` does; one
+        // still here is unbound, and the resolver refuses it by name.
+        | InterpolateParam(x, n, kind, outside) ->
+            go x |> Result.map (fun (_, x') -> None, InterpolateParam(x', n, kind, outside))
         // Phase 596: expansion (`FnDef.expand`) removes every call and argument before a step
         // resolves; one that reaches here is refused by name.
         | Call(name, _) ->
@@ -4025,6 +4084,9 @@ module DataFrame =
             | Ok(_, resolved) -> go resolved
             | Error err -> RFail err
         | Interpolate(x, knots, kind, outside) -> RInterpolate(Interpolation.prepare knots kind outside, go x)
+        // Phase 744: a knot parameter resolves by substitution (`substituteListParams`) BEFORE
+        // evaluation, as `InParam` does; one that reaches here is unbound, with `InParam`'s strictness.
+        | InterpolateParam(_, name, _, _) -> RFail(UnboundParam(name, env |> Map.toList |> List.map fst))
         // Phase 596: expanded away before evaluation; one that reaches here is refused by name.
         | Call(name, _) ->
             RFail(
@@ -4508,7 +4570,8 @@ module DataFrame =
         // A conversion answers a float (D29): the typing of the cast it resolves to, a factor or not.
         | Convert(x, _) -> Typing.cast FloatType (go x)
         // Phase 596: a curve answers a float, null where its operand is.
-        | Interpolate(x, _, _, _) -> Typing.interpolate (go x)
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> Typing.interpolate (go x)
         // Expanded away before a step is typed; unexpanded, the typer does not decide it.
         | Call _
         | Arg _ -> Unknown
@@ -4573,7 +4636,8 @@ module DataFrame =
         | Convert _
         | Arg _
         | Call _
-        | Interpolate _ -> typing cols e = Of ty
+        | Interpolate _
+        | InterpolateParam _ -> typing cols e = Of ty
 
     /// A float arm beside a decimal arm in one derived column (Phase 338, carried from 321): the
     /// static half of the refusal. Every such expression is `Unknown` to the typer, because the
@@ -4831,7 +4895,8 @@ module DataFrame =
             | Quotient(a, b, _) -> exprCols a @ exprCols b
             | Rounded(x, _) -> exprCols x
             | Convert(x, _) -> exprCols x
-            | Interpolate(x, _, _, _) -> exprCols x
+            | Interpolate(x, _, _, _)
+            | InterpolateParam(x, _, _, _) -> exprCols x
             // A body reads no column, so a call reads exactly what its arguments read.
             | Call(_, xs) -> xs |> List.collect exprCols
             | Arg _ -> []
@@ -4923,7 +4988,8 @@ module DataFrame =
             // error, and the verdict answers over the schema alone.
             | Param _
             | Now _
-            | InParam _ -> false
+            | InParam _
+            | InterpolateParam _ -> false
             | Binary(op, a, b) ->
                 exprTotal cols a
                 && exprTotal cols b
@@ -15218,6 +15284,7 @@ module DataFrame =
         | Rounded(x, _) -> "rounded(" + exprText x + ")"
         | Convert(x, u) -> "convert(" + exprText x + ", " + Unit.render u + ")"
         | Interpolate(x, _, _, _) -> "interpolate(" + exprText x + ")"
+        | InterpolateParam(x, n, _, _) -> "interpolate(" + exprText x + "; $" + n + ")"
         | Call(name, xs) -> name + "(" + args xs + ")"
         | Arg a -> "arg(" + a + ")"
 
@@ -15569,7 +15636,8 @@ module SchemaWalk =
         | Cast(_, a)
         | Rounded(a, _)
         | Convert(a, _)
-        | Interpolate(a, _, _, _) -> go a
+        | Interpolate(a, _, _, _)
+        | InterpolateParam(a, _, _, _) -> go a
         | Case(cases, els) -> first ((cases |> List.collect (fun (w, t) -> [ w; t ])) @ [ els ])
         | InList(a, items) -> first (a :: items)
         // Phase 596: the walk reads the EXPANDED pipeline (`ofPipelineFrom`), so a call is its body
@@ -16269,7 +16337,8 @@ module SchemaWalk =
         | Convert(a, _) -> go a
         // Phase 596: a curve that jumps — a step, or a null outside its knots — decides which side of
         // a knot its operand fell; a continuous one (linear or monotone cubic, clamped) decides nothing.
-        | Interpolate(a, _, kind, outside) ->
+        | Interpolate(a, _, kind, outside)
+        | InterpolateParam(a, _, kind, outside) ->
             match kind, outside with
             | InterpKind.Step, _
             | _, InterpOutside.Null -> over "interpolate" a @ go a
@@ -16794,6 +16863,15 @@ module DataFrameCodec =
                   "knots", knotsJson knots
                   "kind", JStr(tagIn interpKinds kind)
                   "outside", JStr(tagIn interpOutsides outside) ]
+        // Phase 744: the same tag, with `param` in place of `knots`, as `in` carries `param` in place of
+        // `items`; the literal form's bytes do not move.
+        | InterpolateParam(x, name, kind, outside) ->
+            Canonical.typed
+                "interpolate"
+                [ "expr", encodeExpr x
+                  "param", JStr name
+                  "kind", JStr(tagIn interpKinds kind)
+                  "outside", JStr(tagIn interpOutsides outside) ]
 
     let private field k el =
         match el with
@@ -17020,15 +17098,31 @@ module DataFrameCodec =
                 field "expr" el
                 |> Result.bind decodeExpr
                 |> Result.bind (fun x ->
-                    field "knots" el
-                    |> Result.bind knotsOf
+                    // Phase 744 — exactly one of `knots` (the literal curve) / `param` (a knot parameter),
+                    // as `in` takes exactly one of `items` / `param`.
+                    let knots =
+                        match tryField "knots" el, tryField "param" el with
+                        | Some kj, None -> knotsOf kj |> Result.map Choice1Of2
+                        | None, Some pj -> strOf pj |> Result.map Choice2Of2
+                        | Some _, Some _ ->
+                            Error(
+                                MalformedShape(
+                                    "interpolate: give exactly ONE of \"knots\" (the curve's [x, y] pairs) or \"param\" (a knot parameter), not both"
+                                )
+                            )
+                        | None, None -> Error(MissingField "knots")
+
+                    knots
                     |> Result.bind (fun knots ->
                         field "kind" el
                         |> Result.bind (tagOf interpKinds)
                         |> Result.bind (fun kind ->
                             field "outside" el
                             |> Result.bind (tagOf interpOutsides)
-                            |> Result.map (fun outside -> Interpolate(x, knots, kind, outside)))))
+                            |> Result.map (fun outside ->
+                                match knots with
+                                | Choice1Of2 knots -> Interpolate(x, knots, kind, outside)
+                                | Choice2Of2 name -> InterpolateParam(x, name, kind, outside)))))
             | "convert" ->
                 field "unit" el
                 |> Result.bind strOf

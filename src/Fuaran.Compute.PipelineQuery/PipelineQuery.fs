@@ -49,7 +49,8 @@ type PipelineQuery =
       Sources: Map<string, Schema> }
 
 /// How a pipeline reads one parameter (Phase 281): as a scalar — a `ColExpr.Param`, a `Sort` key
-/// slot, a `Limit` slot, a rounding scale — or as a list, the `ColExpr.InParam` membership test. The
+/// slot, a `Limit` slot, a rounding scale — or as a list, the `ColExpr.InParam` membership test or
+/// (Phase 744) the `ColExpr.InterpolateParam` knot list, read as floats. The
 /// type is the one the read's position decides, `None` where the position decides none (a `Cast`
 /// operand, a scalar-function argument, a comparison whose other side the schema does not type).
 [<RequireQualifiedAccess>]
@@ -189,6 +190,8 @@ module PipelineQuery =
         | ColExpr.Rounded(x, r) -> go None x @ scale r
         | ColExpr.Convert(x, _) -> go None x
         | ColExpr.Interpolate(x, _, _, _) -> go (Some FloatType) x
+        // Phase 744: a knot parameter is read as a list of numbers, `x0, y0, x1, y1, …`.
+        | ColExpr.InterpolateParam(x, n, _, _) -> go (Some FloatType) x @ [ n, ParamRead.List(Some FloatType) ]
         | ColExpr.Call(_, xs) -> xs |> List.collect (go None)
         | ColExpr.Arg _ -> []
 
