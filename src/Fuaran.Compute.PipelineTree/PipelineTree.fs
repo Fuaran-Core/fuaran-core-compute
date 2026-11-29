@@ -365,7 +365,8 @@ module PipelineTree =
         | Rounded(x, _)
         | Convert(x, _)
         | Interpolate(x, _, _, _)
-        | InterpolateParam(x, _, _, _) -> exprCols x
+        | InterpolateParam(x, _, _, _)
+        | InterpolateBound(x, _, _, _, _) -> exprCols x
         | Coalesce xs
         | ApplyFn(_, xs)
         | Call(_, xs) -> xs |> List.collect exprCols

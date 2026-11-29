@@ -405,6 +405,15 @@ module DataFrameCodec =
                   "param", JStr name
                   "kind", JStr(tagIn interpKinds kind)
                   "outside", JStr(tagIn interpOutsides outside) ]
+        // Phase 756: the parameter's document with the cells it was bound to, each as a `lit` carries one.
+        | InterpolateBound(x, name, value, kind, outside) ->
+            Canonical.typed
+                "interpolate"
+                [ "expr", encodeExpr x
+                  "param", JStr name
+                  "value", JArr(value |> List.map cellToJson)
+                  "kind", JStr(tagIn interpKinds kind)
+                  "outside", JStr(tagIn interpOutsides outside) ]
 
     let private field k el =
         match el with
@@ -633,17 +642,30 @@ module DataFrameCodec =
                 |> Result.bind (fun x ->
                     // Phase 744 — exactly one of `knots` (the literal curve) / `param` (a knot parameter),
                     // as `in` takes exactly one of `items` / `param`.
+                    // Phase 756 — `value` (the cells a knot parameter is bound to) only beside `param`.
                     let knots =
-                        match tryField "knots" el, tryField "param" el with
-                        | Some kj, None -> knotsOf kj |> Result.map Choice1Of2
-                        | None, Some pj -> strOf pj |> Result.map Choice2Of2
-                        | Some _, Some _ ->
+                        match tryField "knots" el, tryField "param" el, tryField "value" el with
+                        | Some kj, None, None -> knotsOf kj |> Result.map Choice1Of3
+                        | None, Some pj, None -> strOf pj |> Result.map Choice2Of3
+                        | None, Some pj, Some vj ->
+                            strOf pj
+                            |> Result.bind (fun name ->
+                                arrOf vj
+                                |> Result.bind (mapM cellOfJson)
+                                |> Result.map (fun value -> Choice3Of3(name, value)))
+                        | _, None, Some _ ->
+                            Error(
+                                MalformedShape(
+                                    "interpolate: \"value\" is the value a knot parameter is bound to, so it goes with \"param\""
+                                )
+                            )
+                        | Some _, Some _, _ ->
                             Error(
                                 MalformedShape(
                                     "interpolate: give exactly ONE of \"knots\" (the curve's [x, y] pairs) or \"param\" (a knot parameter), not both"
                                 )
                             )
-                        | None, None -> Error(MissingField "knots")
+                        | None, None, None -> Error(MissingField "knots")
 
                     knots
                     |> Result.bind (fun knots ->
@@ -654,8 +676,9 @@ module DataFrameCodec =
                             |> Result.bind (tagOf interpOutsides)
                             |> Result.map (fun outside ->
                                 match knots with
-                                | Choice1Of2 knots -> Interpolate(x, knots, kind, outside)
-                                | Choice2Of2 name -> InterpolateParam(x, name, kind, outside)))))
+                                | Choice1Of3 knots -> Interpolate(x, knots, kind, outside)
+                                | Choice2Of3 name -> InterpolateParam(x, name, kind, outside)
+                                | Choice3Of3(name, value) -> InterpolateBound(x, name, value, kind, outside)))))
             | "convert" ->
                 field "unit" el
                 |> Result.bind strOf

@@ -10,6 +10,10 @@ module Fuaran.Compute.Tests.KnotParamTests
 //  behaviour are the literal's. Held here: the law family green and replayable,
 //  a go-red per wrong substitution port, the wire bytes of both forms, the codec's
 //  refusals, the refusals by name, the census, and the registered query's read.
+//
+//  Phase 756 (`docs/decisions/D0756.1.md`): a value that is no knot list is
+//  bound as it stands (`InterpolateBound`) and refused `TypeError` naming the
+//  parameter; only a truly absent value is `UnboundParam`.
 // ============================================================================
 
 open Expecto
@@ -95,8 +99,8 @@ let tests =
           <| fun _ ->
               Expect.contains
                   (failedLaws (KnotParamConformance.lawsWith lenient 7440 120))
-                  "a value that is no knot list binds nothing, and evaluation refuses UnboundParam naming it"
-                  "an odd count must bind nothing"
+                  "a value that is no knot list is refused TypeError naming the parameter and the shape expected, over an empty frame too"
+                  "an odd count must be refused, not bound"
 
           testCase "the bound parameter form evaluates byte-identically to the literal, every kind and outside rule"
           <| fun _ ->
@@ -152,6 +156,41 @@ let tests =
                   (Ok [ Derive("y", InterpolateParam(Col "x", "curve", InterpKind.Linear, InterpOutside.Clamp)) ])
                   "the parameter form"
 
+              // Phase 756: `value` is the cells a knot parameter is bound to, so it goes with `param` only.
+              Expect.equal
+                  (decode "\"param\":\"curve\",\"value\":[{\"$type\":\"Int\",\"value\":0}]")
+                  (Ok
+                      [ Derive(
+                            "y",
+                            InterpolateBound(Col "x", "curve", [ Int 0 ], InterpKind.Linear, InterpOutside.Clamp)
+                        ) ])
+                  "the misbound form"
+
+              for members in [ "\"value\":[]"; "\"knots\":[[0,1],[1,2]],\"value\":[]" ] do
+                  match decode members with
+                  | Error(MalformedShape m) -> Expect.stringContains m "goes with \"param\"" "value without a parameter"
+                  | other -> failtestf "%s decoded as %A" members other
+
+          testCase "the wire: a value bound to the wrong shape carries its cells under value"
+          <| fun _ ->
+              let p =
+                  [ Filter(
+                        InterpolateBound(
+                            Col "s",
+                            "curve",
+                            [ Int 0; Str "1"; Null ],
+                            InterpKind.Step,
+                            InterpOutside.Null
+                        )
+                    ) ]
+
+              Expect.equal
+                  (DataFrameCodec.encodePipeline p)
+                  """[{"$type":"filter","pred":{"$type":"interpolate","expr":{"$type":"col","name":"s"},"kind":"step","outside":"null","param":"curve","value":[{"$type":"Int","value":0},{"$type":"Str","value":"1"},{"$type":"Null"}]}}]"""
+                  "the parameter's document, with the cells as a lit carries them"
+
+              Expect.equal (DataFrameCodec.decodePipeline (DataFrameCodec.encodePipeline p)) (Ok p) "round trip"
+
           testCase "refusals: the knot rule's detail, a value that is no knot list, and an unbound parameter"
           <| fun _ ->
               let p = paramForm InterpKind.Linear InterpOutside.Clamp
@@ -169,18 +208,37 @@ let tests =
                   (Error(InvalidKnots "interpolate: knot 1's x does not strictly increase on knot 0's"))
                   "a falling x"
 
-              for cells in
-                  [ [ Int 0; Int 1; Int 2 ]
-                    [ Int 0; Str "1"; Int 2; Int 3 ]
-                    [ Int 0; Null; Int 2; Int 3 ]
-                    [] ] do
-                  if not (List.isEmpty cells) then
-                      Expect.equal (bind cells) p "no knot list: the parameter is left"
+              // Phase 756 (D756.1): a value that is no knot list is bound as it stands, and the step refuses
+              // it a TypeError naming the parameter, the value's shape and the shape expected.
+              let expected =
+                  "not a knot list (an even count of int or float cells: x0, y0, x1, y1, ...)"
 
-              Expect.equal
-                  (DataFrame.evalPipeline (bind [ Int 0; Int 1; Int 2 ]) table)
-                  (Error(UnboundParam("curve", [])))
-                  "an odd count binds nothing"
+              for cells, shape in
+                  [ [ Int 0; Int 1; Int 2 ], "3 cells, an odd count"
+                    [ Int 0; Str "1"; Int 2; Int 3 ], "a list whose cell 1 is a string cell"
+                    [ Int 0; Null; Int 2; Int 3 ], "a list whose cell 1 is a null cell"
+                    [ Int 0; Int 1; Bool true ], "a list whose cell 2 is a bool cell" ] do
+                  let bound = bind cells
+
+                  Expect.equal
+                      bound
+                      [ Derive("y", InterpolateBound(Col "x", "curve", cells, InterpKind.Linear, InterpOutside.Clamp)) ]
+                      "no knot list: bound as it stands"
+
+                  Expect.isEmpty (Transform.paramsOf bound) "bound, so the parameter is read no more"
+
+                  let refusal =
+                      Error(TypeError("interpolate knots: param 'curve' is bound to " + shape + ", " + expected))
+
+                  Expect.equal (DataFrame.evalPipeline bound table) refusal "the wrong shape is a TypeError"
+
+                  Expect.equal
+                      (DataFrame.evalPipeline
+                          bound
+                          { table with
+                              Columns = [ KitColumn.create "x" FloatType [] ] })
+                      refusal
+                      "refused over an empty frame as over a full one"
 
               Expect.equal
                   (DataFrame.evalPipeline (bind []) table)
@@ -191,6 +249,19 @@ let tests =
                   (DataFrame.evalPipelineInEnv (Map.ofList [ "k", Int 1 ]) p table)
                   (Error(UnboundParam("curve", [ "k" ])))
                   "unbound names the parameter and the bound set"
+
+          testCase "a bound value built by hand over a knot list is that curve"
+          <| fun _ ->
+              let byHand =
+                  [ Derive(
+                        "y",
+                        InterpolateBound(Col "x", "curve", curveCells, InterpKind.MonotoneCubic, InterpOutside.Null)
+                    ) ]
+
+              Expect.equal
+                  (DataFrame.evalPipeline byHand table)
+                  (DataFrame.evalPipeline (literalForm InterpKind.MonotoneCubic InterpOutside.Null) table)
+                  "the value is read as the parameter's is"
 
           testCase "the census: paramsOf names the knot parameter, and the registered query reads it as a float list"
           <| fun _ ->
@@ -244,6 +315,21 @@ let tests =
                   bound.Pipeline
                   [ Derive("y", Interpolate(Col "x", [ 0.0, 1.0; 2.0, 3.0 ], InterpKind.Linear, InterpOutside.Clamp)) ]
                   "every binding of the name, in order, two to a knot"
+
+              // Phase 756: an odd count through the registered route is bound as it stands, as anywhere.
+              Expect.equal
+                  (PipelineQuery.substitute [ "curve", Float 0.0; "curve", Float 1.0; "curve", Float 2.0 ] pq).Pipeline
+                  [ Derive(
+                        "y",
+                        InterpolateBound(
+                            Col "x",
+                            "curve",
+                            [ Float 0.0; Float 1.0; Float 2.0 ],
+                            InterpKind.Linear,
+                            InterpOutside.Clamp
+                        )
+                    ) ]
+                  "the wrong shape reaches the resolver, which refuses it TypeError"
 
           testCase "the static walks read the parameter form as the literal: a float, and the operand's columns"
           <| fun _ ->

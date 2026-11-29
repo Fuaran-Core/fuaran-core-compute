@@ -2914,13 +2914,16 @@ module SchemaWalkReadsConformance =
 ///  - **the knot rule is the literal's** — a bound value that breaks it (one knot, a repeated or a
 ///    falling `x`, a coordinate that is not finite) is refused `InvalidKnots` with the very detail the
 ///    literal form is refused with;
-///  - **a value that is no knot list binds nothing** — an odd count, or a cell that is neither an `Int`
-///    nor a `Float`, leaves the parameter, and evaluation refuses it `UnboundParam` naming it;
+///  - **a value that is no knot list is a `TypeError`** (Phase 756, `docs/decisions/D0756.1.md`) — an
+///    odd count, or a cell that is neither an `Int` nor a `Float`, is bound as it stands
+///    (`InterpolateBound`), and the step refuses it `TypeError` with the detail that names the
+///    parameter, the value's shape and the shape expected, over an empty frame as over a full one;
 ///  - **unbound is `UnboundParam`** naming the parameter and the bound set, never a default;
 ///  - **the census names it** — `Transform.paramsOf` reports the knot parameter, and nothing once it
-///    is bound;
+///    is bound, to any value;
 ///  - **the codec** — the parameter form round-trips byte-stably with `param` in place of `knots`,
-///    and the literal form carries no `param`.
+///    the literal form carries no `param`, and a value bound to the wrong shape round-trips with its
+///    cells under `value`.
 ///
 /// Every law's evidence is BUILT each iteration over the same drawn table; the draw varies the rows,
 /// the knots and which cells are written as ints, never which branch is taken.
@@ -3059,26 +3062,45 @@ module KnotParamConformance =
                      knotRule <-
                          Some(sprintf "%s: knots %A bound gave %A where written literally they gave %A" at broken a b))
 
-            // ---- a value that is no knot list binds nothing ----
-            let malformed =
+            // ---- a value that is no knot list is a TypeError ----
+            let malformed, shape =
                 match malformedPick with
-                | 0 -> List.truncate (List.length cells - 1) cells
-                | _ -> cells |> List.mapi (fun k c -> if k = 1 then Str "1" else c)
+                | 0 ->
+                    let odd = List.length cells - 1
+                    List.truncate odd cells, sprintf "%d cells, an odd count" odd
+                | _ ->
+                    cells |> List.mapi (fun k c -> if k = 1 then Str "1" else c), "a list whose cell 1 is a string cell"
 
-            let left = substitute (Map.ofList [ name, malformed ]) param
+            let refusal =
+                sprintf
+                    "interpolate knots: param '%s' is bound to %s, not a knot list (an even count of int or float cells: x0, y0, x1, y1, ...)"
+                    name
+                    shape
 
-            (match Transform.paramsOf left, DataFrame.evalPipeline left table with
-             | [ n ], Error(UnboundParam(m, _)) when n = name && m = name -> ()
-             | ps, other ->
+            let misbound = substitute (Map.ofList [ name, malformed ]) param
+
+            let emptyFrame =
+                { Schema = table.Schema
+                  Columns = [ KitColumn.create "w" FloatType []; KitColumn.create "v" IntType [] ] }
+
+            (match
+                Transform.paramsOf misbound,
+                DataFrame.evalPipeline misbound table,
+                DataFrame.evalPipeline misbound emptyFrame
+             with
+             | [], Error(TypeError a), Error(TypeError b) when a = refusal && b = refusal -> ()
+             | ps, full, empty ->
                  if noKnotList.IsNone then
                      noKnotList <-
                          Some(
                              sprintf
-                                 "%s: the value %A, which is no knot list, left params %A and evaluated to %A; it must bind nothing and refuse UnboundParam naming the parameter"
+                                 "%s: the value %A, which is no knot list, left params %A and evaluated to %A (an empty frame to %A); it must be refused TypeError %s"
                                  at
                                  malformed
                                  ps
-                                 other
+                                 full
+                                 empty
+                                 refusal
                          ))
 
             // ---- unbound is UnboundParam ----
@@ -3108,19 +3130,32 @@ module KnotParamConformance =
             let wire = DataFrameCodec.encodePipeline param
             let literalWire = DataFrameCodec.encodePipeline literal
 
-            let roundTrips =
-                match DataFrameCodec.decodePipeline wire with
-                | Ok back -> back = param && DataFrameCodec.encodePipeline back = wire
+            let misboundWire = DataFrameCodec.encodePipeline misbound
+
+            let roundTrips (p: Transform list) (w: string) =
+                match DataFrameCodec.decodePipeline w with
+                | Ok back -> back = p && DataFrameCodec.encodePipeline back = w
                 | Error _ -> false
 
             if
-                (not roundTrips
+                (not (roundTrips param wire)
+                 || not (roundTrips misbound misboundWire)
                  || not (wire.Contains "\"param\":\"curve\"")
                  || wire.Contains "\"knots\""
+                 || wire.Contains "\"value\""
+                 || not (misboundWire.Contains "\"param\":\"curve\",\"value\":[")
                  || literalWire.Contains "\"param\"")
                 && codec.IsNone
             then
-                codec <- Some(sprintf "%s: the parameter form encoded as %s and the literal as %s" at wire literalWire)
+                codec <-
+                    Some(
+                        sprintf
+                            "%s: the parameter form encoded as %s, the misbound one as %s and the literal as %s"
+                            at
+                            wire
+                            misboundWire
+                            literalWire
+                    )
 
         let law = Verdict.subject "KnotParamConformance.laws"
 
@@ -3134,13 +3169,13 @@ module KnotParamConformance =
               iterations
               knotRule
           law
-              "a value that is no knot list binds nothing, and evaluation refuses UnboundParam naming it"
+              "a value that is no knot list is refused TypeError naming the parameter and the shape expected, over an empty frame too"
               iterations
               noKnotList
           law "an unbound knot parameter is EvalError.UnboundParam naming it and the bound set" iterations unbound
           law "Transform.paramsOf names the knot parameter, and nothing once it is bound" iterations census
           law
-              "the parameter form round-trips the codec with param in place of knots; the literal carries no param"
+              "the parameter form round-trips the codec with param in place of knots, a misbound one with its value; the literal carries no param"
               iterations
               codec ]
 

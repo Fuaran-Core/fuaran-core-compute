@@ -322,7 +322,8 @@ module SchemaWalk =
         | Rounded(a, _)
         | Convert(a, _)
         | Interpolate(a, _, _, _)
-        | InterpolateParam(a, _, _, _) -> go a
+        | InterpolateParam(a, _, _, _)
+        | InterpolateBound(a, _, _, _, _) -> go a
         | Case(cases, els) -> first ((cases |> List.collect (fun (w, t) -> [ w; t ])) @ [ els ])
         | InList(a, items) -> first (a :: items)
         // Phase 596: the walk reads the EXPANDED pipeline (`ofPipelineFrom`), so a call is its body
@@ -1023,7 +1024,8 @@ module SchemaWalk =
         // Phase 596: a curve that jumps — a step, or a null outside its knots — decides which side of
         // a knot its operand fell; a continuous one (linear or monotone cubic, clamped) decides nothing.
         | Interpolate(a, _, kind, outside)
-        | InterpolateParam(a, _, kind, outside) ->
+        | InterpolateParam(a, _, kind, outside)
+        | InterpolateBound(a, _, _, kind, outside) ->
             match kind, outside with
             | InterpKind.Step, _
             | _, InterpOutside.Null -> over "interpolate" a @ go a

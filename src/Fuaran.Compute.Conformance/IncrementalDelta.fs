@@ -909,7 +909,8 @@ module IncrementalDelta =
         | Rounded(x, _) -> colsNamed x
         | Convert(x, _) -> colsNamed x
         | Interpolate(x, _, _, _)
-        | InterpolateParam(x, _, _, _) -> colsNamed x
+        | InterpolateParam(x, _, _, _)
+        | InterpolateBound(x, _, _, _, _) -> colsNamed x
         | Call(_, xs) -> xs |> List.collect colsNamed
         | Arg _ -> []
 

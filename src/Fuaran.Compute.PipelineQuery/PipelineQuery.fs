@@ -192,6 +192,8 @@ module PipelineQuery =
         | ColExpr.Interpolate(x, _, _, _) -> go (Some FloatType) x
         // Phase 744: a knot parameter is read as a list of numbers, `x0, y0, x1, y1, …`.
         | ColExpr.InterpolateParam(x, n, _, _) -> go (Some FloatType) x @ [ n, ParamRead.List(Some FloatType) ]
+        // Phase 756: bound, so the parameter is read no more; the operand is read as a curve's is.
+        | ColExpr.InterpolateBound(x, _, _, _, _) -> go (Some FloatType) x
         | ColExpr.Call(_, xs) -> xs |> List.collect (go None)
         | ColExpr.Arg _ -> []
 

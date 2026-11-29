@@ -971,8 +971,9 @@ let rec private pExprToModel (e: ColExpr) : ModelPipe.col_expr =
     | Arg _
     | Call _
     | Interpolate _
-    // Phase 744: substituted into `Interpolate` before evaluation, and outside the model with it.
-    | InterpolateParam _ -> failtestf "not in the model (Phase 596, D48): %A" e
+    // Phase 744 / 756: substituted into `Interpolate` before evaluation, and outside the model with it.
+    | InterpolateParam _
+    | InterpolateBound _ -> failtestf "not in the model (Phase 596, D48): %A" e
 
 /// A unit back from its canonical text — the model carries texts, production the value.
 let private pUnitOfText (text: string) : UnitOfMeasure =
@@ -1316,6 +1317,7 @@ let rec private pExprTags (e: ColExpr) : string list =
     | Convert(x, _) -> "Convert" :: pExprTags x
     | Interpolate(x, _, _, _) -> "Interpolate" :: pExprTags x
     | InterpolateParam(x, _, _, _) -> "InterpolateParam" :: pExprTags x
+    | InterpolateBound(x, _, _, _, _) -> "InterpolateBound" :: pExprTags x
     | Call(_, xs) -> "Call" :: List.collect pExprTags xs
     | Arg _ -> [ "Arg" ]
 
@@ -1868,7 +1870,8 @@ let rec private pUnderCountNodes (e: ColExpr) : int =
     | Rounded(x, _)
     | Convert(x, _)
     | Interpolate(x, _, _, _)
-    | InterpolateParam(x, _, _, _) -> 1 + pUnderCountNodes x
+    | InterpolateParam(x, _, _, _)
+    | InterpolateBound(x, _, _, _, _) -> 1 + pUnderCountNodes x
     | Arg _ -> 1
     | Call(_, xs) -> 1 + List.sumBy pUnderCountNodes xs
     | Quotient(a, b, _) -> 1 + pUnderCountNodes a + pUnderCountNodes b

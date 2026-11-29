@@ -68,11 +68,11 @@ module DataFrameFamilies =
               "each column readsOf lists is dropped alone from every input the step evaluates over and must refuse UnknownColumn naming it, beside the listed columns alone and a drawn subset; each other table the step reads is denied (UnresolvedSource), has each column peerReadsOf lists dropped alone (UnknownColumn) and, where namesMustMatch names it, its names altered (JoinError), every iteration"
           r "Conformance.nowLaws" Built "the unpinned clock must refuse UnpinnedClock, built each iteration"
           r "Conformance.slotParamLaws" Built "the unbound and mistyped slots are built each iteration"
-          // Phase 744 - the knot parameter's refusals are built each iteration.
+          // Phase 744 (and 756) - the knot parameter's refusals are built each iteration.
           r
               "KnotParamConformance.laws"
               Built
-              "a value breaking the knot rule, a value that is no knot list and an unbound parameter are built each iteration and must refuse InvalidKnots, UnboundParam and UnboundParam"
+              "a value breaking the knot rule, a value that is no knot list and an unbound parameter are built each iteration and must refuse InvalidKnots, TypeError and UnboundParam"
           r
               "Conformance.plannerLaws"
               Drawn

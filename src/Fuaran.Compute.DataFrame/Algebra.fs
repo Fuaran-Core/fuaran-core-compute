@@ -438,13 +438,24 @@ type ColExpr =
     /// (`substituteListParams`), into `Interpolate` with the bound knots, so everything after
     /// substitution — the knot rule (`EvalError.InvalidKnots` when the step resolves), typing, units,
     /// totality and every answer — is the literal form's. The value is the cells `x0, y0, x1, y1, …`, two
-    /// to a knot, each an `Int` (read as its float) or a `Float`; a value of any other shape binds
-    /// nothing, and one that reaches evaluation unsubstituted is a strict `EvalError.UnboundParam`
-    /// naming it. It shares the scalar params' namespace, so `paramsOf` reports it.
+    /// to a knot, each an `Int` (read as its float) or a `Float`; a value of any other shape is bound as
+    /// `InterpolateBound` (Phase 756), and one left unbound that reaches evaluation is a strict
+    /// `EvalError.UnboundParam` naming it. It shares the scalar params' namespace, so `paramsOf` reports it.
     ///
     /// Wire: `{"$type":"interpolate","expr":…,"param":"<name>","kind":…,"outside":…}` — the same
     /// `interpolate` tag as the literal form, with `param` in place of `knots` (exactly one of the two).
     | InterpolateParam of ColExpr * name: string * kind: InterpKind * outside: InterpOutside
+    /// A knot parameter bound to `value` (Phase 756, `docs/decisions/D0756.1.md`) — what
+    /// `substituteListParams` writes for `InterpolateParam(x, name, kind, outside)` bound to cells that are
+    /// no knot list (an odd count, or a cell neither an `Int` nor a `Float`), so the wrong shape reaches
+    /// evaluation as a scalar slot's does. The step refuses it with its other static refusals as an
+    /// `EvalError.TypeError` naming the parameter and the shape it expected. Its value is read as
+    /// `InterpolateParam`'s is, so one built over a knot list is that curve, under the knot rule. Bound,
+    /// it names no parameter to `paramsOf`.
+    ///
+    /// Wire: `{"$type":"interpolate","expr":…,"kind":…,"outside":…,"param":"<name>","value":[<cell>,…]}` —
+    /// `InterpolateParam`'s document with the bound cells, each in a `lit` expression's `cell` form.
+    | InterpolateBound of ColExpr * name: string * value: Cell list * kind: InterpKind * outside: InterpOutside
 
 /// One aggregate in a `GroupBy` / `Pivot`: an output `Name`, the aggregate `Fn`, over column `Of`.
 type Agg = { Name: string; Fn: AggFn; Of: string }
@@ -1065,6 +1076,8 @@ module ColExpr =
         | Interpolate(x, _, _, _) -> paramNames x
         // Phase 744: a knot parameter is a list param, in the same namespace.
         | InterpolateParam(x, n, _, _) -> paramNames x @ [ n ]
+        // Phase 756: bound, if to the wrong shape; the name is read no more.
+        | InterpolateBound(x, _, _, _, _) -> paramNames x
 
     /// The distinct `Param` names an expression references, first-occurrence order, deduplicated.
     let paramsOf (e: ColExpr) : string list = paramNames e |> List.distinct
@@ -1112,28 +1125,45 @@ module ColExpr =
         | Interpolate(x, knots, kind, outside) -> Interpolate(substitute env x, knots, kind, outside)
         // A knot parameter is a LIST param: scalar substitution walks through and never binds it.
         | InterpolateParam(x, n, kind, outside) -> InterpolateParam(substitute env x, n, kind, outside)
+        | InterpolateBound(x, n, v, kind, outside) -> InterpolateBound(substitute env x, n, v, kind, outside)
 
     /// A knot parameter's value read as knots (Phase 744, D744.1): the cells in order, two to a knot
-    /// — `x0, y0, x1, y1, …` — each an `Int`, read as its float, or a `Float`. Any other value (an odd
-    /// count, or a cell of another case) is no knot list, and `None`. Nothing else is checked here: the
-    /// knot rule is `Interpolate`'s, applied when the step resolves.
-    let private knotsOfCells (cells: Cell list) : (float * float) list option =
+    /// — `x0, y0, x1, y1, …` — each an `Int`, read as its float, or a `Float`. Any other value is no
+    /// knot list, and `Error` says what it is instead (Phase 756): the first cell that is no number, by
+    /// its position and its type, or else an odd count. Nothing else is checked here: the knot rule is
+    /// `Interpolate`'s, applied when the step resolves.
+    let internal knotsOfCells (cells: Cell list) : Result<(float * float) list, string> =
         let coordinate (c: Cell) =
             match c with
             | Int v -> Some(float v)
             | Float v -> Some v
             | _ -> None
 
-        let rec pairs acc cells =
-            match cells with
-            | [] -> Some(List.rev acc)
-            | x :: y :: rest ->
-                match coordinate x, coordinate y with
-                | Some x, Some y -> pairs ((x, y) :: acc) rest
-                | _ -> None
-            | [ _ ] -> None
+        match cells |> List.tryFindIndex (coordinate >> Option.isNone) with
+        | Some k ->
+            let shape =
+                match Cell.typeOf cells[k] with
+                | Some t -> ColumnType.tag t
+                | None -> "null"
 
-        pairs [] cells
+            Error("a list whose cell " + string k + " is a " + shape + " cell")
+        | None when List.length cells % 2 = 1 -> Error(string (List.length cells) + " cells, an odd count")
+        | None ->
+            cells
+            |> List.choose coordinate
+            |> List.chunkBySize 2
+            |> List.map (fun pair -> pair[0], pair[1])
+            |> Ok
+
+    /// The refusal of a knot parameter bound to a value that is no knot list (Phase 756, D756.1) — a
+    /// `TypeError` in the scalar slot's form, naming the parameter, the value's shape and the shape
+    /// expected.
+    let internal knotShapeRefusal (name: string) (shape: string) : string =
+        "interpolate knots: param '"
+        + name
+        + "' is bound to "
+        + shape
+        + ", not a knot list (an even count of int or float cells: x0, y0, x1, y1, ...)"
 
     /// Substitute every `InParam(x, n)` bound in `listEnv` with `InList(x, <items as literals>)`,
     /// leaving unbound list params intact — the list-valued twin of `substitute` (Phase 91). A host
@@ -1143,8 +1173,10 @@ module ColExpr =
     /// The same seam binds a knot parameter (Phase 744, D744.1): `InterpolateParam(x, n, kind, outside)`
     /// bound to a knot list (`x0, y0, x1, y1, …`, each an `Int` or a `Float`) becomes
     /// `Interpolate(x, <those knots>, kind, outside)`, the literal form, whose knot rule the step
-    /// applies when it resolves. A value of any other shape binds nothing and is left as the parameter,
-    /// so evaluation refuses it `UnboundParam` naming it.
+    /// applies when it resolves. A value of any other shape is bound as it stands, as
+    /// `InterpolateBound(x, n, <the cells>, kind, outside)` (Phase 756, D756.1), so the step refuses it
+    /// `TypeError` naming the parameter, as a scalar slot bound to the wrong shape is refused; a knot
+    /// parameter `listEnv` does not bind is left, and evaluation refuses it `UnboundParam`.
     let rec substituteListParams (listEnv: Map<string, Cell list>) (e: ColExpr) : ColExpr =
         match e with
         | Col _
@@ -1179,9 +1211,14 @@ module ColExpr =
         | InterpolateParam(x, n, kind, outside) ->
             let x = substituteListParams listEnv x
 
-            match Map.tryFind n listEnv |> Option.bind knotsOfCells with
-            | Some knots -> Interpolate(x, knots, kind, outside)
+            match Map.tryFind n listEnv with
+            | Some cells ->
+                match knotsOfCells cells with
+                | Ok knots -> Interpolate(x, knots, kind, outside)
+                | Error _ -> InterpolateBound(x, n, cells, kind, outside)
             | None -> InterpolateParam(x, n, kind, outside)
+        | InterpolateBound(x, n, v, kind, outside) ->
+            InterpolateBound(substituteListParams listEnv x, n, v, kind, outside)
 
     /// Replace every `Now g` with `Lit (clock g)` — the clock-pinning twin of `substitute`
     /// (Phase 125). A `Now` resolves this way and no other: Core holds no clock, so the reading is
@@ -1238,6 +1275,7 @@ module ColExpr =
         | Call(name, args) -> Call(name, args |> List.map go)
         | Interpolate(x, knots, kind, outside) -> Interpolate(go x, knots, kind, outside)
         | InterpolateParam(x, n, kind, outside) -> InterpolateParam(go x, n, kind, outside)
+        | InterpolateBound(x, n, v, kind, outside) -> InterpolateBound(go x, n, v, kind, outside)
 
     /// Does the expression name `now` anywhere? The `paramsOf` analogue for the clock: a host that
     /// needs to know whether a pipeline is clock-dependent (to decide caching, or to refuse to
@@ -1263,7 +1301,8 @@ module ColExpr =
         | Arg _ -> false
         | Call(_, args) -> args |> List.exists usesNow
         | Interpolate(x, _, _, _)
-        | InterpolateParam(x, _, _, _) -> usesNow x
+        | InterpolateParam(x, _, _, _)
+        | InterpolateBound(x, _, _, _, _) -> usesNow x
 
 /// Pure, total derivations over a `Transform` pipeline (Phase 77) — the load-bearing helper for a
 /// host that wires a filter/state value into a declarative pipeline: `paramsOf` names every param the

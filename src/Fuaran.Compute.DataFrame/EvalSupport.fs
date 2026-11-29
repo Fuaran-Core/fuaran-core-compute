@@ -328,7 +328,8 @@ module FnDef =
         | Rounded(x, _)
         | Convert(x, _)
         | Interpolate(x, _, _, _)
-        | InterpolateParam(x, _, _, _) -> [ x ]
+        | InterpolateParam(x, _, _, _)
+        | InterpolateBound(x, _, _, _, _) -> [ x ]
         | Coalesce xs
         | ApplyFn(_, xs)
         | Call(_, xs) -> xs
@@ -551,6 +552,7 @@ module FnDef =
         | Convert(x, u) -> Convert(go x, u)
         | Interpolate(x, knots, kind, outside) -> Interpolate(go x, knots, kind, outside)
         | InterpolateParam(x, n, kind, outside) -> InterpolateParam(go x, n, kind, outside)
+        | InterpolateBound(x, n, v, kind, outside) -> InterpolateBound(go x, n, v, kind, outside)
 
     /// Callee first: every definition's size over its parameters, refusing one whose body alone
     /// expands past the bound. The call graph is acyclic (checked first), so every pass sizes one.

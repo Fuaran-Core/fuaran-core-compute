@@ -3,7 +3,7 @@
 # one line per document — name, sha256 of the emitted bytes, the document rendered canonically.
 # Regenerate with:
 #   CORE_APPROVE_WIRE=1 dotnet run --project tests/Fuaran.Core.Compute.Tests
-# class since v0.48.0: additive
+# class since v0.49.0: additive
 doc	pipeline	sha256:550548d3d7bf089a8a45fcb797fe094f1cc6caa13de897c823d29bfbb14072b2	[{"$type":"filter","pred":{"$type":"col","name":"s"}}]
 doc	pipeline / AggFn.Count	sha256:da304afcc9a509331438f6e1935f5d6da8b2571473b82423518c6a8819b82c8e	[{"$type":"groupBy","aggs":[{"fn":"count","name":"s","of":"s"}],"keys":["s"]}]
 doc	pipeline / AggFn.CountDistinct	sha256:b7eed063d04d14cb71106071777d52903f178c9cd174abaecf86db95baad1471	[{"$type":"groupBy","aggs":[{"fn":"countDistinct","name":"s","of":"s"}],"keys":["s"]}]
@@ -53,6 +53,7 @@ doc	pipeline / ColExpr.Convert	sha256:f347f4646b0a345b73976e2016600bec4286ee56dc
 doc	pipeline / ColExpr.InList	sha256:fc265fdd767d02f4731317c57d5a739f29e8bd5b3b804d60d21d410cc45d107e	[{"$type":"filter","pred":{"$type":"in","expr":{"$type":"col","name":"s"},"items":[{"$type":"col","name":"s"}]}}]
 doc	pipeline / ColExpr.InParam	sha256:d7ab28e96919b87121633ee1147d5aa5a2a878e8754adc079408c202fc7d4db9	[{"$type":"filter","pred":{"$type":"in","expr":{"$type":"col","name":"s"},"param":"s"}}]
 doc	pipeline / ColExpr.Interpolate	sha256:13bd572b6cea3739932671247a880636d2022b67c87adb5c717850ebfd2ed168	[{"$type":"filter","pred":{"$type":"interpolate","expr":{"$type":"col","name":"s"},"kind":"linear","knots":[[1.5,1.5]],"outside":"clamp"}}]
+doc	pipeline / ColExpr.InterpolateBound	sha256:42dd51c452fea14cbdf266ba550a671e1753c822c362e16ba26c7828b8771755	[{"$type":"filter","pred":{"$type":"interpolate","expr":{"$type":"col","name":"s"},"kind":"linear","outside":"clamp","param":"s","value":[{"$type":"Int","value":1}]}}]
 doc	pipeline / ColExpr.InterpolateParam	sha256:8fa33b18ec237149961c643817ed6dddb1a9d3e8443d6a5839d6a67a25ce3c5a	[{"$type":"filter","pred":{"$type":"interpolate","expr":{"$type":"col","name":"s"},"kind":"linear","outside":"clamp","param":"s"}}]
 doc	pipeline / ColExpr.IsNull	sha256:7f63fba36bc2d61510238d3a869dbc3e11c70c91f94cb3723d7ce6282eabd24d	[{"$type":"filter","pred":{"$type":"isNull","expr":{"$type":"col","name":"s"}}}]
 doc	pipeline / ColExpr.Lit	sha256:fb1eeb4dbad400d85359b80d02114505412746338613f7d037d3ab58cd247466	[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int","value":1}}}]

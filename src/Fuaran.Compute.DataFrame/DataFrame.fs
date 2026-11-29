@@ -1461,6 +1461,17 @@ module DataFrame =
         // still here is unbound, and the resolver refuses it by name.
         | InterpolateParam(x, n, kind, outside) ->
             go x |> Result.map (fun (_, x') -> None, InterpolateParam(x', n, kind, outside))
+        // Phase 756 (D756.1): a knot parameter bound to cells is read here, with the step's other static
+        // refusals, so an empty frame is refused as a full one: a value that is no knot list is a
+        // `TypeError` naming the parameter, and a knot list is the literal, under the knot rule.
+        | InterpolateBound(x, n, value, kind, outside) ->
+            go x
+            |> Result.bind (fun (_, x') ->
+                match ColExpr.knotsOfCells value with
+                | Error shape -> Error(TypeError(ColExpr.knotShapeRefusal n shape))
+                | Ok knots ->
+                    Interpolation.validate knots
+                    |> Result.map (fun () -> None, Interpolate(x', knots, kind, outside)))
         // Phase 596: expansion (`FnDef.expand`) removes every call and argument before a step
         // resolves; one that reaches here is refused by name.
         | Call(name, _) ->
@@ -1581,6 +1592,12 @@ module DataFrame =
         // Phase 744: a knot parameter resolves by substitution (`substituteListParams`) BEFORE
         // evaluation, as `InParam` does; one that reaches here is unbound, with `InParam`'s strictness.
         | InterpolateParam(_, name, _, _) -> RFail(UnboundParam(name, env |> Map.toList |> List.map fst))
+        // Phase 756: every step entry point has read the value by here (the unit walk above); one that
+        // reaches this arm is read the same way, its refusal held until a row reaches the node.
+        | InterpolateBound(x, name, value, kind, outside) ->
+            match ColExpr.knotsOfCells value with
+            | Ok knots -> RInterpolate(Interpolation.prepare knots kind outside, go x)
+            | Error shape -> RInterpolate(Error(TypeError(ColExpr.knotShapeRefusal name shape)), go x)
         // Phase 596: expanded away before evaluation; one that reaches here is refused by name.
         | Call(name, _) ->
             RFail(
@@ -2065,7 +2082,8 @@ module DataFrame =
         | Convert(x, _) -> Typing.cast FloatType (go x)
         // Phase 596: a curve answers a float, null where its operand is.
         | Interpolate(x, _, _, _)
-        | InterpolateParam(x, _, _, _) -> Typing.interpolate (go x)
+        | InterpolateParam(x, _, _, _)
+        | InterpolateBound(x, _, _, _, _) -> Typing.interpolate (go x)
         // Expanded away before a step is typed; unexpanded, the typer does not decide it.
         | Call _
         | Arg _ -> Unknown
@@ -2131,7 +2149,8 @@ module DataFrame =
         | Arg _
         | Call _
         | Interpolate _
-        | InterpolateParam _ -> typing cols e = Of ty
+        | InterpolateParam _
+        | InterpolateBound _ -> typing cols e = Of ty
 
     /// A float arm beside a decimal arm in one derived column (Phase 338, carried from 321): the
     /// static half of the refusal. Every such expression is `Unknown` to the typer, because the
@@ -2390,7 +2409,8 @@ module DataFrame =
             | Rounded(x, _) -> exprCols x
             | Convert(x, _) -> exprCols x
             | Interpolate(x, _, _, _)
-            | InterpolateParam(x, _, _, _) -> exprCols x
+            | InterpolateParam(x, _, _, _)
+            | InterpolateBound(x, _, _, _, _) -> exprCols x
             // A body reads no column, so a call reads exactly what its arguments read.
             | Call(_, xs) -> xs |> List.collect exprCols
             | Arg _ -> []
@@ -2648,6 +2668,9 @@ module DataFrame =
                     | Of IntType
                     | Of FloatType -> true
                     | _ -> false)
+            // Phase 756: conservative, as `Convert` is; the step reads the bound value to the literal
+            // form or to its refusal, which the verdict does not repeat.
+            | InterpolateBound _
             // Unexpanded, each is refused at evaluation.
             | Call _
             | Arg _ -> false
@@ -12778,7 +12801,8 @@ module DataFrame =
         | Rounded(x, _) -> "rounded(" + exprText x + ")"
         | Convert(x, u) -> "convert(" + exprText x + ", " + Unit.render u + ")"
         | Interpolate(x, _, _, _) -> "interpolate(" + exprText x + ")"
-        | InterpolateParam(x, n, _, _) -> "interpolate(" + exprText x + "; $" + n + ")"
+        | InterpolateParam(x, n, _, _)
+        | InterpolateBound(x, n, _, _, _) -> "interpolate(" + exprText x + "; $" + n + ")"
         | Call(name, xs) -> name + "(" + args xs + ")"
         | Arg a -> "arg(" + a + ")"
 
