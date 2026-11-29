@@ -3,7 +3,8 @@
    that reads them, modelled clause for clause and proved to agree (fuaran-core Phase 434; the
    repeated-name refusal, Phase 468; the union's walk, Phase 469).
 
-   WHAT IS MODELLED. `src/Fuaran.Compute.DataFrame/DataFrame.fs`, for the twelve verbs
+   WHAT IS MODELLED. `src/Fuaran.Compute.DataFrame/DataFrame.fs`, and `SchemaWalk.fs` beside it for
+   the static walk (one file until Phase 736), for the twelve verbs
    `Pipeline.fst` takes as its second parameter (`other_fn`) — `Project`, `GroupBy`, `Join`,
    `Window`, `Pivot`, `Unpivot`, `Sort`, `Distinct`, `Limit`, `Union`, `Intersect`, `Except`:
 

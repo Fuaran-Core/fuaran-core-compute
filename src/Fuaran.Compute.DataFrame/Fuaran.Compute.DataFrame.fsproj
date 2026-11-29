@@ -14,12 +14,30 @@
          and, outside Fable, a native member over System.Runtime.Intrinsics and the thread pool,
          chosen at compile time. Before DataFrame.fs: the evaluator takes its kernel set as a value. -->
     <Compile Include="Kernels.fs" />
+    <!-- Phase 736 (D736.1) - the algebra's vocabulary (ColExpr, Transform, the types they carry
+         and their total derivations), moved out of DataFrame.fs. Before every file that is written
+         over it; it reads only Fuaran.Core. -->
+    <Compile Include="Algebra.fs" />
+    <!-- Phase 736 (D736.1) - what the evaluator stands on (EvalError, the interpolated curves,
+         function expansion, Change, RowAccess, DecimalArith), moved out of DataFrame.fs. After
+         Algebra.fs, whose types it reads; before DataFrame.fs, which reads it. -->
+    <Compile Include="EvalSupport.fs" />
     <Compile Include="DataFrame.fs" />
+    <!-- Phase 736 (D736.1) - the static schema walk (Phase 112) and the knowledge it carries, moved
+         out of DataFrame.fs. After it: the walk types a step through the evaluator's own rules. -->
+    <Compile Include="SchemaWalk.fs" />
+    <!-- Phase 736 (D736.1) - the pipeline wire codec and the wire read every decoder here starts
+         from, moved out of DataFrame.fs. After it: the codec reads the evaluator's pinned tags. -->
+    <Compile Include="DataFrameCodec.fs" />
+    <!-- Phase 736 (D736.1) - the step as data and the worker pool (Phases 375, 376), moved out of
+         DataFrame.fs. After it: a hand-off runs its step through the evaluator's own resolve and
+         row loops, and the pool is the runner the evaluator's `DataFrame.pool` hook names. -->
+    <Compile Include="WorkerPool.fs" />
     <!-- Phase 269 — the planner's public face over the engine in DataFrame.fs. After DataFrame.fs
          (it forwards to `DataFrame.Planner`), before Incremental.fs (the seam plans through it). -->
     <Compile Include="Plan.fs" />
     <!-- Phase 98 — the typed delta representation. After DataFrame.fs: it reads the pinned
-         canonical row token and the Phase 34 `Change` it projects to/from. -->
+         canonical row token, and the Phase 34 `Change` (EvalSupport.fs) it projects to/from. -->
     <Compile Include="Delta.fs" />
     <!-- Phase 99 — the incremental evaluation seam. After Delta.fs (it consumes `TableDelta` and
          `RowIdentity`) and after DataFrame.fs (it calls the reference evaluator's exposed
@@ -29,7 +47,7 @@
          the package's one SHA-256, which the incremental state's pipeline key digests the same bytes with. -->
     <Compile Include="Pipeline.fs" />
     <!-- Phase 626 - the opt-in ColExpr authoring helpers (`open Fuaran.Compute.Syntax`). Last: it
-         builds only the nodes DataFrame.fs declares, and nothing here reads it. -->
+         builds only the nodes Algebra.fs declares, and nothing here reads it. -->
     <Compile Include="Syntax.fs" />
   </ItemGroup>
   <ItemGroup>

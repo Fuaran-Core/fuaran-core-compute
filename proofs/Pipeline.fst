@@ -6,7 +6,9 @@
    total, budget-monotone and work-bounded (fuaran-core Phase 154; the evaluator made concrete by
    Phase 234).
 
-   WHAT IS MODELLED. `src/Fuaran.Compute.DataFrame/DataFrame.fs`:
+   WHAT IS MODELLED. `src/Fuaran.Compute.DataFrame/DataFrame.fs`, the evaluator, with the vocabulary
+   it closes over from `Algebra.fs` and `EvalError` from `EvalSupport.fs` beside it (one file until
+   Phase 736):
 
      - the two closed DUs, `ColExpr` (thirteen cases) and `Transform` (fourteen verbs), with every
        payload type they carry (`Cell`, `ColumnType`, `BinOp`, `ScalarFn`, `AggFn`, `WindowFn`,
@@ -223,7 +225,7 @@ let rec len_set_at (#a:Type0) (i:nat) (v:a) (l:list a)
 (* ======================================================================================
    1. The vocabulary — every closed type a `ColExpr` or a `Transform` carries, restated so the
       algebras below are total over the alphabet the F# compiler closes. `Column.fs` owns
-      `Cell` / `ColumnType` / `AggFn` / `DataSource`; `DataFrame.fs` the rest and `EvalError`.
+      `Cell` / `ColumnType` / `AggFn` / `DataSource`; `Algebra.fs` the rest; `EvalSupport.fs` `EvalError`.
    ====================================================================================== *)
 
 (* F#: `ColumnType`. *)
