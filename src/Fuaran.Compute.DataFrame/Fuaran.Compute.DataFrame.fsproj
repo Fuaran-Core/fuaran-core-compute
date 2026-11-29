@@ -15,6 +15,9 @@
          chosen at compile time. Before DataFrame.fs: the evaluator takes its kernel set as a value. -->
     <Compile Include="Kernels.fs" />
     <Compile Include="DataFrame.fs" />
+    <!-- Phase 736 (D736.1) - the pipeline wire codec and the wire read every decoder here starts
+         from, moved out of DataFrame.fs. After it: the codec reads the evaluator's pinned tags. -->
+    <Compile Include="DataFrameCodec.fs" />
     <!-- Phase 736 (D736.1) - the step as data and the worker pool (Phases 375, 376), moved out of
          DataFrame.fs. After it: a hand-off runs its step through the evaluator's own resolve and
          row loops, and the pool is the runner the evaluator's `DataFrame.pool` hook names. -->
