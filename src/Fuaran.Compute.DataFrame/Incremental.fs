@@ -4824,7 +4824,8 @@ module Incremental =
         |> List.map Delta.refToken
         |> Set.ofList
 
-    /// Does this pipeline read a relation from OUTSIDE its own definition — a `Ref` source, which
+    /// Does this pipeline read a relation from OUTSIDE its own definition — a `Ref` source (a join's,
+    /// a set operation's, a prediction's model table; `Transform.sourcesOf` lists them), which
     /// `resolve` answers and which the state therefore cannot pin (Phase 120)?
     ///
     /// It conditions the wholesale reuse of a prior result. That reuse asks whether anything the
@@ -4842,13 +4843,7 @@ module Incremental =
             | Ref _ -> true
             | Embedded _ -> false
 
-        pipeline
-        |> List.exists (function
-            | Join(src, _, _)
-            | Union src
-            | Intersect src
-            | Except src -> isRef src
-            | _ -> false)
+        pipeline |> List.exists (Transform.sourcesOf >> List.exists isRef)
 
     // ---- evaluation ----
 
