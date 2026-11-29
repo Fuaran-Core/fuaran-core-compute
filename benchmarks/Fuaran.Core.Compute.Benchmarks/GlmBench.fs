@@ -11,8 +11,15 @@
 ///   - `reflected`: the loop `Glm` carried until Phase 634 (MASS's `theta.ml`), an unbracketed Newton
 ///     that reflects a negative θ, `θ ← |θ| + score/info`, refusing a θ above `2⁵⁰`;
 ///   - `bracketed`: `Root.bracketedNewton` over `[2⁻²⁰, 2²⁰]` with every narrowing admitted, an answer
-///     on an end of the bracket refused, the iteration `Glm` calls since Phase 634; and the same over
-///     `[2⁻²⁰, 2⁵⁰]`, `Glm`'s old bound, as `bracketed-2^50`.
+///     on an end of the bracket refused, the iteration `Glm` called from Phase 634, under MASS's absolute
+///     step of `2⁻¹³`; and the same over `[2⁻²⁰, 2⁵⁰]`, `Glm`'s old bound, as `bracketed-2^50`;
+///   - `relative-2^-k` and `relative-2^-k+clamp` (Phase 653, D653.1): the same iteration under a
+///     relative rule, at `k` = 13, 20, 26 and 33, the start as it is or moved into the bracket;
+///     `relative-2^-20+clamp` is the iteration `Glm` calls since Phase 653.
+///
+/// Phase 653 adds the whole negative binomial fit, over the cases and the sweep's designs, each line
+/// between `BEGIN glm-fits` and `END` held by `fixtures/glm-reference/fit_reference.py` to the joint
+/// maximum-likelihood estimate at fifty digits; `glm fits` prints the fit table and those lines alone.
 ///
 /// Each solve prints its θ as an IEEE-754 bit pattern (or its refusal), its Newton steps and its score
 /// evaluations, and each fixed set of means is printed between `BEGIN glm-theta` and `END` lines, so
@@ -202,10 +209,11 @@ let private reflected (ya: float[]) (mu: float[]) : Solve =
       Evaluations = evaluations + (if Result.isOk theta then 1 else 0)
       Reflections = reflections }
 
-/// `Root.bracketedNewton` over `[2⁻²⁰, hi]`, every narrowing admitted, the rule the absolute step
-/// against `2⁻¹³` under a cap of 24 steps. The answer is the point last evaluated, so its information
-/// is read from that evaluation rather than computed again.
-let private bracketed (hi: float) (ya: float[]) (mu: float[]) : Solve =
+/// `Root.bracketedNewton` over `[2⁻²⁰, hi]`, every narrowing admitted, under the stopping test `test`
+/// and a cap of 24 steps. With `clamp`, a start outside `[2⁻¹⁹, hi/2]` is moved to the nearer of the two
+/// (Phase 653). The answer is the point last evaluated, so its information is read from that evaluation
+/// rather than computed again.
+let private bracketedWith (test: StoppingTest) (clamp: bool) (hi: float) (ya: float[]) (mu: float[]) : Solve =
     let mutable evaluations = 0
 
     let fdf (t: float) =
@@ -213,9 +221,17 @@ let private bracketed (hi: float) (ya: float[]) (mu: float[]) : Solve =
         let score, info = scoreInfo ya mu t
         score, -info
 
-    let rule = StoppingRule.create 24 (StoppingTest.AbsoluteStep 1.220703125e-4)
+    let rule = StoppingRule.create 24 test
 
-    match Root.bracketedNewton rule 1.0 fdf 9.5367431640625e-07 hi (start ya mu) with
+    let x0 =
+        let s = start ya mu
+
+        if not clamp then s
+        elif s < 1.9073486328125e-06 then 1.9073486328125e-06
+        elif s > hi / 2.0 then hi / 2.0
+        else s
+
+    match Root.bracketedNewton rule 1.0 fdf 9.5367431640625e-07 hi x0 with
     | Ok s when s.State <= 9.5367431640625e-07 || s.State >= hi ->
         { Theta = Error "end"
           Steps = s.Iterations
@@ -239,10 +255,29 @@ let private bracketed (hi: float) (ya: float[]) (mu: float[]) : Solve =
           Evaluations = evaluations
           Reflections = 0 }
 
+/// The bracketed Newton under the absolute step against `2⁻¹³`, D80's rule.
+let private bracketed (hi: float) =
+    bracketedWith (StoppingTest.AbsoluteStep 1.220703125e-4) false hi
+
+/// The relative arms Phase 653 compares with D80's absolute one (DECISIONS D653.1): a change of θ
+/// relative to `|θ| + 2⁻²⁰` below `2⁻ᵏ`, over `[2⁻²⁰, 2²⁰]`, the start as it is (`relative-2^-k`) or
+/// moved into the bracket (`relative-2^-k+clamp`).
+let private relativeArms: (string * (float[] -> float[] -> Solve)) list =
+    [ for k in [ 13; 20; 26; 33 ] do
+          let tol = Elementary.pow 2.0 (float -k)
+          let test = StoppingTest.RelativeChange(tol, 9.5367431640625e-07)
+          yield sprintf "relative-2^-%d" k, bracketedWith test false 1048576.0
+          yield sprintf "relative-2^-%d+clamp" k, bracketedWith test true 1048576.0 ]
+
+/// The iteration `Glm` calls since Phase 653: the relative rule at `2⁻²⁰`, the start moved into the bracket.
+let private glmTheta =
+    bracketedWith (StoppingTest.RelativeChange(9.5367431640625e-07, 9.5367431640625e-07)) true 1048576.0
+
 let private methods: (string * (float[] -> float[] -> Solve)) list =
     [ "reflected", reflected
       "bracketed", bracketed 1048576.0
       "bracketed-2^50", bracketed 1125899906842624.0 ]
+    @ relativeArms
 
 // ---- the run ------------------------------------------------------------------------------------
 
@@ -251,6 +286,24 @@ let private ones (n: int) = Vector.adopt (Array.create n 1.0)
 
 let private fit (family: GlmFamily) (link: GlmLink) (c: Case) =
     Glm.fit family link GlmControl.defaults c.X (Vector.adopt c.Y) (ones c.Y.Length) (zeros c.Y.Length)
+
+/// The sweep's designs (Phase 634): 4,000 small seeded designs, 10 to 40 rows, at shapes log-uniform
+/// over `[1e-2, 1e6]` and one in eight at Poisson's limit.
+let private sweepCases () : Case list =
+    let d = Draw 634
+
+    [ for k in 1..4000 do
+          let n = 10 + k % 31
+          let a = d.Range 0.0 2.5
+          let b = d.Range -0.3 0.3
+
+          let theta =
+              if d.Unit() < 0.125 then
+                  0.0
+              else
+                  Elementary.pow 10.0 (d.Range -2.0 6.0)
+
+          seeded (sprintf "sweep-%d" k) (634000 + k) n a b theta ]
 
 /// Microseconds per fit, the median of `runs` passes.
 let private perFit (runs: int) (f: unit -> unit) : float =
@@ -324,8 +377,6 @@ let private thetaTables (runs: int) (all: Case list) : unit =
     // The sweep: small seeded designs at shapes log-uniform over [1e-2, 1e6] and one in eight at Poisson's
     // limit, θ solved at the Poisson fit's means by both iterations. Every set of means where the two
     // differ in a bit or a refusal, or where the reflected loop reflected, joins the reference lines.
-    let sweep = 4000
-    let d = Draw 634
     let mutable same = 0
     let mutable bothRefused = 0
     let mutable differ = 0
@@ -338,25 +389,14 @@ let private thetaTables (runs: int) (all: Case list) : unit =
     let mutable evalsB = 0
     let mutable solved = 0
 
-    for k in 1..sweep do
-        let n = 10 + k % 31
-        let a = d.Range 0.0 2.5
-        let b = d.Range -0.3 0.3
-
-        let theta =
-            if d.Unit() < 0.125 then
-                0.0
-            else
-                Elementary.pow 10.0 (d.Range -2.0 6.0)
-
-        let c = seeded (sprintf "sweep-%d" k) (634000 + k) n a b theta
-
+    for c in sweepCases () do
         match fit GlmFamily.Poisson GlmLink.Log c with
         | Error _ -> ()
         | Ok g ->
             let mu = Vector.toArray g.Fitted
             let r = reflected c.Y mu
             let br = bracketed 1048576.0 c.Y mu
+            let rel = [ for name, solve in relativeArms -> name, solve c.Y mu ]
             solved <- solved + 1
 
             if r.Reflections > 0 then
@@ -384,7 +424,14 @@ let private thetaTables (runs: int) (all: Case list) : unit =
                     bothRefused <- bothRefused + 1
                     false
 
-            if (interesting || r.Reflections > 0) && lines.Count < 4000 then
+            // Phase 653: every design some arm answers joins the reference lines, so each arm's
+            // accuracy is read over all its answers rather than over the designs D80 singled out.
+            let answered =
+                Result.isOk r.Theta
+                || Result.isOk br.Theta
+                || rel |> List.exists (fun (_, s) -> Result.isOk s.Theta)
+
+            if interesting || r.Reflections > 0 || answered then
                 lines.Add(
                     sprintf
                         "means %s poisson %s %s"
@@ -393,7 +440,7 @@ let private thetaTables (runs: int) (all: Case list) : unit =
                         (mu |> Array.map hex |> String.concat ",")
                 )
 
-                for name, s in [ "reflected", r; "bracketed", br ] do
+                for name, s in [ "reflected", r; "bracketed", br ] @ rel do
                     let t =
                         match s.Theta with
                         | Ok t -> hex t
@@ -427,7 +474,68 @@ let private thetaTables (runs: int) (all: Case list) : unit =
 
     printfn "END glm-theta"
 
-/// The fit table, then (unless `fitsOnly`) θ's two iterations and the sweep.
+/// Phase 653: the negative binomial fit with θ estimated, whole, over the cases and the sweep's designs,
+/// one line each between `BEGIN glm-fits` and `END`, for `fixtures/glm-reference/fit_reference.py` to
+/// hold to the joint maximum-likelihood estimate: `fit <case> <y,...> ok <θ> <coefficients> <alternations>`
+/// as bit patterns, or `fit <case> <y,...> refused:<refusal>`; then the refusals counted by kind.
+let private fitLines (all: Case list) : unit =
+    let mutable refusals: Map<string, int> = Map.empty
+    let mutable answers = 0
+
+    printfn ""
+    printfn "BEGIN glm-fits"
+
+    for c in all @ sweepCases () do
+        let y = c.Y |> Array.map hex |> String.concat ","
+
+        match fit (GlmFamily.NegativeBinomial None) GlmLink.Log c with
+        | Ok g ->
+            answers <- answers + 1
+
+            let coefficients =
+                g.Coefficients
+                |> List.map (Option.map hex >> Option.defaultValue "aliased")
+                |> String.concat ","
+
+            printfn "fit %s %s ok %s %s %d" c.Name y (hex g.Theta.Value) coefficients g.Alternations
+        | Error e ->
+            // The refusal's kind, and where the fit stopped: θ at the Poisson fit's means is the first
+            // solve, so its refusal reason is the solver's, read from the arm `Glm` calls; an IRLS
+            // refusal is named for the Poisson fit when that fit alone refuses it too.
+            let poisson = fit GlmFamily.Poisson GlmLink.Log c
+
+            let name (e: LinAlgError) = (sprintf "%A" e).Split(' ').[0]
+
+            let kind =
+                match e, poisson with
+                | LinAlgError.ThetaNotConverged 0, Ok g ->
+                    match (glmTheta c.Y (Vector.toArray g.Fitted)).Theta with
+                    | Error r -> "theta-0:" + r
+                    | Ok _ -> "theta-0"
+                | LinAlgError.ThetaNotConverged k, _ when k >= GlmControl.defaults.MaxIter -> "alternation-cap"
+                | LinAlgError.ThetaNotConverged _, _ -> "theta-later"
+                | other, Error p when name p = name other -> "poisson-" + name other
+                | other, _ -> name other
+
+            refusals <-
+                refusals
+                |> Map.add kind (1 + (refusals |> Map.tryFind kind |> Option.defaultValue 0))
+
+            printfn "fit %s %s refused:%s" c.Name y kind
+
+    printfn "END glm-fits"
+    printfn ""
+
+    printfn
+        "Negative binomial fits: %d answered; refused %s."
+        answers
+        (refusals
+         |> Map.toList
+         |> List.map (fun (k, v) -> sprintf "%s %d" k v)
+         |> String.concat ", ")
+
+/// The fit table, then (unless `fitsOnly`) θ's iterations at fixed means and the sweep, then the whole
+/// negative binomial fits.
 let run (runs: int) (fitsOnly: bool) : unit =
     let all = cases ()
 
@@ -466,3 +574,5 @@ let run (runs: int) (fitsOnly: bool) : unit =
 
     if not fitsOnly then
         thetaTables runs all
+
+    fitLines all
