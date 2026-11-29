@@ -20,6 +20,7 @@
     pwsh ./run-node.ps1 -FableFrom <dir> -Runs 5 -KeepOutput
     pwsh ./run-node.ps1 -FableFrom <dir> -Runs 3 -Only state
     pwsh ./run-node.ps1 -FableFrom <dir> -Runs 10 -Only chain
+    pwsh ./run-node.ps1 -FableFrom <dir> -Runs 1 -Only schema-walk
 
   Exit 0 = the harness compiled, every corpus agreement held, and the tables printed.
 #>
@@ -30,7 +31,7 @@ param(
     [string] $FableFrom,
     # Measured runs per case, after two warm-up runs.
     [int] $Runs = 10,
-    # A family to run alone: 'typed', 'state' or 'chain' (Phase 342). Empty runs the timing tables.
+    # A family to run alone: 'typed', 'state', 'chain' (Phase 342) or 'schema-walk' (the schema-walk laws, Phases 739 and 743). Empty runs the timing tables.
     [string] $Only = '',
     # Keep the emitted JavaScript for inspection.
     [switch] $KeepOutput

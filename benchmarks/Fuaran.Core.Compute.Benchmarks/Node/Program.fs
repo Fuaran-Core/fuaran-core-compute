@@ -9,7 +9,8 @@
 /// `runs` is the number of measured samples per case (default 10), after two warm-up calls; a second
 /// argument `typed` times only the typed family (`node Program.js 10 typed`), and `state` measures only the
 /// incremental state's wire form (`node Program.js 3 state`), with an optional third argument, the
-/// largest size it measures on this host (`node Program.js 3 state 1000000`), and `chain` runs only the
+/// largest size it measures on this host (`node Program.js 3 state 1000000`), `schema-walk` runs only the
+/// schema-walk law families (`node Program.js 1 schema-walk`, Phases 739 and 743), and `chain` runs only the
 /// prepared-result law and the chain (`node Program.js 10 chain`, Phase 342).
 module Fuaran.Core.Compute.Benchmarks.Node.Program
 
@@ -190,6 +191,34 @@ let private chainTable () =
                       [ "chain: Table-chained", Evaluator, (fun o () -> box (Corpus.chainViaTables o))
                         "chain: prepared-chained", Evaluator, (fun o () -> box (Corpus.chainViaPrepared o)) ]
                       n ]
+
+/// The schema-walk laws, run on this host (Phase 739, Phase 743): the walk's output columns against the
+/// evaluator's, and what a step reads of its input and of its other tables against the evaluator's own
+/// refusals. The seeds and sizes their .NET suites run them at; any failing law fails the run.
+let private schemaWalkLaws () =
+    let families =
+        [ "Conformance.schemaWalkLaws", Fuaran.Compute.Conformance.schemaWalkLaws 1121 300
+          "SchemaWalkReadsConformance.laws (reference seed)", Fuaran.Compute.SchemaWalkReadsConformance.laws 7390 228
+          "SchemaWalkReadsConformance.laws (second seed)", Fuaran.Compute.SchemaWalkReadsConformance.laws 11 228 ]
+
+    printfn ""
+
+    for family, results in families do
+        let failed = results |> List.filter (fun r -> not r.Passed)
+
+        if List.isEmpty results || not (List.isEmpty failed) then
+            failwith (
+                "benchmark corpus: "
+                + family
+                + " failed on this host ("
+                + string (List.length failed)
+                + " of "
+                + string (List.length results)
+                + "): "
+                + String.concat " | " (failed |> List.truncate 3 |> List.map (fun r -> r.Law))
+            )
+
+        printfn "%s: %d laws, all held" family (List.length results)
 
 /// The sizes the state's wire form is measured at (Phase 355).
 let private stateSizes = [ 1_000; 100_000; 1_000_000 ]
@@ -529,14 +558,20 @@ let main argv =
     // `chain` runs the prepared-result law and times the chain alone (Phase 342).
     let onlyChain = argv.Length > 1 && argv.[1] = "chain"
 
+    // `schema-walk` runs the schema-walk law families alone (Phases 739, 743).
+    let onlySchemaWalk = argv.Length > 1 && argv.[1] = "schema-walk"
+
     // A third argument after `state` is the largest size to measure on this host (Phase 358).
     if onlyState && argv.Length > 2 then
         stateCeiling.Value <- int argv.[2]
 
-    if onlyChain then
+    if onlySchemaWalk then
+        schemaWalkLaws ()
+    elif onlyChain then
         chainTable ()
     elif
         not onlyTyped
+        && not onlySchemaWalk
         && not onlyState
         && not onlyQr
         && not onlyElementary
@@ -562,6 +597,8 @@ let main argv =
                             "byRegion: hand arm", HandArm, (fun (a, _) () -> box (Corpus.handByRegion a))
                             "byRegion: evaluator", Evaluator, (fun (_, o) () -> box (Corpus.evalByRegion o)) ]
                           n ]
+
+        schemaWalkLaws ()
 
         chainTable ()
 
@@ -598,7 +635,8 @@ let main argv =
                           n ]
 
     if
-        onlyChain
+        onlySchemaWalk
+        || onlyChain
         || onlyQr
         || onlyElementary
         || onlySpecial
