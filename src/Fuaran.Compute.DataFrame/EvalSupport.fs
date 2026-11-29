@@ -1,6 +1,10 @@
 namespace Fuaran.Compute
 
 open Fuaran.Core
+// This namespace again, last: the files before this one declare names the opens above also carry (an
+// `EvalError` case is a `QueryError` one where a host compiles the substrate's sources beside these), and a
+// declaration took precedence over an open while the two shared one file (Phase 736, `D736.1`).
+open Fuaran.Compute
 
 // What the reference evaluator and the files after it stand on: the error envelope (`EvalError`), the interpolated
 // curves (`Interpolation`), named-function expansion (`FnDef`), the change description an incremental evaluation

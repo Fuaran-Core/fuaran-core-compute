@@ -6,6 +6,10 @@ open Fuaran.Compute.Distributions
 open Fuaran.Compute.Regression
 // The frame's vector cases, over Core's `ColumnData` cases of the same names (Phase 423).
 open type Vec
+// This namespace again, last: the files before this one declare names the opens above also carry (an
+// `EvalError` case is a `QueryError` one where a host compiles the substrate's sources beside these), and a
+// declaration took precedence over an open while the two shared one file (Phase 736, `D736.1`).
+open Fuaran.Compute
 
 // ============================================================================
 //  Fuaran.Compute.DataFrame (Phase 29) — the declarative-compute layer over the
