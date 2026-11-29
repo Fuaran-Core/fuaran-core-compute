@@ -13,7 +13,9 @@ module Fuaran.Compute.Tests.PipelineSpecCorpus
 //     reject and accept vectors are written below by hand, each with the refusal (or the reading) this
 //     repository's reader gives it. A case added to `Transform` or `ColExpr` therefore lands in the
 //     emission without anyone listing it, and the freshness test then reds until the specification's
-//     corpus is regenerated in the same change-set (the forward-coupling rule, D83).
+//     corpus is regenerated in the same change-set (the forward-coupling rule, D83). The `tree`
+//     family (Phase 668, D668.1) is the same for the pipeline tree: the harness's tree specimens and
+//     every tree, op and script the pipeline-tree law cases (PipelineTreeVectors) take or answer.
 //   * RESOLVES it. `FUARAN_PIPELINE_SPEC` names a checkout explicitly; otherwise the checkout beside
 //     this repository's MAIN working tree, under the directory name `Fuaran-Pipeline-Specification`
 //     (the name is the interface, the specification's DECISIONS.md settles it). An absent corpus
@@ -104,6 +106,12 @@ let resolve () : Result<string, string> =
 
 // ---- the vectors ------------------------------------------------------------
 
+/// A refusal by this repository's reader of a corpus document: the dataframe codec's, for a pipeline;
+/// the pipeline-tree codec's, for a tree, an op or a script (Phase 668).
+type ReaderRefusal =
+    | PipelineRefusal of ColumnError
+    | TreeRefusal of string
+
 /// One vector of the corpus. `Text` is the document's exact bytes (UTF-8, no trailing newline).
 type Vector =
     {
@@ -116,27 +124,68 @@ type Vector =
         /// The refusal class a reject vector names, and how the corpus's own tooling detects it.
         Reject: (string * string) option
         /// Does this repository's reader give a reject vector the refusal its class names?
-        Refused: (ColumnError -> bool) option
+        Refused: (ReaderRefusal -> bool) option
+        /// The document the vector's file is: `pipeline`, or, in the `tree` family, `tree`, `op` or
+        /// `script` (Phase 668). The manifest names it for the `tree` family only.
+        Document: string
         Description: string
     }
 
     member v.Id = v.Family + "/" + v.Name
     member v.File = v.Family + "/" + v.Name + ".json"
 
+let private byPipelineReader (refused: ColumnError -> bool) (r: ReaderRefusal) =
+    match r with
+    | PipelineRefusal e -> refused e
+    | TreeRefusal _ -> false
+
 let private sha256Hex (text: string) =
     SHA256.HashData(Encoding.UTF8.GetBytes text)
     |> Array.map (fun b -> b.ToString "x2")
     |> String.concat ""
 
+/// What this repository's reader makes of one corpus document: its canonical re-encoding, and each
+/// digest the manifest records for it by member name — a pipeline's `digest` (its pipeline hash); a
+/// tree's `digest` (its content address, `sha256:` and the digits) and `pipelineHash` (the hash of
+/// the pipeline it lowers to); nothing for an op or a script (Phase 668).
+type Reading =
+    { Canonical: string
+      Digests: (string * Result<string, string>) list }
+
+/// Read one corpus document as the document it is.
+let read (document: string) (text: string) : Result<Reading, ReaderRefusal> =
+    match document with
+    | "tree" ->
+        PipelineTreeWire.decode text
+        |> Result.mapError TreeRefusal
+        |> Result.map (fun t ->
+            { Canonical = PipelineTreeWire.encode t
+              Digests =
+                [ "digest", Ok("sha256:" + PipelineTree.contentAddress t)
+                  "pipelineHash", Pipeline.hash (PipelineTree.lower t) ] })
+    | "op" ->
+        PipelineTreeCodec.decodeOp text
+        |> Result.mapError TreeRefusal
+        |> Result.map (fun op ->
+            { Canonical = PipelineTreeCodec.encodeOp op
+              Digests = [] })
+    | "script" ->
+        PipelineTreeCodec.decodeScript text
+        |> Result.mapError TreeRefusal
+        |> Result.map (fun ops ->
+            { Canonical = PipelineTreeCodec.encodeScript ops
+              Digests = [] })
+    | _ ->
+        DataFrameCodec.decodePipeline text
+        |> Result.mapError PipelineRefusal
+        |> Result.map (fun p ->
+            { Canonical = DataFrameCodec.encodePipeline p
+              Digests = [ "digest", Pipeline.hash p ] })
+
 let private decodeOrFail (what: string) (text: string) : Transform list =
     match DataFrameCodec.decodePipeline text with
     | Ok p -> p
     | Error e -> failwithf "%s does not decode: %A\n%s" what e text
-
-let private hashOrFail (what: string) (p: Transform list) : string =
-    match Pipeline.hash p with
-    | Ok h -> h
-    | Error e -> failwithf "%s has no pipeline hash: %s" what e
 
 // A union case's corpus name, kebab-cased: `GroupBy` -> `group-by`, `KMeans` -> `kmeans`, `HC0` -> `hc0`.
 let private kebab (s: string) =
@@ -292,6 +341,7 @@ let harnessVectors () : Vector list =
                     Case = Some(union + "." + case)
                     Reject = None
                     Refused = None
+                    Document = "pipeline"
                     Description =
                       sprintf
                           "The wire-surface harness's document for %s.%s: the shortest pipeline reaching that case, every optional member present."
@@ -313,6 +363,7 @@ let castVectors () : Vector list =
                 Case = Some("ColExpr.Cast")
                 Reject = None
                 Refused = None
+                Document = "pipeline"
                 Description = sprintf "A `cast` to the column type `%s`, by its tag." (ColumnType.tag ty) } ]
 
 /// The declared pipelines (PipelineHashSample) that have canonical bytes: the worked examples the
@@ -329,6 +380,7 @@ let sampleVectors () : Vector list =
                     Case = None
                     Reject = None
                     Refused = None
+                    Document = "pipeline"
                     Description = sprintf "A declared pipeline (`%s`): see the specification's worked examples." id }
           | Error _ -> () ]
 
@@ -355,7 +407,8 @@ let private reject family name cls detect (refused: ColumnError -> bool) text de
       Text = text
       Case = None
       Reject = Some(cls, detect)
-      Refused = Some refused
+      Refused = Some(byPipelineReader refused)
+      Document = "pipeline"
       Description = description }
 
 /// The reject vectors, each with the refusal this repository's reader gives it.
@@ -580,6 +633,7 @@ let private accept family name text description =
       Case = None
       Reject = None
       Refused = None
+      Document = "pipeline"
       Description = description }
 
 /// The accept vectors: non-canonical spellings every reader must read, and read as the canonical
@@ -636,8 +690,254 @@ let acceptVectors () : Vector list =
           """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Float","value":1.0e-5}}}]"""
           "A float token in a layout other than the canonical one. The canonical layout of the same double is `1E-05`." ]
 
+// ---- the tree family (Phase 668) ----------------------------------------------
+
+let private treeVector name document kind text description =
+    { Family = "tree"
+      Name = name
+      Kind = kind
+      Text = text
+      Case = None
+      Reject = None
+      Refused = None
+      Document = document
+      Description = description }
+
+let private kindOf (document: string) =
+    if document = "tree" then "hash" else "round-trip"
+
+let private describe (document: string) (reached: string) =
+    match document with
+    | "tree" ->
+        sprintf
+            "A pipeline tree (%s). Decode and re-encode it byte for byte; `digest` is its content address, node ids included, and `pipelineHash` the pipeline hash of the steps it lowers to, ids excluded."
+            reached
+    | "op" -> sprintf "An op (%s). Decode and re-encode it byte for byte." reached
+    | _ -> sprintf "An op script (%s). Decode and re-encode it byte for byte." reached
+
+/// The documents of the pipeline-tree law cases (PipelineTreeVectors): every tree, op and script a
+/// case takes or answers, each once, named for the first case and member that carries it. A case
+/// added there lands here without anyone listing it.
+let private lawCaseVectors () : Vector list =
+    let documentOf (memberName: string) =
+        match memberName with
+        | "tree"
+        | "before"
+        | "after" -> Some "tree"
+        | "op" -> Some "op"
+        | "script"
+        | "left"
+        | "right" -> Some "script"
+        | _ -> None
+
+    let found =
+        [ for c in PipelineTreeVectors.cases do
+              let answered =
+                  match c.Run() with
+                  | CorpusCell.Row fields -> fields
+                  | _ -> []
+
+              for role, fields in [ "", c.Input; "result-", answered ] do
+                  for memberName, cell in fields do
+                      match documentOf memberName, cell with
+                      | Some document, CorpusCell.Value(JStr text) ->
+                          let reached =
+                              if role = "" then
+                                  sprintf "the `%s` the edit case `%s` takes" memberName c.Id
+                              else
+                                  sprintf "the `%s` the edit case `%s` answers" memberName c.Id
+
+                          yield c.Id + "-" + role + memberName, document, text, reached
+                      | _ -> () ]
+
+    found
+    |> List.distinctBy (fun (_, _, text, _) -> text)
+    |> List.map (fun (name, document, text, reached) ->
+        treeVector name document (kindOf document) text (describe document reached))
+
+/// The wire-surface harness's tree documents: a tree of one step, every op kind and a script of them.
+let private specimenVectors () : Vector list =
+    let docs =
+        WireSurfaceTests.roots
+        |> List.pick (fun r ->
+            match r with
+            | WireSurfaceTests.Specimens(_, "pipelineTree", docs) -> Some(docs ())
+            | _ -> None)
+
+    [ for name, text in docs do
+          let document, vectorName =
+              if name.EndsWith " / tree" then
+                  "tree", "specimen-tree"
+              elif name.EndsWith " / script" then
+                  "script", "specimen-script"
+              else
+                  match Json.parse text with
+                  | Ok(JObj fields) ->
+                      match fields |> List.tryPick (fun (k, v) -> if k = "$type" then Some v else None) with
+                      | Some(JStr tag) -> "op", "specimen-op-" + kebab tag
+                      | _ -> failwithf "harness op %s has no $type" name
+                  | _ -> failwithf "harness op %s is not an object" name
+
+          yield
+              treeVector
+                  vectorName
+                  document
+                  (kindOf document)
+                  text
+                  (describe document "the wire-surface harness's, reaching every member its kind names") ]
+
+let private treeReject name document cls detect (needle: string) text description =
+    { Family = "tree"
+      Name = name
+      Kind = "reject"
+      Text = text
+      Case = None
+      Reject = Some(cls, detect)
+      Refused =
+        Some(fun r ->
+            match r with
+            | TreeRefusal e -> e.Contains needle
+            | PipelineRefusal _ -> false)
+      Document = document
+      Description = description }
+
+let private treeAccept name document text description =
+    { treeVector name document "accept" text description with
+        Kind = "accept" }
+
+/// The tree family's authored vectors: malformed nodes and ill-typed edits, each with the refusal
+/// this repository's reader gives it, and the spellings a reader must read.
+let treeAuthoredVectors () : Vector list =
+    [ treeReject
+          "reject-not-a-node"
+          "tree"
+          "not-a-pipeline"
+          "schema"
+          "expected object, got array"
+          "[]"
+          "An array where a tree (a node) is expected."
+      treeReject
+          "reject-unknown-node"
+          "tree"
+          "unknown-tag"
+          "schema"
+          "got folder"
+          """{"$type":"folder","children":[],"id":"pipeline"}"""
+          "A node whose `$type` is neither `pipeline` nor `step`."
+      treeReject
+          "reject-missing-children"
+          "tree"
+          "missing-member"
+          "schema"
+          "missing property: children"
+          """{"$type":"pipeline","children":[{"$type":"step","id":"s0","step":{"$type":"distinct"}}],"id":"pipeline"}"""
+          "A step without its `children` member. A step's children are always written, empty."
+      treeReject
+          "reject-null-id"
+          "tree"
+          "null-member"
+          "schema"
+          "null is not representable"
+          """{"$type":"pipeline","children":[],"id":null}"""
+          "A node whose id is null."
+      treeReject
+          "reject-root-not-the-pipeline"
+          "tree"
+          "ill-shaped"
+          "schema"
+          "the root is not the pipeline"
+          """{"$type":"step","children":[],"id":"s0","step":{"$type":"distinct"}}"""
+          "A tree whose root is a step: the root of a tree is the pipeline."
+      treeReject
+          "reject-pipeline-under-the-pipeline"
+          "tree"
+          "ill-shaped"
+          "schema"
+          "a pipeline is a child of the pipeline"
+          """{"$type":"pipeline","children":[{"$type":"pipeline","children":[],"id":"inner"}],"id":"pipeline"}"""
+          "A pipeline node as a child of the pipeline: every child of the root is a step."
+      treeReject
+          "reject-step-holds-children"
+          "tree"
+          "ill-shaped"
+          "schema"
+          "a step holds children"
+          """{"$type":"pipeline","children":[{"$type":"step","children":[{"$type":"step","children":[],"id":"s1","step":{"$type":"distinct"}}],"id":"s0","step":{"$type":"distinct"}}],"id":"pipeline"}"""
+          "A step holding a child: a step holds none."
+      treeReject
+          "reject-repeated-id"
+          "tree"
+          "ill-shaped"
+          "rule"
+          "two nodes carry this id"
+          """{"$type":"pipeline","children":[{"$type":"step","children":[],"id":"s0","step":{"$type":"distinct"}},{"$type":"step","children":[],"id":"s0","step":{"$type":"limit","n":10,"offset":0}}],"id":"pipeline"}"""
+          "Two steps carrying one id. An op addresses a node by its id, so a tree with a repeated id has no single reading."
+      treeReject
+          "reject-unknown-step"
+          "tree"
+          "unknown-tag"
+          "schema"
+          "unknown tag 'explode'"
+          """{"$type":"pipeline","children":[{"$type":"step","children":[],"id":"s0","step":{"$type":"explode"}}],"id":"pipeline"}"""
+          "A step node whose payload is not a step of this version: the payload is read as a pipeline's step is."
+      treeReject
+          "reject-unknown-op"
+          "op"
+          "unknown-tag"
+          "schema"
+          "got explode"
+          """{"$type":"explode","target":"s0"}"""
+          "An op whose `$type` is not one of the six ops."
+      treeReject
+          "reject-op-missing-member"
+          "op"
+          "missing-member"
+          "schema"
+          "missing property: newParent"
+          """{"$type":"moveNode","target":"s0"}"""
+          "A `moveNode` without its `newParent`."
+      treeReject
+          "reject-op-target-not-a-string"
+          "op"
+          "wrong-type"
+          "schema"
+          "expected string, got int"
+          """{"$type":"removeNode","target":0}"""
+          "An ill-typed edit: a `removeNode` whose `target` is a number. A node is addressed by its id, a string, never by a position."
+      treeReject
+          "reject-op-order-not-a-list"
+          "op"
+          "wrong-type"
+          "schema"
+          "expected array, got string"
+          """{"$type":"reorderChildren","order":"s0","parent":"pipeline"}"""
+          "An ill-typed edit: a `reorderChildren` whose `order` is a string where an array of ids is required."
+      treeReject
+          "reject-script-not-a-list"
+          "script"
+          "not-a-pipeline"
+          "schema"
+          "expected array, got object"
+          """{"$type":"removeNode","target":"s0"}"""
+          "A single op where a script (an array of ops) is expected."
+      treeAccept
+          "accept-tree-member-order"
+          "tree"
+          "{ \"id\": \"pipeline\", \"note\": \"added by a later version\",\n  \"children\": [ { \"step\": { \"$type\": \"distinct\" }, \"id\": \"s0\", \"children\": [], \"$type\": \"step\" } ],\n  \"$type\": \"pipeline\" }"
+          "A tree with its members out of order, insignificant whitespace and a member this version does not define. A reader reads it as the canonical tree the manifest records, whose content address and pipeline hash are those it records."
+      treeAccept
+          "accept-op-member-order"
+          "op"
+          """{"newParent":"pipeline","target":"s0","$type":"moveNode"}"""
+          "An op with its members out of order. A reader matches members by name; `canonical` is the op it reads." ]
+
+/// Every vector of the `tree` family.
+let treeVectors () : Vector list =
+    specimenVectors () @ lawCaseVectors () @ treeAuthoredVectors ()
+
 /// Every vector, in the manifest's order: family by family, and by name within a family.
-let familyOrder = [ "pipeline"; "step"; "expr"; "cell"; "slot"; "token"; "source" ]
+let familyOrder =
+    [ "pipeline"; "step"; "expr"; "cell"; "slot"; "token"; "source"; "tree" ]
 
 let vectors () : Vector list =
     let all =
@@ -646,6 +946,7 @@ let vectors () : Vector list =
         @ castVectors ()
         @ rejectVectors ()
         @ acceptVectors ()
+        @ treeVectors ()
 
     let dup = all |> List.countBy _.Id |> List.filter (fun (_, n) -> n > 1)
 
@@ -685,30 +986,42 @@ let rec private pretty (indent: string) (v: JVal) : string =
         + "]"
     | x -> Canonical.write Rendering.CrossHost x
 
-/// The manifest entry of one vector. A hash vector records its digest; an accept vector the canonical
-/// document it is read as and that document's digest; a reject vector its class and detection.
+/// The manifest entry of one vector. A hash vector records its digests; an accept vector the canonical
+/// document it is read as and that document's digests; a reject vector its class and detection. A
+/// `tree`-family entry also names the document its file is (Phase 668).
 let private entry (v: Vector) : JVal =
-    let digestOf (text: string) =
-        hashOrFail v.Id (decodeOrFail v.Id text)
+    let reading (text: string) =
+        match read v.Document text with
+        | Ok r -> r
+        | Error e -> failwithf "%s does not read: %A\n%s" v.Id e text
+
+    let digests (r: Reading) =
+        r.Digests
+        |> List.map (fun (name, h) ->
+            match h with
+            | Ok h -> name, JStr h
+            | Error e -> failwithf "%s has no %s: %s" v.Id name e)
 
     let common =
-        [ "id", JStr v.Id
-          "family", JStr v.Family
-          "kind", JStr v.Kind
-          "file", JStr v.File
-          "sha256", JStr(sha256Hex v.Text) ]
+        [ yield "id", JStr v.Id
+          yield "family", JStr v.Family
+          yield "kind", JStr v.Kind
+          if v.Family = "tree" then
+              yield "document", JStr v.Document
+          yield "file", JStr v.File
+          yield "sha256", JStr(sha256Hex v.Text) ]
 
     let specific =
         match v.Kind with
         | "hash" ->
-            [ yield "digest", JStr(digestOf v.Text)
+            [ yield! digests (reading v.Text)
               match v.Case with
               | Some c -> yield "case", JStr c
               | None -> () ]
         | "accept" ->
-            let canonical = DataFrameCodec.encodePipeline (decodeOrFail v.Id v.Text)
-
-            [ "canonical", JStr canonical; "digest", JStr(digestOf canonical) ]
+            let r = reading v.Text
+            ("canonical", JStr r.Canonical) :: digests r
+        | "round-trip" -> []
         | _ ->
             match v.Reject with
             | Some(cls, detect) -> [ "reject", JStr cls; "detect", JStr detect ]
@@ -728,9 +1041,15 @@ let manifestText (vs: Vector list) : string =
               "formatVersion", JInt 1
               "hashAlgorithm", JStr Pipeline.hashAlgorithm
               "families", JArr(present |> List.map JStr)
-              // Phase 603's tree form: a family this specification intends to add (convention 12).
-              "reservedFamilies", JArr [ JStr "tree" ]
-              "schemas", JObj [ "pipeline", JStr "../schemas/v1/pipeline.schema.json" ]
+              // Nothing reserved: Phase 668 added the `tree` family the specification reserved for 603's
+              // tree form. The member stays, empty (convention 12).
+              "reservedFamilies", JArr []
+              "schemas",
+              JObj
+                  [ "pipeline", JStr "../schemas/v1/pipeline.schema.json"
+                    "tree", JStr "../schemas/v1/tree.schema.json"
+                    "op", JStr "../schemas/v1/op-script.schema.json#/$defs/op"
+                    "script", JStr "../schemas/v1/op-script.schema.json" ]
               "generator",
               JStr "dotnet run --project tests/Fuaran.Core.Compute.Tests -- --emit-pipeline-corpus <specification root>"
               "vectors", JArr(vs |> List.map entry) ])

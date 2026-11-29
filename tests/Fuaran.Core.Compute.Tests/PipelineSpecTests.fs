@@ -45,37 +45,47 @@ let private manifestOf (root: string) : JVal =
     | Ok v -> v
     | Error e -> failtestf "the corpus's manifest is not JSON: %A" e
 
+/// The document a manifest entry's file is: its `document` member, which only the `tree` family
+/// carries (Phase 668); a pipeline where it is absent.
+let private documentOf (entry: JVal) : string =
+    match member' "document" entry with
+    | Some(JStr d) -> d
+    | _ -> "pipeline"
+
 /// Certify ONE vector: `None` when this repository's reader and hash do what the manifest says.
-let internal certify (refusals: Map<string, ColumnError -> bool>) (entry: JVal) (bytes: byte[]) : string option =
+let internal certify
+    (refusals: Map<string, PipelineSpecCorpus.ReaderRefusal -> bool>)
+    (entry: JVal)
+    (bytes: byte[])
+    : string option =
     let id = str "id" entry
     let text = Encoding.UTF8.GetString bytes
+
+    // Every digest the reader mints for the document equals the one the manifest records under its name.
+    let digestsMatch (r: PipelineSpecCorpus.Reading) =
+        r.Digests
+        |> List.tryPick (fun (name, minted) ->
+            match minted with
+            | Ok h when h = str name entry -> None
+            | Ok h -> Some(sprintf "%s: %s %s, the manifest records %s" id name h (str name entry))
+            | Error e -> Some(sprintf "%s: the %s refused a corpus document: %s" id name e))
 
     if sha256Hex bytes <> str "sha256" entry then
         Some(sprintf "%s: the file's bytes are not the ones the manifest indexes" id)
     else
-        match str "kind" entry, DataFrameCodec.decodePipeline text with
-        | ("hash" | "round-trip"), Ok p ->
-            let again = DataFrameCodec.encodePipeline p
-
-            if again <> text then
-                Some(sprintf "%s: re-encoded to different bytes\n  file: %s\n  ours: %s" id text again)
-            elif str "kind" entry = "hash" then
-                match Pipeline.hash p with
-                | Ok h when h = str "digest" entry -> None
-                | Ok h -> Some(sprintf "%s: hash %s, the manifest records %s" id h (str "digest" entry))
-                | Error e -> Some(sprintf "%s: the hash refused a corpus document: %s" id e)
+        match str "kind" entry, PipelineSpecCorpus.read (documentOf entry) text with
+        | ("hash" | "round-trip") as kind, Ok r ->
+            if r.Canonical <> text then
+                Some(sprintf "%s: re-encoded to different bytes\n  file: %s\n  ours: %s" id text r.Canonical)
+            elif kind = "hash" then
+                digestsMatch r
             else
                 None
-        | "accept", Ok p ->
-            let canonical = DataFrameCodec.encodePipeline p
-
-            if canonical <> str "canonical" entry then
-                Some(sprintf "%s: read as %s, the manifest records %s" id canonical (str "canonical" entry))
+        | "accept", Ok r ->
+            if r.Canonical <> str "canonical" entry then
+                Some(sprintf "%s: read as %s, the manifest records %s" id r.Canonical (str "canonical" entry))
             else
-                match Pipeline.hash p with
-                | Ok h when h = str "digest" entry -> None
-                | Ok h -> Some(sprintf "%s: hash %s, the manifest records %s" id h (str "digest" entry))
-                | Error e -> Some(sprintf "%s: the hash refused an accepted document: %s" id e)
+                digestsMatch r
         | "reject", Ok _ -> Some(sprintf "%s: a reject vector was READ" id)
         | "reject", Error e ->
             match refusals.TryFind id with
@@ -86,7 +96,7 @@ let internal certify (refusals: Map<string, ColumnError -> bool>) (entry: JVal) 
         | kind, Ok _ -> Some(sprintf "%s: unknown vector kind %s" id kind)
 
 let private refusals () =
-    PipelineSpecCorpus.rejectVectors ()
+    PipelineSpecCorpus.vectors ()
     |> List.choose (fun v -> v.Refused |> Option.map (fun r -> v.Id, r))
     |> Map.ofList
 
@@ -312,4 +322,109 @@ let tests =
 
               Expect.isEmpty
                   (Set.difference (Set.union stepTags exprTags) sampled)
-                  "every step and expression kind is in the declared sample the node leg hashes" ]
+                  "every step and expression kind is in the declared sample the node leg hashes"
+
+          // ---- Phase 668: the tree family ----------------------------------------------------------
+
+          testCase "every corpus pipeline, lifted to a tree and lowered, keeps its Pipeline.hash"
+          <| fun () ->
+              let entries =
+                  match member' "vectors" (manifestOf (corpusRoot ())) with
+                  | Some(JArr xs) -> xs
+                  | _ -> failtest "the manifest has no vectors"
+
+              let pipelines =
+                  entries
+                  |> List.filter (fun e -> documentOf e = "pipeline")
+                  |> List.choose (fun e ->
+                      match str "kind" e with
+                      | "hash" ->
+                          Some(
+                              str "id" e,
+                              File.ReadAllText(Path.Combine(corpusRoot (), "wire-fixtures", str "file" e)),
+                              str "digest" e
+                          )
+                      | "accept" -> Some(str "id" e, str "canonical" e, str "digest" e)
+                      | _ -> None)
+
+              Expect.isGreaterThan pipelines.Length 0 "the corpus carries pipelines"
+
+              for id, text, digest in pipelines do
+                  match DataFrameCodec.decodePipeline text with
+                  | Ok p ->
+                      let tree = PipelineTree.lift p
+                      Expect.equal (Pipeline.hash (PipelineTree.lower tree)) (Ok digest) id
+                      Expect.equal ("sha256:" + PipelineTree.pipelineHash tree) digest id
+                  | Error e -> failtestf "%s: a corpus pipeline does not read: %A" id e
+
+          testCase "node ids are in a tree's content address and not in its pipeline hash"
+          <| fun () ->
+              let trees =
+                  PipelineSpecCorpus.treeVectors ()
+                  |> List.filter (fun v -> v.Document = "tree" && v.Kind = "hash")
+
+              Expect.isGreaterThan trees.Length 1 "the tree family carries trees"
+
+              for v in trees do
+                  match PipelineTreeWire.decode v.Text with
+                  | Ok t when not t.Children.IsEmpty ->
+                      let renamed =
+                          { t with
+                              Children = t.Children |> List.map (fun n -> { n with Id = "renamed-" + n.Id }) }
+
+                      Expect.equal
+                          (PipelineTree.pipelineHash renamed)
+                          (PipelineTree.pipelineHash t)
+                          (v.Id + ": renaming ids keeps the pipeline hash")
+
+                      Expect.notEqual
+                          (PipelineTree.contentAddress renamed)
+                          (PipelineTree.contentAddress t)
+                          (v.Id + ": renaming ids moves the content address")
+                  | Ok _ -> ()
+                  | Error e -> failtestf "%s: a tree vector does not read: %s" v.Id e
+
+          testCase "a tree whose id moved makes the certification go red, and a tree reject vector that reads does too"
+          <| fun () ->
+              let root = corpusRoot ()
+
+              let entries =
+                  match member' "vectors" (manifestOf root) with
+                  | Some(JArr xs) -> xs
+                  | _ -> failtest "the manifest has no vectors"
+
+              let reindex (entry: JVal) (bytes: byte[]) =
+                  match entry with
+                  | JObj fields ->
+                      JObj(
+                          fields
+                          |> List.map (fun (k, v) -> if k = "sha256" then k, JStr(sha256Hex bytes) else k, v)
+                      )
+                  | other -> other
+
+              let treeEntry =
+                  entries |> List.find (fun e -> documentOf e = "tree" && str "kind" e = "hash")
+
+              let bytes =
+                  File.ReadAllBytes(Path.Combine(root, "wire-fixtures", str "file" treeEntry))
+
+              Expect.isNone (certify (refusals ()) treeEntry bytes) "the unmutated tree certifies"
+
+              // One step id changed: still a canonical tree, so only the content address can fail.
+              let text = Encoding.UTF8.GetString bytes
+              let at = text.IndexOf "\"id\":\"" + 6
+
+              let mutated =
+                  Encoding.UTF8.GetBytes(text.Substring(0, at) + "x" + text.Substring at)
+
+              Expect.isSome (certify (refusals ()) (reindex treeEntry mutated) mutated) "a moved id goes red"
+
+              let rejectEntry =
+                  entries |> List.find (fun e -> documentOf e = "tree" && str "kind" e = "reject")
+
+              let readable =
+                  Encoding.UTF8.GetBytes """{"$type":"pipeline","children":[],"id":"pipeline"}"""
+
+              Expect.isSome
+                  (certify (refusals ()) (reindex rejectEntry readable) readable)
+                  "a tree reject vector that reads goes red" ]
