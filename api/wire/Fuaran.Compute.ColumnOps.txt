@@ -3,7 +3,7 @@
 # one line per document — name, sha256 of the emitted bytes, the document rendered canonically.
 # Regenerate with:
 #   CORE_APPROVE_WIRE=1 dotnet run --project tests/Fuaran.Core.Compute.Tests
-# class since v0.44.0: additive
+# class since v0.48.0: additive
 doc	columnOp	sha256:6e529d2f6ec7e4c4412c5b2374b4065e2bff8d9b62b4ef6a5850a7ef259fd3ad	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Int","v":1}}
 doc	columnOp / AggFn.Count	sha256:fe7dac1324aae87a94a345f59a28b3a68787e1fc2c3a2bc0533b4e7f9a2a25c6	{"$type":"applyTransform","pipeline":[{"$type":"groupBy","aggs":[{"fn":"count","name":"s","of":"s"}],"keys":["s"]}]}
 doc	columnOp / AggFn.CountDistinct	sha256:9a12cd85236b9c714e44225aaff2dd81c42a71b900c212f6608847945342a46c	{"$type":"applyTransform","pipeline":[{"$type":"groupBy","aggs":[{"fn":"countDistinct","name":"s","of":"s"}],"keys":["s"]}]}
@@ -53,6 +53,7 @@ doc	columnOp / ColExpr.Convert	sha256:fe5353d973bf93825a37cf04b8598fb4c3bb8f5f92
 doc	columnOp / ColExpr.InList	sha256:fb628a7e7ac44243ff0c67114e72833dd47959505cf6bf26f325030fa0192a41	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"in","expr":{"$type":"col","name":"s"},"items":[{"$type":"col","name":"s"}]}}]}
 doc	columnOp / ColExpr.InParam	sha256:c5fae81b8f91ee4d3c4bc4b60236b41009832205adc0583579f7e3a8e95a273e	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"in","expr":{"$type":"col","name":"s"},"param":"s"}}]}
 doc	columnOp / ColExpr.Interpolate	sha256:2e3df2a9ce7a3ec3d914f3823c82b292c48f3e7004b71a4a27b79f0cc7d1b3c7	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"interpolate","expr":{"$type":"col","name":"s"},"kind":"linear","knots":[[1.5,1.5]],"outside":"clamp"}}]}
+doc	columnOp / ColExpr.InterpolateParam	sha256:92274bda1d09fd89550a3be9f048bb3a89178763fcbaf4f35b0074c37d6bd59c	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"interpolate","expr":{"$type":"col","name":"s"},"kind":"linear","outside":"clamp","param":"s"}}]}
 doc	columnOp / ColExpr.IsNull	sha256:09cf1922779ecfb1e719acc44480b91c4322f387ccf1f8be5499d608402a7683	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"isNull","expr":{"$type":"col","name":"s"}}}]}
 doc	columnOp / ColExpr.Lit	sha256:dc3843a3783fbada278b33322da0fc4d81f0e9b5eb171b791a6720f95f9be365	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int","value":1}}}]}
 doc	columnOp / ColExpr.Not	sha256:641124b9c7935a7b089569f69086abb6a0a4439db9918bbe5cc3bb27ac53393d	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"not","expr":{"$type":"col","name":"s"}}}]}

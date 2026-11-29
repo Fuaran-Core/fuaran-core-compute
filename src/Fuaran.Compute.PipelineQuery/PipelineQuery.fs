@@ -49,7 +49,8 @@ type PipelineQuery =
       Sources: Map<string, Schema> }
 
 /// How a pipeline reads one parameter (Phase 281): as a scalar — a `ColExpr.Param`, a `Sort` key
-/// slot, a `Limit` slot, a rounding scale — or as a list, the `ColExpr.InParam` membership test. The
+/// slot, a `Limit` slot, a rounding scale — or as a list, the `ColExpr.InParam` membership test or
+/// (Phase 744) the `ColExpr.InterpolateParam` knot list, read as floats. The
 /// type is the one the read's position decides, `None` where the position decides none (a `Cast`
 /// operand, a scalar-function argument, a comparison whose other side the schema does not type).
 [<RequireQualifiedAccess>]
@@ -189,6 +190,8 @@ module PipelineQuery =
         | ColExpr.Rounded(x, r) -> go None x @ scale r
         | ColExpr.Convert(x, _) -> go None x
         | ColExpr.Interpolate(x, _, _, _) -> go (Some FloatType) x
+        // Phase 744: a knot parameter is read as a list of numbers, `x0, y0, x1, y1, …`.
+        | ColExpr.InterpolateParam(x, n, _, _) -> go (Some FloatType) x @ [ n, ParamRead.List(Some FloatType) ]
         | ColExpr.Call(_, xs) -> xs |> List.collect (go None)
         | ColExpr.Arg _ -> []
 
@@ -266,37 +269,13 @@ module PipelineQuery =
         | Ref name -> [ name ]
         | Embedded _ -> []
 
-    /// Every named source the pair reads, in order: the declaration's own, then each step's
-    /// operand. Closed over `Transform` with no catch-all, so a new verb carrying a source stops
-    /// the compiler here.
+    /// Every named source the pair reads, in order: the declaration's own, then each step's other
+    /// tables (`Transform.sourcesOf`, closed over `Transform` with no catch-all, so a verb carrying a
+    /// source is answered there and stops the compiler there; Phase 743).
     let namedSources (pq: PipelineQuery) : string list =
-        let stepRefs (step: Transform) =
-            match step with
-            | Join(source, _, _)
-            | Union source
-            | Intersect source
-            | Except source -> refOf source
-            // Phase 597: the model's training rows or coefficient table.
-            | Predict spec ->
-                match spec.Model with
-                | PredictModel.Training source
-                | PredictModel.Coefficients source -> refOf source
-            | Filter _
-            | Project _
-            | Derive _
-            | GroupBy _
-            | Window _
-            | Pivot _
-            | Unpivot _
-            | Sort _
-            | Distinct
-            | Limit _
-            | Define _
-            | Fit _
-            | KMeans _
-            | Bootstrap _ -> []
-
-        refOf pq.Query.Source @ (pq.Pipeline |> List.collect stepRefs) |> List.distinct
+        refOf pq.Query.Source
+        @ (pq.Pipeline |> List.collect (Transform.sourcesOf >> List.collect refOf))
+        |> List.distinct
 
     /// `checkResult` once every named source is declared.
     let private checkWalk (pq: PipelineQuery) : Result<unit, PipelineQueryError> =

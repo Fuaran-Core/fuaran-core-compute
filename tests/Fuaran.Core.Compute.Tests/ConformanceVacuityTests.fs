@@ -69,8 +69,14 @@ let private runs =
                    200)
            run "Conformance.paramLaws" 200 (Conformance.paramLaws 7714 200)
            run "Conformance.schemaWalkLaws" 300 (Conformance.schemaWalkLaws 1121 300)
+           // Phase 739 - the step reads, at the size their own suite runs them: 19 verbs times 12 window
+           // functions, so every window function is drawn.
+           run "SchemaWalkReadsConformance.laws" 228 (SchemaWalkReadsConformance.laws 7390 228)
            run "Conformance.nowLaws" 150 (Conformance.nowLaws 1250 150)
            run "Conformance.slotParamLaws" 120 (Conformance.slotParamLaws 12500 120)
+           // Phase 744 - the knot parameter, at the size its own suite runs it: twenty rounds of the six
+           // kind and outside pairs.
+           run "KnotParamConformance.laws" 120 (KnotParamConformance.laws 7440 120)
            // Phase 269 — the planner held to the reference as written.
            run "Conformance.plannerLaws" 200 (Conformance.plannerLaws 2690 200)
            run "IncrementalDelta.laws" 60 (IncrementalDelta.laws 7 60)

@@ -908,7 +908,8 @@ module IncrementalDelta =
         | Quotient(x, y, _) -> colsNamed x @ colsNamed y
         | Rounded(x, _) -> colsNamed x
         | Convert(x, _) -> colsNamed x
-        | Interpolate(x, _, _, _) -> colsNamed x
+        | Interpolate(x, _, _, _)
+        | InterpolateParam(x, _, _, _) -> colsNamed x
         | Call(_, xs) -> xs |> List.collect colsNamed
         | Arg _ -> []
 
