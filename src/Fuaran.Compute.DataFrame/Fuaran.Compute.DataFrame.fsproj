@@ -18,6 +18,10 @@
          and their total derivations), moved out of DataFrame.fs. Before every file that is written
          over it; it reads only Fuaran.Core. -->
     <Compile Include="Algebra.fs" />
+    <!-- Phase 736 (D736.1) - what the evaluator stands on (EvalError, the interpolated curves,
+         function expansion, Change, RowAccess, DecimalArith), moved out of DataFrame.fs. After
+         Algebra.fs, whose types it reads; before DataFrame.fs, which reads it. -->
+    <Compile Include="EvalSupport.fs" />
     <Compile Include="DataFrame.fs" />
     <!-- Phase 736 (D736.1) - the static schema walk (Phase 112) and the knowledge it carries, moved
          out of DataFrame.fs. After it: the walk types a step through the evaluator's own rules. -->
