@@ -80,6 +80,37 @@ let tests =
                       | Ok expected -> Expect.equal (cellOf n out) expected (sprintf "%A" fn)
                       | Error e -> failtestf "Core refused %A: %A" fn e
 
+          testCase
+              "DataFrame.aggregateCellsWeighted is the group's cells through Core's fold, and DataFrame.aggregateWeightRefusal checks the weight against the function"
+          <| fun _ ->
+              let cells = xs |> List.map Float
+              let weights = ws |> List.map Float
+              let x = Table.tryColumn "x" table |> Option.get
+              let w = Table.tryColumn "w" table |> Option.get
+
+              for _, fn in four do
+                  Expect.equal
+                      (DataFrame.aggregateCellsWeighted fn ("x", FloatType, cells) ("w", FloatType, weights))
+                      (Column.aggregateWeighted fn x w |> Result.mapError (fun _ -> AggError "core"))
+                      (sprintf "%A over cells" fn)
+
+              match
+                  DataFrame.aggregateCellsWeighted
+                      WeightedMean
+                      ("x", FloatType, cells)
+                      ("w", StringType, [ for _ in ws -> Str "s" ])
+              with
+              | Error(AggError _) -> ()
+              | other -> failtestf "a string weight is refused as an AggError, got %A" other
+
+              Expect.isNone
+                  (DataFrame.aggregateWeightRefusal (weighted "m" WeightedMean "x" "w"))
+                  "weighted with a weight"
+
+              Expect.isNone (DataFrame.aggregateWeightRefusal (plain "s" Sum "x")) "unweighted with none"
+              Expect.isSome (DataFrame.aggregateWeightRefusal (plain "m" EffectiveN "x")) "weighted with none"
+              Expect.isSome (DataFrame.aggregateWeightRefusal (weighted "s" Median "x" "w")) "unweighted with one"
+
           testCase "the weight member is written only when an aggregate names one, and reads back"
           <| fun _ ->
               let unweighted = [ GroupBy([ "g" ], [ plain "s" Sum "x" ]) ]
