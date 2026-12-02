@@ -263,7 +263,13 @@ let preparedEditRefreshTests =
 
               let p =
                   [ Filter(Binary(Ge, Col "a", Lit(Int 50)))
-                    GroupBy([ "label" ], [ { Name = "n"; Fn = Count; Of = "a" } ]) ]
+                    GroupBy(
+                        [ "label" ],
+                        [ { Name = "n"
+                            Fn = Count
+                            Of = "a"
+                            Weight = None } ]
+                    ) ]
 
               let n = 10_000
               let v0 = DataFrame.prepare (grid n)

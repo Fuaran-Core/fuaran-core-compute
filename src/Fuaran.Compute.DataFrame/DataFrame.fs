@@ -2745,7 +2745,7 @@ module DataFrame =
             | Limit _
             | Distinct
             | Define _ -> Some []
-            | GroupBy(keys, aggs) -> Some(keys @ (aggs |> List.map (fun a -> a.Of)))
+            | GroupBy(keys, aggs) -> Some(keys @ (aggs |> List.collect Agg.reads))
             | Pivot spec -> Some(spec.Index @ [ spec.On; spec.Values ])
             // Phase 592: a coefficient or summary table reads the response, the keys, the weights and the
             // terms' columns; a fitted or residual table hands every input column on, so it reads the row.
@@ -2974,7 +2974,7 @@ module DataFrame =
         let private needsBefore (t: Transform) (after: Set<string> option) : Set<string> option =
             match t with
             | Project pairs -> Some(pairs |> List.map fst |> Set.ofList)
-            | GroupBy(keys, aggs) -> Some(Set.ofList (keys @ (aggs |> List.map (fun a -> a.Of))))
+            | GroupBy(keys, aggs) -> Some(Set.ofList (keys @ (aggs |> List.collect Agg.reads)))
             | Pivot spec -> Some(Set.ofList (spec.Index @ [ spec.On; spec.Values ]))
             | Filter p -> after |> Option.map (Set.union (Set.ofList (exprCols p)))
             | Derive(name, e) ->
@@ -4284,6 +4284,10 @@ module DataFrame =
         | First -> "first"
         | Last -> "last"
         | CountDistinct -> "countDistinct"
+        | WeightedSum -> "weightedSum"
+        | WeightedMean -> "weightedMean"
+        | WeightedVariance -> "weightedVariance"
+        | EffectiveN -> "effectiveN"
 
     /// Lift a `Column.AggregateError` into the evaluator's `EvalError` envelope. An overflow maps to the
     /// pinned `OverflowError` (so the existing "Sum overflow is a named OverflowError" contract holds); a
@@ -4311,6 +4315,11 @@ module DataFrame =
                 + " column met a cell outside its type: "
                 + cell
             )
+        // Phase 617 — the weighted aggregates' refusals. The first two are refused before a row is
+        // read (`groupByRefusal`), so only a caller of the public adapters reaches them here.
+        | WeightMissing fn -> AggError("aggregate " + aggFnTag fn + " reads a weight column, and none was given")
+        | WeightUnread fn -> AggError("aggregate " + aggFnTag fn + " reads no weight column")
+        | InvalidWeight(column, detail) -> AggError("aggregate weight column '" + column + "': " + detail)
 
     /// Compute one aggregate over a cell list of the given source type — the evaluator's adapter onto the
     /// public `Column.aggregate` (single source of truth), threading the `EvalError` envelope. The
@@ -4335,14 +4344,92 @@ module DataFrame =
             )
         | Error e -> Error(AggError("aggregate over a " + ColumnType.tag srcType + " column: " + sprintf "%A" e))
 
+    /// Phase 617 — a weighted aggregate over the cells of its value column `valueName` and of its
+    /// weight column `weightName`, one cell each per member in the same member order: the public
+    /// `Column.aggregateWeighted` (the single source of truth) in the `EvalError` envelope, the
+    /// answer leaving with the canonical NaN as `aggCells`' does. The deferred path of every weighted
+    /// `GroupBy` aggregate and the whole of `aggregateCellsWeighted`.
+    let private aggCellsWeighted
+        (fn: AggFn)
+        (valueName: string, srcType: ColumnType, cells: Cell list)
+        (weightName: string, weightType: ColumnType, weights: Cell list)
+        : Result<Cell, EvalError> =
+        let build name ty cs =
+            match Column.ofCells name ty cs with
+            | Ok column -> Ok column
+            | Error(TypeMismatch(_, expected, got)) ->
+                Error(
+                    AggError(
+                        "aggregate over a "
+                        + ColumnType.tag expected
+                        + " column met a cell outside its type: "
+                        + got
+                    )
+                )
+            | Error e -> Error(AggError("aggregate over a " + ColumnType.tag ty + " column: " + sprintf "%A" e))
+
+        build valueName srcType cells
+        |> Result.bind (fun values ->
+            build weightName weightType weights
+            |> Result.bind (fun w ->
+                Column.aggregateWeighted fn values w
+                |> Result.map canonicalNaNCell
+                |> Result.mapError aggErr))
+
+    /// Phase 617 — an aggregate's weight, checked against its function before a row is read: a
+    /// weighted `Fn` (`Column.isWeighted`) names a `Weight`, and no other `Fn` does. `None` is an
+    /// aggregate whose weight agrees with its function.
+    let internal aggWeightRefusal (a: Agg) : EvalError option =
+        match Column.isWeighted a.Fn, a.Weight with
+        | true, None ->
+            Some(
+                AggError(
+                    "aggregate '"
+                    + a.Name
+                    + "' ("
+                    + aggFnTag a.Fn
+                    + " over '"
+                    + a.Of
+                    + "') reads a weight column; name it as the aggregate's weight"
+                )
+            )
+        | false, Some w ->
+            Some(
+                AggError(
+                    "aggregate '"
+                    + a.Name
+                    + "' ("
+                    + aggFnTag a.Fn
+                    + " over '"
+                    + a.Of
+                    + "') reads no weight column, and names '"
+                    + w
+                    + "'; only weightedSum, weightedMean, weightedVariance and effectiveN read one"
+                )
+            )
+        | true, Some _
+        | false, None -> None
+
     let private aggType (fn: AggFn) (srcType: ColumnType) : ColumnType = Column.aggType fn srcType
 
-    /// The unit an aggregate's column carries over a source of unit `source` (Phase 429, D29): a
-    /// count is dimensionless, every other aggregate keeps its source's.
-    let private aggregateUnitOf (fn: AggFn) (source: UnitOfMeasure option) : UnitOfMeasure option =
+    /// The unit an aggregate's column carries over a source of unit `source` and, for a weighted
+    /// aggregate, a weight of unit `weight` (Phase 429, D29; Phase 617, D617.1): a count and the
+    /// effective n are dimensionless; a weighted sum carries the product of the two units (an
+    /// unstated one contributing nothing, as in a product); a weighted variance the source's unit
+    /// squared, where the algebra can raise it, and none where it cannot; every other aggregate
+    /// keeps its source's.
+    let private aggregateUnitOf
+        (fn: AggFn)
+        (source: UnitOfMeasure option)
+        (weight: UnitOfMeasure option)
+        : UnitOfMeasure option =
         match fn with
         | Count
-        | CountDistinct -> None
+        | CountDistinct
+        | EffectiveN -> None
+        | WeightedSum -> unitProduct source weight
+        | WeightedVariance -> source |> Option.bind (fun u -> unitPower u 2)
+        | WeightedMean
         | Sum
         | Mean
         | Min
@@ -6971,11 +7058,16 @@ module DataFrame =
             let phys = Frame.physical f
             let slotOf, firstPhys = keySlots k keyVecs phys
 
-            // resolve each agg's source column + type
+            // resolve each agg's source column + type; a weighted one's weight (Phase 617) is checked
+            // against its function, then resolved after its source
             let resolveAgg (a: Agg) =
-                match colType f.Cols a.Of with
-                | Some ty -> Ok(a, ty, colIndex f.Cols a.Of |> Option.get)
-                | None -> Error(UnknownColumn(a.Of, available f.Cols))
+                match aggWeightRefusal a, colType f.Cols a.Of with
+                | Some e, _ -> Error e
+                | None, None -> Error(UnknownColumn(a.Of, available f.Cols))
+                | None, Some ty ->
+                    match a.Weight with
+                    | Some w when Option.isNone (colType f.Cols w) -> Error(UnknownColumn(w, available f.Cols))
+                    | _ -> Ok(a, ty, colIndex f.Cols a.Of |> Option.get)
 
             let rec resAll acc =
                 function
@@ -6993,12 +7085,15 @@ module DataFrame =
                 let keyCols =
                     keys |> List.map (fun k -> f.Cols |> List.find (fun fd -> fd.Name = k))
 
-                // An aggregate's column keeps its source's unit, a count none (Phase 429, D29).
+                // An aggregate's column keeps its source's unit, a count none (Phase 429, D29); a
+                // weighted one's reads its weight's too (Phase 617).
                 let aggCols =
                     resolvedAggs
                     |> List.map (fun (a, ty, _) ->
                         Field.create a.Name (aggType a.Fn ty)
-                        |> stated (aggregateUnitOf a.Fn (colUnit f.Cols a.Of)))
+                        |> stated (
+                            aggregateUnitOf a.Fn (colUnit f.Cols a.Of) (a.Weight |> Option.bind (colUnit f.Cols))
+                        ))
 
                 // Phase 323 — every aggregate streamed over the rows once, then one output column per
                 // aggregate filled slot by slot. The first error — in group order, then aggregate
@@ -7079,8 +7174,22 @@ module DataFrame =
 
                         if not written then
                             let a, ty, ci = aggArr[j]
+                            let values = columnOf f.Vecs[ci] (membersOf g)
 
-                            match aggCells a.Fn ty (columnOf f.Vecs[ci] (membersOf g)) with
+                            // A weighted aggregate always defers (its stream reads one column), and
+                            // reads its weight's cells over the same members (Phase 617).
+                            let answer =
+                                match a.Weight with
+                                | None -> aggCells a.Fn ty values
+                                | Some w ->
+                                    let wi = colIndex f.Cols w |> Option.get
+
+                                    aggCellsWeighted
+                                        a.Fn
+                                        (a.Of, ty, values)
+                                        (w, (List.item wi f.Cols).Type, columnOf f.Vecs[wi] (membersOf g))
+
+                            match answer with
                             | Ok c -> outs[j].Cell(g, c)
                             | Error e -> failed <- Some e
 
@@ -8875,6 +8984,20 @@ module DataFrame =
             Frame.appendColumn f spec.As ty (windowVecAt ty f.Count phys column)
             |> unitised spec.As (windowUnitOf spec.Fn (colUnit f.Cols spec.Of)))
 
+    /// Phase 617 — a pivot aggregates its one `Values` column and carries no weight, so a weighted
+    /// aggregate is refused by name before any row is read.
+    let internal pivotWeightRefusal (spec: PivotSpec) : EvalError option =
+        if Column.isWeighted spec.Agg then
+            Some(
+                AggError(
+                    "pivot aggregates its one values column and carries no weight; "
+                    + aggFnTag spec.Agg
+                    + " reads one, so it is a groupBy's aggregate"
+                )
+            )
+        else
+            None
+
     let private evalPivot (f: Frame) (spec: PivotSpec) : Result<Frame, EvalError> =
         let need name =
             match colIndex f.Cols name with
@@ -8886,7 +9009,9 @@ module DataFrame =
             | [] -> Ok(List.rev acc)
             | n :: rest -> need n |> Result.bind (fun i -> resolveIdx (i :: acc) rest)
 
-        resolveIdx [] spec.Index
+        (match pivotWeightRefusal spec with
+         | Some e -> Error e
+         | None -> resolveIdx [] spec.Index)
         |> Result.bind (fun idxIdx ->
             need spec.On
             |> Result.bind (fun onIdx ->
@@ -9047,7 +9172,7 @@ module DataFrame =
 
                             // Every value column is one aggregate of `Values`, so each carries that
                             // aggregate's unit (Phase 429, D29).
-                            let valueUnit = aggregateUnitOf spec.Agg (colUnit f.Cols spec.Values)
+                            let valueUnit = aggregateUnitOf spec.Agg (colUnit f.Cols spec.Values) None
 
                             let pivotCols =
                                 onValues
@@ -11814,8 +11939,18 @@ module DataFrame =
                 match unknownKey f.Cols (spec.GroupBy @ Option.toList spec.Cluster) with
                 | Some e -> Error e
                 | None ->
+                    // Phase 617 — a weighted aggregate's weight is checked against its function, and
+                    // resolved after its source, as `GroupBy` resolves it.
                     spec.Aggregates
-                    |> List.map (fun a -> known a.Of |> Result.map (fun ty -> a, ty))
+                    |> List.map (fun a ->
+                        match aggWeightRefusal a with
+                        | Some e -> Error e
+                        | None ->
+                            known a.Of
+                            |> Result.bind (fun ty ->
+                                match a.Weight with
+                                | Some w -> known w |> Result.map (fun _ -> a, ty)
+                                | None -> Ok(a, ty)))
                     |> sequenceR
                     |> Result.bind (fun aggs -> outputNames () |> Result.map (fun () -> b, seed, aggs)))
         |> Result.bind (fun (b, seed, aggs) ->
@@ -11848,11 +11983,17 @@ module DataFrame =
                 let aggs = List.toArray aggs
 
                 // Each aggregate's source cells, by logical row.
-                let sources =
+                let cellsOf (name: string) =
+                    let v = f.Vecs[colIndex f.Cols name |> Option.get]
+                    phys |> Array.map (Vec.cellAt v)
+
+                let sources = aggs |> Array.map (fun (a, _) -> cellsOf a.Of)
+
+                // A weighted aggregate's weight: its name, its type and its cells (Phase 617).
+                let weights =
                     aggs
                     |> Array.map (fun (a, _) ->
-                        let v = f.Vecs[colIndex f.Cols a.Of |> Option.get]
-                        phys |> Array.map (Vec.cellAt v))
+                        a.Weight |> Option.map (fun w -> w, (colType f.Cols w |> Option.get), cellsOf w))
 
                 let members, keyCells = groupedRows f spec.GroupBy (Array.init n id)
 
@@ -11870,7 +12011,15 @@ module DataFrame =
 
                 let aggregate (j: int) (rows: int[]) : Result<Cell, EvalError> =
                     let a, ty = aggs[j]
-                    aggCells a.Fn ty (rows |> Array.map (fun row -> sources[j][row]) |> List.ofArray)
+                    let values = rows |> Array.map (fun row -> sources[j][row]) |> List.ofArray
+
+                    match weights[j] with
+                    | None -> aggCells a.Fn ty values
+                    | Some(w, wty, wcells) ->
+                        aggCellsWeighted
+                            a.Fn
+                            (a.Of, ty, values)
+                            (w, wty, rows |> Array.map (fun row -> wcells[row]) |> List.ofArray)
 
                 // One group's replicates: `b` rows of aggregate cells, from the group's stream.
                 let replicatesOf (g: int) (units: int[][]) : Result<Cell[][], EvalError> =
@@ -11920,7 +12069,12 @@ module DataFrame =
                                 |> Array.toList
                                 |> List.map (fun (a, ty) ->
                                     Field.create a.Name (aggType a.Fn ty)
-                                    |> stated (aggregateUnitOf a.Fn (colUnit f.Cols a.Of))))
+                                    |> stated (
+                                        aggregateUnitOf
+                                            a.Fn
+                                            (colUnit f.Cols a.Of)
+                                            (a.Weight |> Option.bind (colUnit f.Cols))
+                                    )))
 
                         let cells =
                             [| for g in 0 .. groups.Length - 1 do
@@ -12520,14 +12674,35 @@ module DataFrame =
     let aggregateCells (fn: AggFn) (srcType: ColumnType) (cells: Cell list) : Result<Cell, EvalError> =
         aggCells fn srcType cells
 
+    /// Compute one WEIGHTED aggregate (Phase 617) over the cells of a value column and of a weight
+    /// column, each given as `(name, type, cells)`, one cell per member in the same member order, in
+    /// the evaluator's `EvalError` envelope — what `GroupBy` calls per group for `WeightedSum`,
+    /// `WeightedMean`, `WeightedVariance` and `EffectiveN`. Exposed for the same reason as
+    /// `aggregateCells`: an incremental evaluator recomputes a group through the reference's code.
+    let aggregateCellsWeighted
+        (fn: AggFn)
+        (values: string * ColumnType * Cell list)
+        (weights: string * ColumnType * Cell list)
+        : Result<Cell, EvalError> =
+        aggCellsWeighted fn values weights
+
+    /// An aggregate's weight checked against its function (Phase 617): a weighted `Fn` names a
+    /// `Weight` and no other does, else the `AggError` naming the aggregate — what `GroupBy` refuses
+    /// before it reads a row.
+    let aggregateWeightRefusal (a: Agg) : EvalError option = aggWeightRefusal a
+
     /// The output column type of an aggregate over a source of the given type — `GroupBy`'s
     /// aggregate-column typing.
     let aggregateType (fn: AggFn) (srcType: ColumnType) : ColumnType = aggType fn srcType
 
-    /// The unit of an aggregate's column over a source column of unit `source` (Phase 429, D29):
-    /// `Count` and `CountDistinct` carry none; `Sum`, `Mean`, `Min`, `Max`, `Median`, `First`,
-    /// `Last` and `StdDev` keep the source's.
-    let aggregateUnit (fn: AggFn) (source: UnitOfMeasure option) : UnitOfMeasure option = aggregateUnitOf fn source
+    /// The unit of an aggregate's column over a source column of unit `source` and a weight column
+    /// of unit `weight` (Phase 429, D29; Phase 617, D617.1): `Count`, `CountDistinct` and
+    /// `EffectiveN` carry none; `WeightedSum` carries the product of the two; `WeightedVariance` the
+    /// source's squared, where the algebra can raise it; `Sum`, `Mean`, `WeightedMean`, `Min`, `Max`,
+    /// `Median`, `First`, `Last` and `StdDev` keep the source's. An unweighted aggregate passes
+    /// `None` for `weight`, which it does not read.
+    let aggregateUnit (fn: AggFn) (source: UnitOfMeasure option) (weight: UnitOfMeasure option) : UnitOfMeasure option =
+        aggregateUnitOf fn source weight
 
     /// The unit of a window function's column over a source column of unit `source` (Phase 429,
     /// D29): the positional and ranking functions carry none; `Lag`, `Lead`, `CumulSum`, `CumulMax`,
@@ -12683,7 +12858,7 @@ module DataFrame =
         | Filter p -> exprCols p
         | Project pairs -> pairs |> List.map fst |> Set.ofList
         | Derive(_, e) -> exprCols e
-        | GroupBy(keys, aggs) -> Set.union (Set.ofList keys) (aggs |> List.map (fun a -> a.Of) |> Set.ofList)
+        | GroupBy(keys, aggs) -> Set.union (Set.ofList keys) (aggs |> List.collect Agg.reads |> Set.ofList)
         | Join(_, on, _) -> on |> List.map fst |> Set.ofList
         | Window spec ->
             unionAll
@@ -12713,7 +12888,7 @@ module DataFrame =
             Set.ofList (
                 spec.GroupBy
                 @ Option.toList spec.Cluster
-                @ (spec.Aggregates |> List.map (fun a -> a.Of))
+                @ (spec.Aggregates |> List.collect Agg.reads)
             )
         | Distinct
         | Limit _

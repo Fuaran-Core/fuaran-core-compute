@@ -106,10 +106,12 @@ let byRegionPipeline: Transform list =
           [ "region" ],
           [ { Name = "total"
               Fn = Sum
-              Of = "amount" }
+              Of = "amount"
+              Weight = None }
             { Name = "n"
               Fn = Count
-              Of = "amount" } ]
+              Of = "amount"
+              Weight = None } ]
       ) ]
 
 /// The evaluator's arm for `lines`.
@@ -273,10 +275,12 @@ let byMonthPipeline: Transform list =
           [ "month" ],
           [ { Name = "total"
               Fn = Sum
-              Of = "amount" }
+              Of = "amount"
+              Weight = None }
             { Name = "n"
               Fn = Count
-              Of = "amount" } ]
+              Of = "amount"
+              Weight = None } ]
       ) ]
 
 /// The evaluator's arm for `byMonth`.
@@ -375,7 +379,17 @@ let editOne (t: Table) : Table =
 let private everyRow = Filter(Binary(Ge, Col "a", Lit(Int -10)))
 
 let private twoAggs =
-    GroupBy([ "grp" ], [ { Name = "n"; Fn = Count; Of = "a" }; { Name = "s"; Fn = Sum; Of = "b" } ])
+    GroupBy(
+        [ "grp" ],
+        [ { Name = "n"
+            Fn = Count
+            Of = "a"
+            Weight = None }
+          { Name = "s"
+            Fn = Sum
+            Of = "b"
+            Weight = None } ]
+    )
 
 /// The three Scaling pipelines, by the name each result row carries.
 let scalingPipelines: (string * Transform list) list =
@@ -448,7 +462,17 @@ let groupTable () : Table =
           col "v" IntType [ for i in 0 .. groupRows - 1 -> Int(i % 100) ] ] }
 
 let groupPipeline: Transform list =
-    [ GroupBy([ "key" ], [ { Name = "s"; Fn = Sum; Of = "v" }; { Name = "n"; Fn = Count; Of = "v" } ]) ]
+    [ GroupBy(
+          [ "key" ],
+          [ { Name = "s"
+              Fn = Sum
+              Of = "v"
+              Weight = None }
+            { Name = "n"
+              Fn = Count
+              Of = "v"
+              Weight = None } ]
+      ) ]
 
 /// Pivot with 50 on-values: 100 index values x 50 on-values, one row per pair (5,000 rows).
 let pivotOnValues = 50
@@ -607,7 +631,14 @@ let typedThreshold = 50_000
 let typedPipeline (verb: string) (ty: ColumnType) (n: int) : Transform list =
     match verb with
     | "filter" -> [ Filter(Binary(Gt, Col "v", Lit(typedCell ty typedThreshold))) ]
-    | "group-and-sum" -> [ GroupBy([ "grp" ], [ { Name = "s"; Fn = Sum; Of = "v" } ]) ]
+    | "group-and-sum" ->
+        [ GroupBy(
+              [ "grp" ],
+              [ { Name = "s"
+                  Fn = Sum
+                  Of = "v"
+                  Weight = None } ]
+          ) ]
     | "sort" -> [ Transform.sortBy [ "v", Asc ] ]
     | "join" -> [ Join(Embedded(typedRight ty n), [ "v", "rv" ], Inner) ]
     | other -> failwithf "benchmark corpus: no typed verb named '%s'" other
@@ -733,7 +764,14 @@ let keyedRight (ty: ColumnType) (n: int) : Table =
 let keyedPipeline (verb: string) (ty: ColumnType) (n: int) : Transform list =
     match verb with
     | "join" -> [ Join(Embedded(keyedRight ty n), [ "k", "rk" ], Inner) ]
-    | "group-by" -> [ GroupBy([ "k" ], [ { Name = "s"; Fn = Sum; Of = "id" } ]) ]
+    | "group-by" ->
+        [ GroupBy(
+              [ "k" ],
+              [ { Name = "s"
+                  Fn = Sum
+                  Of = "id"
+                  Weight = None } ]
+          ) ]
     | other -> failwithf "benchmark corpus: no keyed verb named '%s'" other
 
 /// Evaluate one case and check it: every key is distinct and matched once, so both verbs answer

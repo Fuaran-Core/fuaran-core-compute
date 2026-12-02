@@ -115,7 +115,11 @@ module IncrementalDelta =
 
     let private idw = RowIdentity.byColumn "id"
 
-    let private agg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+    let private agg name fn ofCol : Agg =
+        { Name = name
+          Fn = fn
+          Of = ofCol
+          Weight = None }
 
     /// The generated table: a string identity column and two int columns, `b` drawn from a small
     /// range so groups have several members (a one-row-per-group corpus would never exercise a

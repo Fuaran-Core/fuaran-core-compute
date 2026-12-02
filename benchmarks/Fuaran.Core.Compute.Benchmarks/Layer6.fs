@@ -254,7 +254,17 @@ let cardinality (name: string) (n: int) : int =
     | _ -> failwithf "benchmark corpus: no cardinality named '%s'" name
 
 let groupStep: Transform =
-    GroupBy([ "k" ], [ { Name = "total"; Fn = Sum; Of = "v" }; { Name = "n"; Fn = Count; Of = "v" } ])
+    GroupBy(
+        [ "k" ],
+        [ { Name = "total"
+            Fn = Sum
+            Of = "v"
+            Weight = None }
+          { Name = "n"
+            Fn = Count
+            Of = "v"
+            Weight = None } ]
+    )
 
 /// The shipped, sequential grouping: one step over the frame.
 let internal sequentialGroupBy (f: Frame) : Frame =

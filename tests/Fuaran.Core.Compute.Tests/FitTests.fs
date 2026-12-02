@@ -601,7 +601,13 @@ let tests =
 
               Expect.equal
                   (reason
-                      [ GroupBy([ "region" ], [ { Name = "n"; Fn = Count; Of = "x" } ])
+                      [ GroupBy(
+                            [ "region" ],
+                            [ { Name = "n"
+                                Fn = Count
+                                Of = "x"
+                                Weight = None } ]
+                        )
                         Fit(FitSpec.ols "n" []) ])
                   (Some(AggregateStepRepeated "fit"))
                   "after a group-by"

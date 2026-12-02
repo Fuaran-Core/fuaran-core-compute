@@ -87,7 +87,11 @@ let private win fn ofCol asCol : Transform =
           Of = ofCol
           As = asCol }
 
-let private agg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+let private agg name fn ofCol : Agg =
+    { Name = name
+      Fn = fn
+      Of = ofCol
+      Weight = None }
 
 /// A query declaration over `measures` as a named source, declaring `result`.
 let private query (result: Schema) : Query =
@@ -357,10 +361,10 @@ let tests =
                       None
                       (sprintf "%A is dimensionless" fn))
 
-              Expect.equal (DataFrame.aggregateUnit Count (Some(u "kg"))) None "the rule as a function"
+              Expect.equal (DataFrame.aggregateUnit Count (Some(u "kg")) None) None "the rule as a function"
 
               Expect.equal
-                  (DataFrame.aggregateUnit Sum (Some(u "kg")) |> Option.map Unit.render)
+                  (DataFrame.aggregateUnit Sum (Some(u "kg")) None |> Option.map Unit.render)
                   (Some "kg")
                   "the rule as a function"
 

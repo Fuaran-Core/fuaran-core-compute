@@ -48,14 +48,33 @@ let table (n: int) (card: int) : Table =
 let step (verb: string) (_card: int) : Transform list =
     match verb with
     | "group-by" ->
-        [ GroupBy([ "k" ], [ { Name = "total"; Fn = Sum; Of = "v" }; { Name = "n"; Fn = Count; Of = "v" } ]) ]
+        [ GroupBy(
+              [ "k" ],
+              [ { Name = "total"
+                  Fn = Sum
+                  Of = "v"
+                  Weight = None }
+                { Name = "n"
+                  Fn = Count
+                  Of = "v"
+                  Weight = None } ]
+          ) ]
     // D68: aggregates whose ranges merge exactly; the sum over the key, which fits int32 at every size.
     | "group-by-int" ->
         [ GroupBy(
               [ "k" ],
-              [ { Name = "total"; Fn = Sum; Of = "k" }
-                { Name = "n"; Fn = Count; Of = "s" }
-                { Name = "top"; Fn = Max; Of = "s" } ]
+              [ { Name = "total"
+                  Fn = Sum
+                  Of = "k"
+                  Weight = None }
+                { Name = "n"
+                  Fn = Count
+                  Of = "s"
+                  Weight = None }
+                { Name = "top"
+                  Fn = Max
+                  Of = "s"
+                  Weight = None } ]
           ) ]
     | "sort" -> [ Transform.sortBy [ "k", Asc; "s", Asc ] ]
     | "top-n" -> [ Transform.sortBy [ "k", Asc; "s", Asc ]; Transform.limit 10 0 ]

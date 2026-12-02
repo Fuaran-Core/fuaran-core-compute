@@ -45,7 +45,11 @@ let private ok =
 
 let private idw = RowIdentity.byColumn "id"
 
-let private agg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+let private agg name fn ofCol : Agg =
+    { Name = name
+      Fn = fn
+      Of = ofCol
+      Weight = None }
 
 let private table (rows: (string * Cell * Cell) list) : Table =
     { Schema =
@@ -386,6 +390,55 @@ let groupByTailTests =
                   | RowsRecomputed _
                   | ReusedPrior -> ()
                   | other -> failtestf "%A: expected a restricted refresh, got %A" fn other
+
+          testCase "the four weighted aggregates are recomputed past a tail as Mean and StdDev are (Phase 617)"
+          <| fun _ ->
+              // Phase 617 (D617.1): the incremental GroupBy maintains Count and an int Sum and
+              // recomputes every other aggregate over a dirty group's members; the weighted four take
+              // the same route, their weight column travelling with its row. A row's value and its
+              // weight both move here, and the refresh must equal a full evaluation.
+              let weighted name fn : Agg =
+                  { Name = name
+                    Fn = fn
+                    Of = "a"
+                    Weight = Some "w" }
+
+              let pipeline =
+                  [ Derive("w", Binary(Mul, Col "a", Lit(Float 0.25)))
+                    GroupBy(
+                        [ "b" ],
+                        [ weighted "ws" WeightedSum
+                          weighted "wm" WeightedMean
+                          weighted "wv" WeightedVariance
+                          weighted "ne" EffectiveN
+                          agg "n" Count "a" ]
+                    )
+                    Filter(Binary(Gt, Col "n", Lit(Int 0))) ]
+
+              match (Incremental.plan pipeline).Strategy with
+              | ReferenceOnly r -> failtestf "the weighted four are declined: %s" (Incremental.reasonString r)
+              | _ -> ()
+
+              let before = table baseRows
+
+              let after =
+                  table (
+                      baseRows
+                      |> List.map (fun (i, a, b) ->
+                          if i = "r2" then i, Int 40, b
+                          elif i = "r4" then i, Null, b
+                          else i, a, b)
+                  )
+
+              let s = step pipeline before after
+
+              Expect.equal (Ok(Incremental.result s)) (DataFrame.evalPipeline pipeline after) "maintained = reference"
+
+              match (Incremental.footprint s).Recompute with
+              | GroupsRecomputed _
+              | RowsRecomputed _
+              | ReusedPrior -> ()
+              | other -> failtestf "expected a restricted refresh, got %A" other
 
           // ================= the tail cache, and its go-red =================
 

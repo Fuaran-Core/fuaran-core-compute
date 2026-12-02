@@ -58,7 +58,11 @@ let private expectMatchesReference (pipeline: Transform list) (after: Table) (s:
         (DataFrame.evalPipeline pipeline after)
         "incremental result = reference result"
 
-let private agg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+let private agg name fn ofCol : Agg =
+    { Name = name
+      Fn = fn
+      Of = ofCol
+      Weight = None }
 
 // ---- Phase 120 fixtures ----
 

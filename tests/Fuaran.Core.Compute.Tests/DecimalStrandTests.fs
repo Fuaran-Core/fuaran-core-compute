@@ -206,8 +206,14 @@ let private sumByGroup: Transform list =
     [ Filter(IsNull(Col "amt") |> Not)
       GroupBy(
           [ "grp" ],
-          [ { Name = "total"; Fn = Sum; Of = "amt" }
-            { Name = "n"; Fn = Count; Of = "amt" } ]
+          [ { Name = "total"
+              Fn = Sum
+              Of = "amt"
+              Weight = None }
+            { Name = "n"
+              Fn = Count
+              Of = "amt"
+              Weight = None } ]
       ) ]
 
 [<Tests>]
@@ -289,7 +295,14 @@ let derivedTypeTests =
               let summed =
                   ok (
                       DataFrame.evalPipeline
-                          (mixed (Float 2.5) @ [ GroupBy([], [ { Name = "s"; Fn = Sum; Of = "x" } ]) ])
+                          (mixed (Float 2.5)
+                           @ [ GroupBy(
+                                   [],
+                                   [ { Name = "s"
+                                       Fn = Sum
+                                       Of = "x"
+                                       Weight = None } ]
+                               ) ])
                           ints
                   )
 
@@ -304,7 +317,14 @@ let derivedTypeTests =
               let summed =
                   ok (
                       DataFrame.evalPipeline
-                          (mixed (dec "0.1") @ [ GroupBy([], [ { Name = "s"; Fn = Sum; Of = "x" } ]) ])
+                          (mixed (dec "0.1")
+                           @ [ GroupBy(
+                                   [],
+                                   [ { Name = "s"
+                                       Fn = Sum
+                                       Of = "x"
+                                       Weight = None } ]
+                               ) ])
                           ints
                   )
 
@@ -390,7 +410,8 @@ let private everyStep: Transform list list =
         |> List.mapi (fun j fn ->
             { Name = sprintf "a%d" j
               Fn = fn
-              Of = "m" })
+              Of = "m"
+              Weight = None })
 
     let windows =
         [ RowNumber
@@ -419,7 +440,13 @@ let private everyStep: Transform list list =
       [ Derive("d", Coalesce [ Col "m"; Lit(Int 0) ]) ]
       [ Project [ "m", "money" ] ]
       [ GroupBy([ "g" ], aggs) ]
-      [ GroupBy([ "m" ], [ { Name = "n"; Fn = Count; Of = "i" } ]) ]
+      [ GroupBy(
+            [ "m" ],
+            [ { Name = "n"
+                Fn = Count
+                Of = "i"
+                Weight = None } ]
+        ) ]
       [ Join(Embedded wide, [ "m", "m" ], Inner) ]
       [ Join(Embedded wide, [ "g", "g" ], Left) ]
       [ Join(Embedded wide, [ "m", "m" ], Anti) ]

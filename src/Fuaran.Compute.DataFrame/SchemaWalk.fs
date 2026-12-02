@@ -294,6 +294,17 @@ module SchemaWalk =
     let private markOf (input: SchemaKnowledge) (name: string) : Exactness =
         exactnessOf name input |> Option.defaultValue Exactness.Pinned
 
+    /// The joined mark of the columns `names`: host-rounded where any one is.
+    let private marksOf (input: SchemaKnowledge) (names: string list) : Exactness =
+        names
+        |> List.map (markOf input)
+        |> List.fold ColumnKnowledge.joinExactness Exactness.Pinned
+
+    /// The unit an aggregate's column carries over `input` (Phase 429; Phase 617 reads a weighted
+    /// aggregate's weight unit too), by the evaluator's rule.
+    let private aggregateUnitIn (input: SchemaKnowledge) (agg: Agg) : UnitOfMeasure option =
+        DataFrame.aggregateUnit agg.Fn (unitOf agg.Of input) (agg.Weight |> Option.bind (fun w -> unitOf w input))
+
     /// The host-rounded operand an expression reads first, in evaluation order: a column so marked,
     /// or the name of a call the walk could not expand. `None` where it reads none. No scalar
     /// function is one since Phase 594 (D54): `Exp`, `Ln`, `Log10` and a float `Pow` are pinned.
@@ -420,7 +431,11 @@ module SchemaWalk =
             | CountDistinct -> Some IntType
             | Mean
             | Median
-            | StdDev -> Some FloatType
+            | StdDev
+            | WeightedSum
+            | WeightedMean
+            | WeightedVariance
+            | EffectiveN -> Some FloatType
             | Sum
             | Min
             | Max
@@ -539,11 +554,12 @@ module SchemaWalk =
                 @ (aggs
                    |> List.map (fun agg ->
                        ColumnKnowledge.named agg.Name (aggregateType agg.Fn (typeOf agg.Of input))
-                       |> ColumnKnowledge.withUnit (DataFrame.aggregateUnit agg.Fn (unitOf agg.Of input))
+                       |> ColumnKnowledge.withUnit (aggregateUnitIn input agg)
                        |> ColumnKnowledge.withExactness (
                            match agg.Fn with
                            | Count -> Exactness.Pinned
-                           | _ -> markOf input agg.Of
+                           // A weighted aggregate reads its weight's values too (Phase 617).
+                           | _ -> marksOf input (Agg.reads agg)
                        )))
             )
 
@@ -697,9 +713,8 @@ module SchemaWalk =
             let mark =
                 (spec.GroupBy
                  @ Option.toList spec.Cluster
-                 @ (spec.Aggregates |> List.map (fun a -> a.Of)))
-                |> List.map (markOf input)
-                |> List.fold ColumnKnowledge.joinExactness Exactness.Pinned
+                 @ (spec.Aggregates |> List.collect Agg.reads))
+                |> marksOf input
 
             let col (name: string, ty: ColumnType option) =
                 ColumnKnowledge.named name ty |> ColumnKnowledge.withExactness mark
@@ -714,7 +729,7 @@ module SchemaWalk =
                        :: (spec.Aggregates
                            |> List.map (fun agg ->
                                col (agg.Name, aggregateType agg.Fn (typeOf agg.Of input))
-                               |> ColumnKnowledge.withUnit (DataFrame.aggregateUnit agg.Fn (unitOf agg.Of input)))))
+                               |> ColumnKnowledge.withUnit (aggregateUnitIn input agg))))
                 )
             | BootstrapOutput.Summary ->
                 SchemaKnowledge.Closed(
@@ -892,7 +907,7 @@ module SchemaWalk =
             | Filter p -> exprs [ p ]
             | Derive(_, e) -> exprs [ e ]
             | Project pairs -> pairs |> List.map fst
-            | GroupBy(keys, aggs) -> keys @ (aggs |> List.map _.Of)
+            | GroupBy(keys, aggs) -> keys @ (aggs |> List.collect Agg.reads)
             | Join(_, on, _) -> on |> List.map fst
             | Window spec ->
                 (if DataFrame.windowReadsOf spec.Fn then [ spec.Of ] else [])
@@ -907,7 +922,10 @@ module SchemaWalk =
                 @ exprs (FitSpec.exprs spec)
             | Predict spec -> spec.Fit.GroupBy @ exprs (FitSpec.exprs spec.Fit)
             | KMeans spec -> spec.GroupBy @ exprs (KMeansSpec.exprs spec)
-            | Bootstrap spec -> spec.GroupBy @ Option.toList spec.Cluster @ (spec.Aggregates |> List.map _.Of)
+            | Bootstrap spec ->
+                spec.GroupBy
+                @ Option.toList spec.Cluster
+                @ (spec.Aggregates |> List.collect Agg.reads)
             | Distinct
             | Limit _
             | Union _

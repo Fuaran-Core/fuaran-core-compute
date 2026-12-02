@@ -149,7 +149,13 @@ let topNTests =
               Expect.equal
                   (Incremental.plan
                       [ Transform.limit 2 0
-                        GroupBy([ "b" ], [ { Name = "n"; Fn = Count; Of = "a" } ]) ])
+                        GroupBy(
+                            [ "b" ],
+                            [ { Name = "n"
+                                Fn = Count
+                                Of = "a"
+                                Weight = None } ]
+                        ) ])
                       .Strategy
                   RowLocalThenGroups
                   "a limit feeding a maintained group is restricted"

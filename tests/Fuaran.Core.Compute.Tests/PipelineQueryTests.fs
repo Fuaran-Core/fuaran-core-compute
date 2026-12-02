@@ -206,8 +206,12 @@ let tests =
                             [ "region" ],
                             [ { Name = "total"
                                 Fn = Sum
-                                Of = "amount" }
-                              { Name = "rows"; Fn = Count; Of = "n" } ]
+                                Of = "amount"
+                                Weight = None }
+                              { Name = "rows"
+                                Fn = Count
+                                Of = "n"
+                                Weight = None } ]
                         ) ]
 
               Expect.equal (PipelineQuery.check totals) (Ok()) "the walk types both aggregates"

@@ -1086,7 +1086,8 @@ let private pTransformOfModel (t: ModelPipe.transform) : Transform =
             |> List.map (fun a ->
                 { Name = a.a_name
                   Fn = pBack pAggFns a.a_fn
-                  Of = a.a_of })
+                  Of = a.a_of
+                  Weight = None })
         )
     | ModelPipe.Join(src, on, kind) -> Join(pSourceOfModel src, on, pBack pJoinKinds kind)
     | ModelPipe.Window w ->
@@ -1484,13 +1485,26 @@ let private pLawVectors () : (string * Transform list * Table * bool) list =
                 | Bootstrap _ -> true
                 | _ -> false)
 
+        // Phase 617 (D617.1): a weighted aggregate, or an aggregate naming a weight, is outside the
+        // model too (its aggregate functions are the ten before it), held by `WeightedAggregateTests`.
+        let weighs (p: Transform list) =
+            let weighted (a: Agg) =
+                Column.isWeighted a.Fn || Option.isSome a.Weight
+
+            p
+            |> List.exists (function
+                | GroupBy(_, aggs) -> List.exists weighted aggs
+                | Pivot spec -> Column.isWeighted spec.Agg
+                | _ -> false)
+
         match FnDef.expand pipeline with
-        | Ok expanded when not (readsCurve expanded) && not (fits expanded) -> Some(id, expanded, table, refuses)
+        | Ok expanded when not (readsCurve expanded) && not (fits expanded) && not (weighs expanded) ->
+            Some(id, expanded, table, refuses)
         | _ -> None)
 
 /// How many law vectors `pLawVectors` leaves out (Phase 596, D48): every curve shape, every
 /// named-function shape refused at registration, (Phase 592, D53) every fit shape, (Phase 597, D56)
-/// every predict shape and (Phase 621, D76) every seeded shape — counted from the shape names, so a
+/// every predict shape, (Phase 621, D76) every seeded shape and (Phase 617, D617.1) every weighted shape — counted from the shape names, so a
 /// vector dropped for any other reason still turns a count red.
 let private pOutOfModelVectors () : int =
     [ 0 .. LawVectorExport.iterations - 1 ]
@@ -1502,7 +1516,8 @@ let private pOutOfModelVectors () : int =
         || shape.StartsWith "fit-"
         || shape.StartsWith "predict-"
         || shape.StartsWith "kmeans-"
-        || shape.StartsWith "bootstrap-")
+        || shape.StartsWith "bootstrap-"
+        || shape.StartsWith "weighted-")
     |> List.length
 
 /// The generated sample — the vectors' own draw recipe for the table (a tie-heavy string key, an
@@ -1689,7 +1704,11 @@ let rec private pGenExpr (depth: int) (rng: ConfRng.T) : ColExpr * ConfRng.T =
         let g, r1 = pPick [ NowGrain.Date; NowGrain.Timestamp ] r
         Now g, r1
 
-let private pAgg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+let private pAgg name fn ofCol : Agg =
+    { Name = name
+      Fn = fn
+      Of = ofCol
+      Weight = None }
 
 let private pGenSource (rng: ConfRng.T) : DataSource * ConfRng.T =
     let k, r = ConfRng.intBelow 4 rng

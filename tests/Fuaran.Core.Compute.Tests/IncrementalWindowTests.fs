@@ -232,7 +232,17 @@ let private pipelineOf (rng: System.Random) : Transform list =
           windowOf prefixFolds[rng.Next prefixFolds.Length] (rng.Next 2 = 0) Asc "w2" ]
     | 2 -> [ w; Filter(Not(IsNull(Col "w"))) ]
     | 3 ->
-        [ GroupBy([ "p" ], [ { Name = "s"; Fn = Sum; Of = "v" }; { Name = "o"; Fn = Max; Of = "o" } ])
+        [ GroupBy(
+              [ "p" ],
+              [ { Name = "s"
+                  Fn = Sum
+                  Of = "v"
+                  Weight = None }
+                { Name = "o"
+                  Fn = Max
+                  Of = "o"
+                  Weight = None } ]
+          )
           Window
               { PartitionBy = []
                 OrderBy = [ "o", dir ]

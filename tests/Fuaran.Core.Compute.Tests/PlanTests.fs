@@ -226,7 +226,14 @@ let planTests =
           testCase "pruning ahead of a groupBy keeps exactly the keys and the aggregated columns"
           <| fun _ ->
               let pipeline =
-                  [ totalPred; GroupBy([ "b" ], [ { Name = "n"; Fn = Count; Of = "i" } ]) ]
+                  [ totalPred
+                    GroupBy(
+                        [ "b" ],
+                        [ { Name = "n"
+                            Fn = Count
+                            Of = "i"
+                            Weight = None } ]
+                    ) ]
 
               let report = Plan.explain schema pipeline
 

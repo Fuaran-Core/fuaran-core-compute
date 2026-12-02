@@ -151,7 +151,13 @@ let motivatingInstanceTests =
                     sample [ Window lag ]
                     sample
                         [ Window cumul
-                          GroupBy([ "b" ], [ { Name = "mx"; Fn = Max; Of = "run" } ])
+                          GroupBy(
+                              [ "b" ],
+                              [ { Name = "mx"
+                                  Fn = Max
+                                  Of = "run"
+                                  Weight = None } ]
+                          )
                           Derive("mxn", Binary(Add, Col "mx", Lit(Int 1))) ] ]
 
               let before = law pre212
@@ -215,7 +221,13 @@ let motivatingInstanceTests =
                       1
                       demand
                       [ sample
-                            [ GroupBy([ "b" ], [ { Name = "s"; Fn = Sum; Of = "a" } ])
+                            [ GroupBy(
+                                  [ "b" ],
+                                  [ { Name = "s"
+                                      Fn = Sum
+                                      Of = "a"
+                                      Weight = None } ]
+                              )
                               Derive("mean2", Binary(Mul, Col "s", Lit(Int 2)))
                               Filter(Binary(Ge, Col "mean2", Lit(Int -20))) ] ]
                   |> List.head

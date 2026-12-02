@@ -95,16 +95,20 @@ let tests =
                             [ "dept" ],
                             [ { Name = "n"
                                 Fn = Count
-                                Of = "salary" }
+                                Of = "salary"
+                                Weight = None }
                               { Name = "total"
                                 Fn = Sum
-                                Of = "salary" }
+                                Of = "salary"
+                                Weight = None }
                               { Name = "avg"
                                 Fn = Mean
-                                Of = "salary" }
+                                Of = "salary"
+                                Weight = None }
                               { Name = "top"
                                 Fn = Max
-                                Of = "salary" } ]
+                                Of = "salary"
+                                Weight = None } ]
                         ) ]
                   |> okTable
 
@@ -402,7 +406,8 @@ let tests =
                       [ "dept" ],
                       [ { Name = "dept"
                           Fn = Sum
-                          Of = "salary" } ]
+                          Of = "salary"
+                          Weight = None } ]
                   )
 
               refusedAs
@@ -416,8 +421,14 @@ let tests =
                   (run
                       [ GroupBy(
                             [ "dept" ],
-                            [ { Name = "s"; Fn = Sum; Of = "salary" }
-                              { Name = "s"; Fn = Max; Of = "bonus" } ]
+                            [ { Name = "s"
+                                Fn = Sum
+                                Of = "salary"
+                                Weight = None }
+                              { Name = "s"
+                                Fn = Max
+                                Of = "bonus"
+                                Weight = None } ]
                         ) ])
 
               refusedAs
@@ -462,7 +473,14 @@ let tests =
               // Every unknown name is still named first.
               match
                   run [ Project [ "zz", "x"; "name", "x" ] ],
-                  run [ GroupBy([ "dept" ], [ { Name = "dept"; Fn = Sum; Of = "zz" } ]) ]
+                  run
+                      [ GroupBy(
+                            [ "dept" ],
+                            [ { Name = "dept"
+                                Fn = Sum
+                                Of = "zz"
+                                Weight = None } ]
+                        ) ]
               with
               | Error(UnknownColumn("zz", _)), Error(UnknownColumn("zz", _)) -> ()
               | other -> failtestf "an unknown source must be named ahead of the repeated output, got %A" other
@@ -487,7 +505,8 @@ let tests =
                                 [ "dept" ],
                                 [ { Name = "total"
                                     Fn = Sum
-                                    Of = "salary" } ]
+                                    Of = "salary"
+                                    Weight = None } ]
                             ) ]
                   ))
                   [ "dept"; "total" ]
@@ -738,7 +757,13 @@ let tests =
                   [ Filter(and' (col "salary" .> litInt 50) (not' (col "dept" .= litStr "x")))
                     Project [ "dept", "dept"; "salary", "salary" ]
                     Derive("c", coalesce [ col "salary"; litNull ])
-                    GroupBy([ "dept" ], [ { Name = "s"; Fn = Sum; Of = "salary" } ])
+                    GroupBy(
+                        [ "dept" ],
+                        [ { Name = "s"
+                            Fn = Sum
+                            Of = "salary"
+                            Weight = None } ]
+                    )
                     Join(Embedded people, [ "dept", "dept" ], Left)
                     Window
                         { PartitionBy = [ "dept" ]
@@ -971,7 +996,8 @@ let tests =
               | Ok [ GroupBy([ "dept" ],
                              [ { Name = "avgPay"
                                  Fn = Mean
-                                 Of = "salary" } ]) ] -> ()
+                                 Of = "salary"
+                                 Weight = None } ]) ] -> ()
               | other -> failtestf "expected the coerced groupBy, got %A" other
 
           testCase "Phase 92 — limit accepts count and defaults offset to 0"
@@ -1288,7 +1314,14 @@ let tests =
                       | 0 -> [ Filter(col "v" .> litInt 0) ]
                       | 1 -> [ Transform.sortBy [ "v", Asc ]; Distinct ]
                       | 2 -> [ Derive("w", col "v" .+ litInt 1) ]
-                      | 3 -> [ GroupBy([ "g" ], [ { Name = "s"; Fn = Sum; Of = "v" } ]) ]
+                      | 3 ->
+                          [ GroupBy(
+                                [ "g" ],
+                                [ { Name = "s"
+                                    Fn = Sum
+                                    Of = "v"
+                                    Weight = None } ]
+                            ) ]
                       | 4 -> [ Transform.limit 2 0 ]
                       | _ -> [ Filter(col "nope" .> litInt 0) ]
 
@@ -1368,7 +1401,17 @@ let tests =
                       [ column "g" StringType [ Str "x"; Str "x"; Str "x" ]
                         column "v" IntType [ Int 2000000000; Int 2000000000; Int 2000000000 ] ]
 
-              match DataFrame.evalPipeline [ GroupBy([ "g" ], [ { Name = "s"; Fn = Sum; Of = "v" } ]) ] big with
+              match
+                  DataFrame.evalPipeline
+                      [ GroupBy(
+                            [ "g" ],
+                            [ { Name = "s"
+                                Fn = Sum
+                                Of = "v"
+                                Weight = None } ]
+                        ) ]
+                      big
+              with
               | Error(OverflowError _) -> ()
               | other -> failtestf "expected Sum OverflowError, got %A" other
 
@@ -1414,7 +1457,15 @@ let tests =
                         column "v" IntType [ Int 1; Int 1; Int 1; Int 1 ] ]
 
               let g =
-                  DataFrame.evalPipeline [ GroupBy([ "k" ], [ { Name = "n"; Fn = Count; Of = "v" } ]) ] t
+                  DataFrame.evalPipeline
+                      [ GroupBy(
+                            [ "k" ],
+                            [ { Name = "n"
+                                Fn = Count
+                                Of = "v"
+                                Weight = None } ]
+                        ) ]
+                      t
                   |> okTable
 
               // two groups: the NaN bucket (2 rows) and the zero bucket (-0.0 and 0.0 coincide, 2 rows)
@@ -1769,11 +1820,16 @@ let tests =
                         [ "dept" ],
                         [ { Name = "tot"
                             Fn = Sum
-                            Of = "salary" }
-                          { Name = "n"; Fn = Count; Of = "name" }
+                            Of = "salary"
+                            Weight = None }
+                          { Name = "n"
+                            Fn = Count
+                            Of = "name"
+                            Weight = None }
                           { Name = "avg"
                             Fn = Mean
-                            Of = "bonus" } ]
+                            Of = "bonus"
+                            Weight = None } ]
                     ) ]
 
               let k = SchemaWalk.ofPipeline people.Schema grouped
@@ -2078,10 +2134,12 @@ let tests =
                             [ "dept" ],
                             [ { Name = "n"
                                 Fn = Count
-                                Of = "salary" }
+                                Of = "salary"
+                                Weight = None }
                               { Name = "d"
                                 Fn = CountDistinct
-                                Of = "salary" } ]
+                                Of = "salary"
+                                Weight = None } ]
                         ) ]
                   |> okTable
 
@@ -2094,7 +2152,8 @@ let tests =
                             [],
                             [ { Name = "d"
                                 Fn = CountDistinct
-                                Of = column } ]
+                                Of = column
+                                Weight = None } ]
                         ) ]
                       table
                   |> okTable
@@ -2470,12 +2529,22 @@ let tests =
                       @ [ Project [ "g", "g"; "h", "ee"; "x", "x" ]
                           GroupBy(
                               [ "g" ],
-                              [ { Name = "s"; Fn = Sum; Of = "ee" }
-                                { Name = "c"; Fn = Count; Of = "ee" }
+                              [ { Name = "s"
+                                  Fn = Sum
+                                  Of = "ee"
+                                  Weight = None }
+                                { Name = "c"
+                                  Fn = Count
+                                  Of = "ee"
+                                  Weight = None }
                                 { Name = "cd"
                                   Fn = CountDistinct
-                                  Of = "ee" }
-                                { Name = "mx"; Fn = Max; Of = "x" } ]
+                                  Of = "ee"
+                                  Weight = None }
+                                { Name = "mx"
+                                  Fn = Max
+                                  Of = "x"
+                                  Weight = None } ]
                           ) ]
                   )
 
@@ -2537,7 +2606,8 @@ let tests =
                             [ "g" ],
                             [ { Name = "cd"
                                 Fn = CountDistinct
-                                Of = "e" } ]
+                                Of = "e"
+                                Weight = None } ]
                         ) ]
 
               Expect.equal
@@ -2656,7 +2726,8 @@ let tests =
                         [ "dept" ],
                         [ { Name = "d"
                             Fn = CountDistinct
-                            Of = "salary" } ]
+                            Of = "salary"
+                            Weight = None } ]
                     )
                     Window
                         { PartitionBy = []
@@ -3127,7 +3198,13 @@ let streamedAggregateLaws =
 
               match
                   DataFrame.evalPipeline
-                      [ GroupBy([ "k" ], [ { Name = "s"; Fn = Sum; Of = "v" } ]) ]
+                      [ GroupBy(
+                            [ "k" ],
+                            [ { Name = "s"
+                                Fn = Sum
+                                Of = "v"
+                                Weight = None } ]
+                        ) ]
                       (tbl
                           [ Field.create "k" StringType; Field.create "v" FloatType ]
                           [ column "k" StringType [ Str "a"; Str "a" ]
@@ -3183,7 +3260,8 @@ let streamedAggregateLaws =
                       |> List.mapi (fun j fn ->
                           { Name = sprintf "a%d" j
                             Fn = fn
-                            Of = "v" })
+                            Of = "v"
+                            Weight = None })
 
                   for keys in [ [ "sk" ]; [ "ik" ]; [ "fk"; "sk" ] ] do
                       let expected = groupByOracle t keys aggs
@@ -4254,7 +4332,15 @@ let private partitionsBy (a: Cell) (b: Cell) : (Cell * Cell) * (string * int) li
     let a, b = held
 
     let rows (r: Result<Table, EvalError>) = r |> okTable |> Table.rowCount
-    let countGroups = GroupBy([ "k" ], [ { Name = "n"; Fn = Count; Of = "v" } ])
+
+    let countGroups =
+        GroupBy(
+            [ "k" ],
+            [ { Name = "n"
+                Fn = Count
+                Of = "v"
+                Weight = None } ]
+        )
 
     let windowTogether =
         let t =
@@ -4398,7 +4484,15 @@ let tokenEqualityTests =
                           [ k1; k2; column "v" IntType [ Int 1; Int 2 ] ]
 
                   let grouped =
-                      DataFrame.evalPipeline [ GroupBy([ "k1"; "k2" ], [ { Name = "n"; Fn = Count; Of = "v" } ]) ] t
+                      DataFrame.evalPipeline
+                          [ GroupBy(
+                                [ "k1"; "k2" ],
+                                [ { Name = "n"
+                                    Fn = Count
+                                    Of = "v"
+                                    Weight = None } ]
+                            ) ]
+                          t
                       |> okTable
                       |> Table.rowCount
 
@@ -4489,7 +4583,15 @@ let tokenEqualityTests =
                         column "v" IntType [ Int 1; Int 2; Int 3; Int 4; Int 5 ] ]
 
               let out =
-                  DataFrame.evalPipeline [ GroupBy([ "k" ], [ { Name = "s"; Fn = Sum; Of = "v" } ]) ] t
+                  DataFrame.evalPipeline
+                      [ GroupBy(
+                            [ "k" ],
+                            [ { Name = "s"
+                                Fn = Sum
+                                Of = "v"
+                                Weight = None } ]
+                        ) ]
+                      t
                   |> okTable
 
               let keys = cellsOf "k" out |> List.map DataFrame.cellToken
@@ -5328,7 +5430,8 @@ let private genStep (rng: System.Random) : Transform =
             [ name () ],
             [ { Name = "agg"
                 Fn = pick rng [ Sum; Count; Min; Max; Mean; First; CountDistinct ]
-                Of = name () } ]
+                Of = name ()
+                Weight = None } ]
         )
     | 4 -> Sort([ for _ in 0 .. rng.Next 2 -> Slot.Lit(name ()), pick rng [ Asc; Desc ] ])
     | 5 -> Distinct
@@ -5439,7 +5542,14 @@ let frameTests =
               let reading =
                   [ "derive", Derive("w", col "v" .+ litInt 1)
                     "sort", Transform.sortBy [ "v", Desc ]
-                    "groupBy", GroupBy([ "k" ], [ { Name = "s"; Fn = Sum; Of = "v" } ])
+                    "groupBy",
+                    GroupBy(
+                        [ "k" ],
+                        [ { Name = "s"
+                            Fn = Sum
+                            Of = "v"
+                            Weight = None } ]
+                    )
                     "distinct", Distinct
                     "join", Join(Embedded t, [ "v", "v" ], Inner)
                     "window",
@@ -5990,9 +6100,18 @@ let private conformingTable (rng: System.Random) (n: int) : Table =
 
 /// The float aggregates a reassociated reduction would change the last bit of.
 let private floatAggs (over: string) : Agg list =
-    [ { Name = "sum"; Fn = Sum; Of = over }
-      { Name = "mean"; Fn = Mean; Of = over }
-      { Name = "sd"; Fn = StdDev; Of = over } ]
+    [ { Name = "sum"
+        Fn = Sum
+        Of = over
+        Weight = None }
+      { Name = "mean"
+        Fn = Mean
+        Of = over
+        Weight = None }
+      { Name = "sd"
+        Fn = StdDev
+        Of = over
+        Weight = None } ]
 
 /// A member of a JSON object, for reading the law vector file.
 let private jsonMember (name: string) (el: JVal) : JVal option =
@@ -6688,7 +6807,13 @@ let kernelTests =
               let pipeline =
                   [ Filter(col "i" .>= litInt 0)
                     Derive("one", litInt 1)
-                    GroupBy([ "one" ], [ { Name = "sum"; Fn = Sum; Of = "f" } ]) ]
+                    GroupBy(
+                        [ "one" ],
+                        [ { Name = "sum"
+                            Fn = Sum
+                            Of = "f"
+                            Weight = None } ]
+                    ) ]
 
               let mutable fold = 0.0
 
@@ -6916,10 +7041,22 @@ let parallelKernelTests =
 
               let aggs =
                   [ for c in [ "i"; "j"; "f"; "g" ] do
-                        for fn in [ Count; Sum; Mean; Min; Max; First; Last ] -> { Name = "out"; Fn = fn; Of = c } ]
+                        for fn in [ Count; Sum; Mean; Min; Max; First; Last ] ->
+                            { Name = "out"
+                              Fn = fn
+                              Of = c
+                              Weight = None } ]
                   @ [ for c in [ "s"; "d"; "ts"; "m" ] do
-                          for fn in [ Count; Min; Max; First; Last ] -> { Name = "out"; Fn = fn; Of = c } ]
-                  @ [ for fn in [ Count; Sum; First; Last ] -> { Name = "out"; Fn = fn; Of = "x" } ]
+                          for fn in [ Count; Min; Max; First; Last ] ->
+                              { Name = "out"
+                                Fn = fn
+                                Of = c
+                                Weight = None } ]
+                  @ [ for fn in [ Count; Sum; First; Last ] ->
+                          { Name = "out"
+                            Fn = fn
+                            Of = "x"
+                            Weight = None } ]
 
               let mutable compared = 0
               let mutable answered = 0
@@ -7755,7 +7892,8 @@ let orderCodeTests =
                   [ for fn in [ Sum; Mean; Min; Max; First; Last; Median ] ->
                         { Name = sprintf "%A" fn
                           Fn = fn
-                          Of = "x" } ]
+                          Of = "x"
+                          Weight = None } ]
 
               let out = DataFrame.evalPipeline [ GroupBy([ "g" ], aggs) ] t |> okTable
 
@@ -8526,7 +8664,14 @@ let typedRowHashTests =
                           DataFrame.evalPipeline
                               [ GroupBy(
                                     keys,
-                                    [ { Name = "n"; Fn = Count; Of = "v" }; { Name = "s"; Fn = Sum; Of = "v" } ]
+                                    [ { Name = "n"
+                                        Fn = Count
+                                        Of = "v"
+                                        Weight = None }
+                                      { Name = "s"
+                                        Fn = Sum
+                                        Of = "v"
+                                        Weight = None } ]
                                 ) ]
                               left
                           |> okTable
@@ -8680,7 +8825,17 @@ let temporalVectorTests =
               Expect.equal
                   (cellsOf
                       "n"
-                      (okTable (DataFrame.evalPipeline [ GroupBy([ "d" ], [ { Name = "n"; Fn = Count; Of = "v" } ]) ] t)))
+                      (okTable (
+                          DataFrame.evalPipeline
+                              [ GroupBy(
+                                    [ "d" ],
+                                    [ { Name = "n"
+                                        Fn = Count
+                                        Of = "v"
+                                        Weight = None } ]
+                                ) ]
+                              t
+                      )))
                   [ Int 2; Int 1; Int 1; Int 1 ]
                   "grouped by the day, the null its own group"
 

@@ -34,7 +34,13 @@ module PipelineTreeVectors =
     let private filter = Filter(Binary(Gt, Col "z", Lit(Float 1.0)))
 
     let private group =
-        GroupBy([ "region" ], [ { Name = "total"; Fn = Sum; Of = "y" } ])
+        GroupBy(
+            [ "region" ],
+            [ { Name = "total"
+                Fn = Sum
+                Of = "y"
+                Weight = None } ]
+        )
 
     let private sort = Sort [ Slot.Lit "region", Asc ]
 

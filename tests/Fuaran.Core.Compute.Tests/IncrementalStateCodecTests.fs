@@ -44,7 +44,11 @@ let private baseRows =
 
 let private baseTable = table baseRows
 
-let private agg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+let private agg name fn ofCol : Agg =
+    { Name = name
+      Fn = fn
+      Of = ofCol
+      Weight = None }
 
 /// A filter, a derive and a maintained group with a step after it: every cache the state holds.
 let private pipeline: Transform list =

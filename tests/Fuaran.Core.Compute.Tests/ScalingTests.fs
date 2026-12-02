@@ -430,7 +430,17 @@ let private editOne (t: Table) : Table =
 /// then a grouping with two aggregates.
 let private pipeline: Transform list =
     [ Filter(Binary(Ge, Col "a", Lit(Int -10)))
-      GroupBy([ "grp" ], [ { Name = "n"; Fn = Count; Of = "a" }; { Name = "s"; Fn = Sum; Of = "b" } ]) ]
+      GroupBy(
+          [ "grp" ],
+          [ { Name = "n"
+              Fn = Count
+              Of = "a"
+              Weight = None }
+            { Name = "s"
+              Fn = Sum
+              Of = "b"
+              Weight = None } ]
+      ) ]
 
 /// The same pipeline with a row expression that costs something to evaluate — sixteen nesting
 /// levels, 129 expression nodes, rather than one comparison.
@@ -460,7 +470,17 @@ let private costlyPipeline: Transform list =
                 (Binary(Sub, Binary(Add, e, Binary(Add, Col "b", Lit(Int 2))), Binary(Add, Col "b", Lit(Int 1))))
 
     [ Filter(Binary(Ge, nest 16 (Col "a"), Lit(Int -1)))
-      GroupBy([ "grp" ], [ { Name = "n"; Fn = Count; Of = "a" }; { Name = "s"; Fn = Sum; Of = "b" } ]) ]
+      GroupBy(
+          [ "grp" ],
+          [ { Name = "n"
+              Fn = Count
+              Of = "a"
+              Weight = None }
+            { Name = "s"
+              Fn = Sum
+              Of = "b"
+              Weight = None } ]
+      ) ]
 
 /// Phase 207 — a top-10 board: a row-local predicate every row satisfies, a sort, and the cut.
 /// This is the shape the `Limit` admission was asked for, and it differs from `pipeline` above in
@@ -498,7 +518,17 @@ let private costlyTopNPipeline: Transform list =
 /// the prefix evaluates `n`.
 let private groupTailPipeline: Transform list =
     [ Filter(Binary(Ge, Col "a", Lit(Int -10)))
-      GroupBy([ "grp" ], [ { Name = "n"; Fn = Count; Of = "a" }; { Name = "s"; Fn = Sum; Of = "b" } ])
+      GroupBy(
+          [ "grp" ],
+          [ { Name = "n"
+              Fn = Count
+              Of = "a"
+              Weight = None }
+            { Name = "s"
+              Fn = Sum
+              Of = "b"
+              Weight = None } ]
+      )
       Filter(Binary(Gt, Col "n", Lit(Int 0))) ]
 
 /// The same `Having` with the 129-node row expression, for the reason `costlyPipeline` exists: the
@@ -514,7 +544,17 @@ let private costlyGroupTailPipeline: Transform list =
                 (Binary(Sub, Binary(Add, e, Binary(Add, Col "b", Lit(Int 2))), Binary(Add, Col "b", Lit(Int 1))))
 
     [ Filter(Binary(Ge, nest 16 (Col "a"), Lit(Int -1)))
-      GroupBy([ "grp" ], [ { Name = "n"; Fn = Count; Of = "a" }; { Name = "s"; Fn = Sum; Of = "b" } ])
+      GroupBy(
+          [ "grp" ],
+          [ { Name = "n"
+              Fn = Count
+              Of = "a"
+              Weight = None }
+            { Name = "s"
+              Fn = Sum
+              Of = "b"
+              Weight = None } ]
+      )
       Filter(Binary(Gt, Col "n", Lit(Int 0))) ]
 
 /// The two ways to decide which rows a `Limit` keeps, as functions of the frame alone — the
@@ -690,7 +730,17 @@ let private corpusOrders n : Table =
 let private corpusAmount = Derive("amount", Binary(Mul, Col "qty", Col "price"))
 
 let private corpusTwoAggs =
-    GroupBy([ "grp" ], [ { Name = "n"; Fn = Count; Of = "a" }; { Name = "s"; Fn = Sum; Of = "b" } ])
+    GroupBy(
+        [ "grp" ],
+        [ { Name = "n"
+            Fn = Count
+            Of = "a"
+            Weight = None }
+          { Name = "s"
+            Fn = Sum
+            Of = "b"
+            Weight = None } ]
+    )
 
 let private corpusEveryRow = Filter(Binary(Ge, Col "a", Lit(Int -10)))
 
@@ -765,10 +815,12 @@ let private corpusNodes: CorpusNode list =
                     [ "region" ],
                     [ { Name = "total"
                         Fn = Sum
-                        Of = "amount" }
+                        Of = "amount"
+                        Weight = None }
                       { Name = "n"
                         Fn = Count
-                        Of = "amount" } ]
+                        Of = "amount"
+                        Weight = None } ]
                 ) ] }
       { Name = "filter > groupBy"
         IdCol = "id"
@@ -805,7 +857,18 @@ let private corpusNodes: CorpusNode list =
         EditCol = "v"
         EditTo = Int 777
         Pipe =
-          fun _ -> [ GroupBy([ "key" ], [ { Name = "s"; Fn = Sum; Of = "v" }; { Name = "n"; Fn = Count; Of = "v" } ]) ] }
+          fun _ ->
+              [ GroupBy(
+                    [ "key" ],
+                    [ { Name = "s"
+                        Fn = Sum
+                        Of = "v"
+                        Weight = None }
+                      { Name = "n"
+                        Fn = Count
+                        Of = "v"
+                        Weight = None } ]
+                ) ] }
       { Name = "pivot"
         IdCol = "rid"
         Env = Map.empty
@@ -1933,7 +1996,17 @@ let clockTests =
                   let t = src n
 
                   let pipeline =
-                      [ GroupBy([ "k" ], [ { Name = "s"; Fn = Sum; Of = "v" }; { Name = "n"; Fn = Count; Of = "v" } ]) ]
+                      [ GroupBy(
+                            [ "k" ],
+                            [ { Name = "s"
+                                Fn = Sum
+                                Of = "v"
+                                Weight = None }
+                              { Name = "n"
+                                Fn = Count
+                                Of = "v"
+                                Weight = None } ]
+                        ) ]
 
                   fun () -> DataFrame.evalPipeline pipeline t |> ok
 

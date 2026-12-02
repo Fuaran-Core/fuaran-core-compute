@@ -3979,6 +3979,32 @@ module Incremental =
             Rows: Cell[][]
         }
 
+    /// The unit of an aggregate's output column over `cols` (Phase 429; Phase 617 reads a weighted
+    /// aggregate's weight unit too), as the reference's `GroupBy` states it.
+    let private aggregateUnitOver (cols: Schema) (a: Agg) : UnitOfMeasure option =
+        DataFrame.aggregateUnit
+            a.Fn
+            (DataFrame.unitOfColumn cols a.Of)
+            (a.Weight |> Option.bind (DataFrame.unitOfColumn cols))
+
+    /// One recomputed group-aggregate through the reference's adapters (Phase 617): `values` its
+    /// source's cells over the group's members; a weighted aggregate also reads its weight's cells
+    /// over the same members, `weightCells` given the weight's column index.
+    let private weightedOver
+        (cols: Schema)
+        (a: Agg)
+        (ty: ColumnType)
+        (values: Cell list)
+        (weightCells: int -> Cell list)
+        : Result<Cell, EvalError> =
+        match
+            a.Weight
+            |> Option.bind (fun w -> colIndex cols w |> Option.map (fun wi -> w, wi))
+        with
+        | None -> DataFrame.aggregateCells a.Fn ty values
+        | Some(w, wi) ->
+            DataFrame.aggregateCellsWeighted a.Fn (a.Of, ty, values) (w, (List.item wi cols).Type, weightCells wi)
+
     /// Recompute a final `GroupBy` over the walked frame, recomputing only the affected groups'
     /// aggregates and reusing the cached cells for the rest. Mirrors `evalGroupBy`'s order of
     /// operations exactly — keys resolved first, then aggregates, then groups in first-appearance
@@ -4009,10 +4035,16 @@ module Incremental =
         | None ->
             let idxs = keyIdx |> List.map (fun (i, _) -> Option.get i) |> List.toArray
 
+            // The reference's resolution (Phase 617): a weight checked against its function, the
+            // source, then the weight.
             let resolveAgg (a: Agg) =
-                match colType cols a.Of with
-                | Some ty -> Ok(a, ty, colIndex cols a.Of |> Option.get)
-                | None -> Error(EvalError.UnknownColumn(a.Of, available cols))
+                match DataFrame.aggregateWeightRefusal a, colType cols a.Of with
+                | Some e, _ -> Error e
+                | None, None -> Error(EvalError.UnknownColumn(a.Of, available cols))
+                | None, Some ty ->
+                    match a.Weight with
+                    | Some w when Option.isNone (colType cols w) -> Error(EvalError.UnknownColumn(w, available cols))
+                    | _ -> Ok(a, ty, colIndex cols a.Of |> Option.get)
 
             // The reference's order: keys, aggregate sources, then the output names (Phase 468, D35).
             traverse resolveAgg aggs
@@ -4027,7 +4059,7 @@ module Incremental =
                     resolvedAggs
                     |> List.map (fun (a, ty, _) ->
                         Field.create a.Name (DataFrame.aggregateType a.Fn ty)
-                        |> DataFrame.stated (DataFrame.aggregateUnit a.Fn (DataFrame.unitOfColumn cols a.Of)))
+                        |> DataFrame.stated (aggregateUnitOver cols a))
 
                 // Group, preserving first-appearance order — the same partition `evalGroupBy`
                 // builds, so the two never disagree about which rows are one group. The accumulators
@@ -4241,7 +4273,10 @@ module Incremental =
                             | ValueNone ->
                                 let a, ty, ci = aggArr[j]
 
-                                match DataFrame.aggregateCells a.Fn ty (columnOf groupSlots[gi] ci) with
+                                match
+                                    weightedOver cols a ty (columnOf groupSlots[gi] ci) (fun wi ->
+                                        columnOf groupSlots[gi] wi)
+                                with
                                 | Ok c -> vals[j] <- c
                                 | Error e -> failed <- Some e
 
@@ -4318,7 +4353,9 @@ module Incremental =
             aggs
             |> List.map (fun a ->
                 match colType cols a.Of, colIndex cols a.Of with
-                | Some ty, Some ci -> Some(a, ty, ci)
+                // A weighted aggregate's weight resolves too (Phase 617), else the general walk.
+                | Some ty, Some ci when a.Weight |> Option.forall (fun w -> (colIndex cols w).IsSome) ->
+                    Some(a, ty, ci)
                 | _ -> None)
 
         // Phase 464 (D37) — the in-place reading holds only while every slot it does not list is
@@ -4657,7 +4694,10 @@ module Incremental =
                                 match stream.TryCell 0 with
                                 | ValueSome c -> vals[k] <- c
                                 | ValueNone ->
-                                    match DataFrame.aggregateCells a.Fn ty (List.ofArray cells) with
+                                    match
+                                        weightedOver cols a ty (List.ofArray cells) (fun wi ->
+                                            List.ofArray (cellsAtSlots f wi (slotsFor g)))
+                                    with
                                     | Ok c -> vals[k] <- c
                                     | Error e -> failed <- Some e
 
@@ -4690,7 +4730,7 @@ module Incremental =
                         |> Array.toList
                         |> List.map (fun (a, ty, _) ->
                             Field.create a.Name (DataFrame.aggregateType a.Fn ty)
-                            |> DataFrame.stated (DataFrame.aggregateUnit a.Fn (DataFrame.unitOfColumn cols a.Of)))
+                            |> DataFrame.stated (aggregateUnitOver cols a))
 
                     Some(
                         Ok

@@ -130,7 +130,13 @@ let concurrentPipelinesTests =
               let list =
                   [ [ Filter(Binary(Gt, Col "v", Lit(Float 20.0))) ]
                     [ Transform.sortBy [ "v", Desc ]; Transform.limit 5 0 ]
-                    [ GroupBy([ "k" ], [ { Name = "n"; Fn = Count; Of = "v" } ]) ] ]
+                    [ GroupBy(
+                          [ "k" ],
+                          [ { Name = "n"
+                              Fn = Count
+                              Of = "v"
+                              Weight = None } ]
+                      ) ] ]
 
               let next = [ Derive("w", Binary(Mul, Col "v", Lit(Float 2.0))) ]
 

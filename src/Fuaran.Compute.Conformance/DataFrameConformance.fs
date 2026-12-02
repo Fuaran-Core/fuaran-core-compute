@@ -275,14 +275,31 @@ module DataFrameConformance =
     ///
     ///  - **single-source parity** — `Column.aggregate fn col` equals the cell a single-group
     ///    `GroupBy([], [agg])` produces over the same column (the de-duplication is the point: one
-    ///    implementation, byte-identical value).
+    ///    implementation, byte-identical value). For the four weighted aggregates (Phase 617) it is
+    ///    `Column.aggregateWeighted fn col w` against the aggregate weighted by a column `w` drawn
+    ///    beside it, the weights read off the row index so the sample's draws do not move: `0`, `0.5`,
+    ///    `1`, `1.5`, then a null, repeating.
     let aggregateParityLaws (seed: int) (iterations: int) : LawResult list =
         let mutable rng = ConfRng.ofSeed seed
         let mutable parity = None
         // Phase 321 — the decimal columns the sample reached, each holding a present decimal cell.
         let mutable decimals = 0
 
-        let fns = [ Sum; Mean; Min; Max; Count; Median; StdDev; First; Last; CountDistinct ]
+        let fns =
+            [ Sum
+              Mean
+              Min
+              Max
+              Count
+              Median
+              StdDev
+              First
+              Last
+              CountDistinct
+              WeightedSum
+              WeightedMean
+              WeightedVariance
+              EffectiveN ]
 
         for i in 0 .. iterations - 1 do
             let kind, r1 = ConfRng.intBelow 3 rng
@@ -323,15 +340,35 @@ module DataFrameConformance =
 
             let col = KitColumn.create "c" ty cells
 
+            let weights =
+                KitColumn.create
+                    "w"
+                    FloatType
+                    (cells
+                     |> List.mapi (fun i _ -> if i % 5 = 4 then Null else Float(float (i % 5) * 0.5)))
+
             let table =
-                { Schema = [ Field.create "c" ty ]
-                  Columns = [ col ] }
+                { Schema = [ Field.create "c" ty; Field.create "w" FloatType ]
+                  Columns = [ col; weights ] }
 
             for fn in fns do
-                let direct = Column.aggregate fn col |> Result.mapError (fun _ -> "aggErr")
+                let weighted = Column.isWeighted fn
+
+                let direct =
+                    (if weighted then
+                         Column.aggregateWeighted fn col weights
+                     else
+                         Column.aggregate fn col)
+                    |> Result.mapError (fun _ -> "aggErr")
+
+                let agg =
+                    { Name = "a"
+                      Fn = fn
+                      Of = "c"
+                      Weight = if weighted then Some "w" else None }
 
                 let viaGroup =
-                    match DataFrame.evalPipeline [ GroupBy([], [ { Name = "a"; Fn = fn; Of = "c" } ]) ] table with
+                    match DataFrame.evalPipeline [ GroupBy([], [ agg ]) ] table with
                     | Ok t ->
                         match Table.tryColumn "a" t with
                         | Some ac -> Ok(Column.cell 0 ac)
@@ -355,8 +392,8 @@ module DataFrameConformance =
               "Column.aggregate is byte-identical to a single-group GroupBy (single source of truth)"
               (iterations * List.length fns)
               parity
-          // Phase 321 — a sample that drew no present decimal certifies the decimal arms of the ten
-          // aggregates by nothing.
+          // Phase 321 — a sample that drew no present decimal certifies the decimal arms of the
+          // fourteen aggregates by nothing.
           SampleAdequacy.reached "Conformance.aggregateParityLaws" "decimal column" seed [ "decimal", decimals ] ]
 
     // ---- columnar op-algebra + op-stream (Phase 31) ----
@@ -766,19 +803,43 @@ module DataFrameConformance =
             | 0 -> [ Filter(Binary(Gt, Col "a", Lit(Int 0))) ]
             | 1 -> [ Project [ "a", "a"; "b", "b" ] ] // drops c → an irrelevant c-change can reuse
             | 2 -> [ Derive("d", Binary(Add, Col "a", Lit(Int 1))) ]
-            | 3 -> [ GroupBy([ "a" ], [ { Name = "s"; Fn = Sum; Of = "b" } ]) ] // drops c
+            | 3 ->
+                [ GroupBy(
+                      [ "a" ],
+                      [ { Name = "s"
+                          Fn = Sum
+                          Of = "b"
+                          Weight = None } ]
+                  ) ] // drops c
             // Phase 202 — a group-by with a step AFTER it. This family is a different seam from
             // `Incremental.*` (it reuses a whole prior RESULT against a coarse `Change`, where that
             // one propagates a row delta), so it makes no claim about the group-table tail; the
             // shape is here because the tail admission makes such pipelines common, and every
             // pipeline this family draws has to keep answering as a full evaluation would.
             | 4 ->
-                [ GroupBy([ "a" ], [ { Name = "s"; Fn = Sum; Of = "b" }; { Name = "n"; Fn = Count; Of = "c" } ])
+                [ GroupBy(
+                      [ "a" ],
+                      [ { Name = "s"
+                          Fn = Sum
+                          Of = "b"
+                          Weight = None }
+                        { Name = "n"
+                          Fn = Count
+                          Of = "c"
+                          Weight = None } ]
+                  )
                   Filter(Binary(Gt, Col "n", Lit(Int 0))) ]
             | 5 -> [ Transform.sortBy [ "b", Asc ]; Project [ "a", "a" ] ] // drops b, c
             // Phase 277 — exact decimal arithmetic and an exact decimal sum through the seam.
             | 6 -> [ Derive("e", Binary(Mul, Col "d", Lit(Cell.decimal "1.5" |> Option.defaultValue Null))) ]
-            | _ -> [ GroupBy([ "a" ], [ { Name = "s"; Fn = Sum; Of = "d" } ]) ]
+            | _ ->
+                [ GroupBy(
+                      [ "a" ],
+                      [ { Name = "s"
+                          Fn = Sum
+                          Of = "d"
+                          Weight = None } ]
+                  ) ]
 
         for i in 0 .. iterations - 1 do
             let nRows, r1 = ConfRng.intBelow 4 rng
@@ -1224,10 +1285,22 @@ module DataFrameConformance =
               Project [ "a", "a"; "g", "grp" ]
               GroupBy(
                   [ "g" ],
-                  [ { Name = "s"; Fn = Sum; Of = "a" }
-                    { Name = "n"; Fn = Count; Of = "b" }
-                    { Name = "m"; Fn = Mean; Of = "a" }
-                    { Name = "lo"; Fn = Min; Of = "b" } ]
+                  [ { Name = "s"
+                      Fn = Sum
+                      Of = "a"
+                      Weight = None }
+                    { Name = "n"
+                      Fn = Count
+                      Of = "b"
+                      Weight = None }
+                    { Name = "m"
+                      Fn = Mean
+                      Of = "a"
+                      Weight = None }
+                    { Name = "lo"
+                      Fn = Min
+                      Of = "b"
+                      Weight = None } ]
               )
               Unpivot([ "g" ], [ "a"; "b" ])
               Pivot
@@ -1246,7 +1319,17 @@ module DataFrameConformance =
               Except(Embedded peerTable)
               // Phase 321 — the decimal column through a derive, an aggregate and a window.
               Derive("cost", Binary(Mul, Col "m", Lit(dec "1.5")))
-              GroupBy([ "g" ], [ { Name = "total"; Fn = Sum; Of = "m" }; { Name = "top"; Fn = Max; Of = "m" } ])
+              GroupBy(
+                  [ "g" ],
+                  [ { Name = "total"
+                      Fn = Sum
+                      Of = "m"
+                      Weight = None }
+                    { Name = "top"
+                      Fn = Max
+                      Of = "m"
+                      Weight = None } ]
+              )
               Window(win [ "g" ] [ "m", Asc ] CumulSum "m" "runm") ]
 
         let readsDecimal (step: Transform) : bool =
@@ -1962,7 +2045,15 @@ module DataFrameConformance =
             | 1 -> [ totalPred; sortF; Transform.limit n 1 ]
             // pruning: columns dead ahead of a project / a groupBy
             | 2 -> [ strDerive; totalPred; Project [ "i", "i"; "u", "u" ] ]
-            | 3 -> [ totalPred2; GroupBy([ "b" ], [ { Name = "n"; Fn = Count; Of = "i" } ]) ]
+            | 3 ->
+                [ totalPred2
+                  GroupBy(
+                      [ "b" ],
+                      [ { Name = "n"
+                          Fn = Count
+                          Of = "i"
+                          Weight = None } ]
+                  ) ]
             // reorder ahead of a sort, admitted and declined
             | 4 -> [ sortI; totalPred; Transform.limit n 0 ]
             | 5 -> [ sortF; partialPred ]
@@ -1978,7 +2069,13 @@ module DataFrameConformance =
             | 12 -> [ decDerive; totalPred; Project [ "t", "t"; "i", "i" ] ]
             | 13 -> [ decPred; decDiv ]
             | 14 ->
-                [ GroupBy([ "b" ], [ { Name = "s"; Fn = Sum; Of = "m" } ])
+                [ GroupBy(
+                      [ "b" ],
+                      [ { Name = "s"
+                          Fn = Sum
+                          Of = "m"
+                          Weight = None } ]
+                  )
                   Transform.sortBy [ "s", Asc ] ]
             // the rounding nodes at a literal scale, which the verdict admits: a quotient by an int
             // column that carries zeros and nulls, and a decimal brought to one place
@@ -2326,10 +2423,12 @@ module SchemaWalkReadsConformance =
         let aggs () : Agg list =
             [ { Name = "s"
                 Fn = Sum
-                Of = pick numeric }
+                Of = pick numeric
+                Weight = None }
               { Name = "n"
                 Fn = Count
-                Of = pick all } ]
+                Of = pick all
+                Weight = None } ]
 
         // Every window function, as the unfold of an exhaustive match with no catch-all: a function
         // `WindowFn` gains is a compile error here until it is drawn, and the guard below then reports

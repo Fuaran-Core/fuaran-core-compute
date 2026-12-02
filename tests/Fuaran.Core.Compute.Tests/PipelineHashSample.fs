@@ -26,7 +26,11 @@ module PipelineHashSample =
         | Ok u -> u
         | Error e -> failwithf "the sample's unit %s does not parse: %A" text e
 
-    let private agg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+    let private agg name fn ofCol : Agg =
+        { Name = name
+          Fn = fn
+          Of = ofCol
+          Weight = None }
 
     let private amountOver = Binary(Gt, Col "amount", Lit(Int 100))
 

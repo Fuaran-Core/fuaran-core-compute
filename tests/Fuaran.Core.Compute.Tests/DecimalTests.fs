@@ -167,10 +167,12 @@ let tests =
                         [ "order" ],
                         [ { Name = "sum"
                             Fn = Sum
-                            Of = "amount" }
+                            Of = "amount"
+                            Weight = None }
                           { Name = "approxSum"
                             Fn = Sum
-                            Of = "approx" } ]
+                            Of = "approx"
+                            Weight = None } ]
                     )
                     Join(Embedded header, [ "order", "id" ], Inner)
                     Derive("exact", Binary(Eq, Col "sum", Col "total"))

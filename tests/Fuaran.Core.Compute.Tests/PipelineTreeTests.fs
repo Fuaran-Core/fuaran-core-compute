@@ -66,7 +66,12 @@ let private table (rows: int) : Table =
 /// evaluator would run.
 let private absentReads: (string * Transform) list =
     let nope = Col "nope"
-    let agg = { Name = "a"; Fn = Sum; Of = "nope" }
+
+    let agg =
+        { Name = "a"
+          Fn = Sum
+          Of = "nope"
+          Weight = None }
 
     let window fn ofCol partition =
         Window

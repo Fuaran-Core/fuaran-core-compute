@@ -54,7 +54,7 @@ it has a canonical wire form, so a pipeline can be stored, diffed, sent and eval
 | `Filter of ColExpr` | keep the rows the predicate holds for (a `Having` is a `Filter` after a `GroupBy`) |
 | `Project of (string * string) list` | select and rename columns |
 | `Derive of string * ColExpr` | add or replace a column computed per row |
-| `GroupBy of string list * Agg list` | group and aggregate (`sum`, `mean`, `min`, `max`, `count`, `median`, `stdDev`, `first`, `last`, `countDistinct`) |
+| `GroupBy of string list * Agg list` | group and aggregate (`sum`, `mean`, `min`, `max`, `count`, `median`, `stdDev`, `first`, `last`, `countDistinct`; and, over a weight column an `Agg` names, `weightedSum`, `weightedMean`, `weightedVariance`, `effectiveN`) |
 | `Join of DataSource * keys * JoinKind` | `Inner`, `Left`, `Right`, `Outer`, `Semi`, `Anti` |
 | `Window of WindowSpec` | `RowNumber`, `DenseRank`, `CompetitionRank`, `NTile`, `Lag`, `Lead`, `CumulSum`, `CumulMax`, `CumulMin`, `RollingMean`, `RollingSum`; `Rank` (deprecated: the same computation as `DenseRank`, D24) |
 | `Pivot` / `Unpivot` | reshape wide ↔ long |

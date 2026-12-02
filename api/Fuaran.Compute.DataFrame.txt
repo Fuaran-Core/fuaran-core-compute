@@ -4,7 +4,7 @@
 # and stage the baselines you meant to move BY NAME — the switch rewrites them all.
 # One ordinal-sorted line per externally-visible type, member, record field and union case.
 # See STABILITY.md "Public-surface baselines" for what each move class means.
-ctor Fuaran.Compute.Agg..ctor(System.String, Fuaran.Core.AggFn, System.String)
+ctor Fuaran.Compute.Agg..ctor(System.String, Fuaran.Core.AggFn, System.String, Microsoft.FSharp.Core.FSharpOption`1<System.String>)
 ctor Fuaran.Compute.BootstrapSpec..ctor(Microsoft.FSharp.Collections.FSharpList`1<System.String>, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Fuaran.Compute.Slot`1<System.Int32>, Fuaran.Compute.Slot`1<System.Int64>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Agg>, Microsoft.FSharp.Core.FSharpOption`1<System.Double>, Fuaran.Compute.BootstrapOutput)
 ctor Fuaran.Compute.ColumnKnowledge..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ColumnType>, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.String>, Fuaran.Compute.Exactness)
 ctor Fuaran.Compute.FitControl..ctor(Fuaran.Compute.Slot`1<System.Int32>, Fuaran.Compute.Slot`1<System.Double>)
@@ -260,6 +260,7 @@ field Fuaran.Compute.WindowFn+Tags.RollingSum : System.Int32 (literal)
 field Fuaran.Compute.WindowFn+Tags.RowNumber : System.Int32 (literal)
 field Fuaran.Compute.WorkerPool.PoolRows : System.Int32 (literal)
 interface-marker Fuaran.Compute.MorselWorker
+method Fuaran.Compute.AggModule.reads(Fuaran.Compute.Agg) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 method Fuaran.Compute.BootstrapSpecModule.create(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Agg>, System.Int32, System.Int64) : Fuaran.Compute.BootstrapSpec
 method Fuaran.Compute.BootstrapSpecModule.slotParams(Fuaran.Compute.BootstrapSpec) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 method Fuaran.Compute.BootstrapSpecModule.substituteSlots(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Cell>, Fuaran.Compute.BootstrapSpec) : Fuaran.Compute.BootstrapSpec
@@ -277,8 +278,10 @@ method Fuaran.Compute.ColumnKnowledgeModule.toFieldAs(Fuaran.Core.ColumnType, Fu
 method Fuaran.Compute.ColumnKnowledgeModule.withExactness(Fuaran.Compute.Exactness, Fuaran.Compute.ColumnKnowledge) : Fuaran.Compute.ColumnKnowledge
 method Fuaran.Compute.ColumnKnowledgeModule.withUnit(Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>, Fuaran.Compute.ColumnKnowledge) : Fuaran.Compute.ColumnKnowledge
 method Fuaran.Compute.DataFrame.aggregateCells(Fuaran.Core.AggFn, Fuaran.Core.ColumnType, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Cell>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Cell, Fuaran.Compute.EvalError>
+method Fuaran.Compute.DataFrame.aggregateCellsWeighted(Fuaran.Core.AggFn, System.String, Fuaran.Core.ColumnType, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Cell>, System.String, Fuaran.Core.ColumnType, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Core.Cell>) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Core.Cell, Fuaran.Compute.EvalError>
 method Fuaran.Compute.DataFrame.aggregateType(Fuaran.Core.AggFn, Fuaran.Core.ColumnType) : Fuaran.Core.ColumnType
-method Fuaran.Compute.DataFrame.aggregateUnit(Fuaran.Core.AggFn, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>
+method Fuaran.Compute.DataFrame.aggregateUnit(Fuaran.Core.AggFn, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>
+method Fuaran.Compute.DataFrame.aggregateWeightRefusal(Fuaran.Compute.Agg) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Compute.EvalError>
 method Fuaran.Compute.DataFrame.cellString(Fuaran.Core.Cell) : System.String
 method Fuaran.Compute.DataFrame.cellToken(Fuaran.Core.Cell) : System.String
 method Fuaran.Compute.DataFrame.errorString(Fuaran.Compute.EvalError) : System.String
@@ -493,6 +496,7 @@ property Fuaran.Compute.Syntax.litNull : Fuaran.Compute.ColExpr { get }
 record-field Fuaran.Compute.Agg.Fn #1 : Fuaran.Core.AggFn
 record-field Fuaran.Compute.Agg.Name #0 : System.String
 record-field Fuaran.Compute.Agg.Of #2 : System.String
+record-field Fuaran.Compute.Agg.Weight #3 : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 record-field Fuaran.Compute.BootstrapSpec.Aggregates #4 : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Agg>
 record-field Fuaran.Compute.BootstrapSpec.Cluster #1 : Microsoft.FSharp.Core.FSharpOption`1<System.String>
 record-field Fuaran.Compute.BootstrapSpec.GroupBy #0 : Microsoft.FSharp.Collections.FSharpList`1<System.String>
@@ -579,6 +583,7 @@ record-field Fuaran.Compute.WindowSpec.Of #3 : System.String
 record-field Fuaran.Compute.WindowSpec.OrderBy #1 : Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, Fuaran.Compute.SortDir>>
 record-field Fuaran.Compute.WindowSpec.PartitionBy #0 : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 type Fuaran.Compute.Agg (record)
+type Fuaran.Compute.AggModule (module)
 type Fuaran.Compute.BinOp (union)
 type Fuaran.Compute.BinOp+Tags (type)
 type Fuaran.Compute.BootstrapOutput (union)

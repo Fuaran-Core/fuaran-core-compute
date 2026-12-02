@@ -457,8 +457,24 @@ type ColExpr =
     /// `InterpolateParam`'s document with the bound cells, each in a `lit` expression's `cell` form.
     | InterpolateBound of ColExpr * name: string * value: Cell list * kind: InterpKind * outside: InterpOutside
 
-/// One aggregate in a `GroupBy` / `Pivot`: an output `Name`, the aggregate `Fn`, over column `Of`.
-type Agg = { Name: string; Fn: AggFn; Of: string }
+/// One aggregate in a `GroupBy` / `Pivot`: an output `Name`, the aggregate `Fn`, over column `Of`;
+/// for the four weighted aggregates (`Column.isWeighted`: `WeightedSum`, `WeightedMean`,
+/// `WeightedVariance`, `EffectiveN`; Phase 617, `docs/decisions/D0617.1.md`), the `Weight` column
+/// read beside it, which every other aggregate leaves `None`. A weighted `Fn` without a `Weight`, or
+/// a `Weight` on any other `Fn`, is refused before a row is read (`EvalError.AggError`).
+///
+/// Wire: `{"name":…,"fn":…,"of":…}`, with `"weight":"<column>"` only when `Weight` is `Some` (D57's
+/// rule: no existing pipeline's bytes move).
+type Agg =
+    { Name: string
+      Fn: AggFn
+      Of: string
+      Weight: string option }
+
+/// What an `Agg` reads (Phase 617).
+module Agg =
+    /// The columns an aggregate reads, in order: its source `Of`, then its `Weight` where it has one.
+    let reads (a: Agg) : string list = a.Of :: Option.toList a.Weight
 
 /// A window step's specification (spec §2 — `Window`).
 type WindowSpec =

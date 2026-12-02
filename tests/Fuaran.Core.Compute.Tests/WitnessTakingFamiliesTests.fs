@@ -25,7 +25,13 @@ let incrementalPipelines: Transform list list =
     [ [ Filter(Binary(Gt, Col "a", Lit(Int 2))) ]
       [ Derive("d", Binary(Add, Col "a", Lit(Int 1))) ]
       [ Project [ "a", "a" ] ]
-      [ GroupBy([ "a" ], [ { Name = "s"; Fn = Sum; Of = "b" } ]) ] ]
+      [ GroupBy(
+            [ "a" ],
+            [ { Name = "s"
+                Fn = Sum
+                Of = "b"
+                Weight = None } ]
+        ) ] ]
 
 let private failing (rs: LawResult list) =
     rs |> List.filter (fun r -> not r.Passed) |> List.map (fun r -> r.Law)

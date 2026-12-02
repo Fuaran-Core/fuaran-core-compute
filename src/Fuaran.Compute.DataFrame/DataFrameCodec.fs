@@ -52,6 +52,10 @@ module DataFrameCodec =
         | "first" -> Some First
         | "last" -> Some Last
         | "countDistinct" -> Some CountDistinct
+        | "weightedSum" -> Some WeightedSum
+        | "weightedMean" -> Some WeightedMean
+        | "weightedVariance" -> Some WeightedVariance
+        | "effectiveN" -> Some EffectiveN
         // Phase 92 alias — the SQL prior; canonical encode stays "mean".
         | "avg" -> Some Mean
         | _ -> None
@@ -872,8 +876,13 @@ module DataFrameCodec =
     let private sortKeyOf el : Result<Slot<string> * SortDir, ColumnError> =
         keyOfWith (slotOf strOf "sort key column") el
 
+    /// Phase 617 — `weight` is written only where an aggregate has one, so every pipeline written
+    /// before it encodes to the same bytes (D57).
     let private aggJson (a: Agg) =
-        JObj [ "name", JStr a.Name; "fn", JStr(aggFnTag a.Fn); "of", JStr a.Of ]
+        JObj(
+            [ "name", JStr a.Name; "fn", JStr(aggFnTag a.Fn); "of", JStr a.Of ]
+            @ (a.Weight |> Option.map (fun w -> "weight", JStr w) |> Option.toList)
+        )
 
     let private aggOf el =
         // Phase 92 — the aggregate-entry aliases: `as` for `name`, `op` for `fn`, `column` for `of`.
@@ -897,13 +906,27 @@ module DataFrameCodec =
                               "stddev"
                               "first"
                               "last"
-                              "countDistinct" ]
+                              "countDistinct"
+                              "weightedSum"
+                              "weightedMean"
+                              "weightedVariance"
+                              "effectiveN" ]
                         )
                     )
                 | Some fn ->
                     fieldAliased "of" "column" el
                     |> Result.bind strOf
-                    |> Result.map (fun ofc -> { Name = name; Fn = fn; Of = ofc })))
+                    |> Result.bind (fun ofc ->
+                        // Phase 617 — the weight column, where the entry names one; whether `fn`
+                        // reads one is the step's check, so a decoded entry re-encodes as written.
+                        match tryField "weight" el with
+                        | None -> Ok None
+                        | Some w -> strOf w |> Result.map Some
+                        |> Result.map (fun weight ->
+                            { Name = name
+                              Fn = fn
+                              Of = ofc
+                              Weight = weight }))))
 
     // ---- Transform ----
 

@@ -72,7 +72,13 @@ let private editSome (d: int) (t: Table) : Table =
 
 let private pipeline: Transform list =
     [ Filter(Binary(Ge, Col "a", Lit(Int -10)))
-      GroupBy([ "grp" ], [ { Name = "n"; Fn = Count; Of = "a" } ]) ]
+      GroupBy(
+          [ "grp" ],
+          [ { Name = "n"
+              Fn = Count
+              Of = "a"
+              Weight = None } ]
+      ) ]
 
 // ---------------------------------------------------------------------------
 //  The two models of the refresh's per-row bookkeeping, each COUNTING the keyed
@@ -350,7 +356,13 @@ let refreshCostTests =
                     "a maintained GroupBy aggregating the window's column",
                     [ Filter(Binary(Ge, Col "a", Lit(Int -10)))
                       Window win
-                      GroupBy([ "grp" ], [ { Name = "s"; Fn = Sum; Of = "run" } ]) ] ]
+                      GroupBy(
+                          [ "grp" ],
+                          [ { Name = "s"
+                              Fn = Sum
+                              Of = "run"
+                              Weight = None } ]
+                      ) ] ]
 
               for label, p in cases do
                   // The pipeline is ADMITTED — that is what makes this a live case rather than a

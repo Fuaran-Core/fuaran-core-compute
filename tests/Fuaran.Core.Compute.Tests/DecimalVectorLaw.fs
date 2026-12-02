@@ -156,7 +156,11 @@ let generate (seed: int) : Case =
 
 /// The pipelines the law runs over decimal column `c`, by name.
 let pipelines (case: Case) (c: string) : (string * Transform list) list =
-    let agg (name: string) (fn: AggFn) = { Name = name; Fn = fn; Of = c }
+    let agg (name: string) (fn: AggFn) =
+        { Name = name
+          Fn = fn
+          Of = c
+          Weight = None }
 
     [ for k in case.DecimalConstants do
           yield "filter " + c + " > " + k, [ Filter(Binary(Gt, Col c, Lit(Decimal k))) ]
@@ -185,7 +189,13 @@ let pipelines (case: Case) (c: string) : (string * Transform list) list =
       yield "join", [ Join(Embedded case.Right, [ c, "rk" ], Inner) ]
       yield
           "group by the decimal",
-          [ GroupBy([ c ], [ { Name = "n"; Fn = Count; Of = "id" } ])
+          [ GroupBy(
+                [ c ],
+                [ { Name = "n"
+                    Fn = Count
+                    Of = "id"
+                    Weight = None } ]
+            )
             Project [ c, "key"; "n", "n" ] ]
       yield
           "derive and sort",

@@ -87,7 +87,15 @@ let private everyVerb: Transform list =
       Fit fit
       Predict(PredictSpec.ofTraining fit (Ref "r"))
       KMeans(KMeansSpec.create [ "f", Col "a" ] 2 1L)
-      Bootstrap(BootstrapSpec.create [ { Name = "s"; Fn = Sum; Of = "a" } ] 2 1L) ]
+      Bootstrap(
+          BootstrapSpec.create
+              [ { Name = "s"
+                  Fn = Sum
+                  Of = "a"
+                  Weight = None } ]
+              2
+              1L
+      ) ]
 
 [<Tests>]
 let schemaWalkReadsTests =
@@ -269,7 +277,15 @@ let schemaWalkReadsTests =
               Expect.equal (SchemaWalk.readsOf (Filter(IsNull(Col "a")))) [ "a" ] "filter"
 
               Expect.equal
-                  (SchemaWalk.readsOf (GroupBy([ "g"; "a" ], [ { Name = "n"; Fn = Count; Of = "a" } ])))
+                  (SchemaWalk.readsOf (
+                      GroupBy(
+                          [ "g"; "a" ],
+                          [ { Name = "n"
+                              Fn = Count
+                              Of = "a"
+                              Weight = None } ]
+                      )
+                  ))
                   [ "g"; "a" ]
                   "distinct"
 

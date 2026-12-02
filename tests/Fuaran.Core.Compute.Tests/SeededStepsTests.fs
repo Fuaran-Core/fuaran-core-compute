@@ -83,8 +83,18 @@ let private plane: Table =
 let private features = [ "x", Col "x"; "y", Col "y" ]
 let private kmeans = KMeansSpec.create features 4 20261111L
 
-let private sumN: Agg = { Name = "total"; Fn = Sum; Of = "n" }
-let private meanX: Agg = { Name = "mean_x"; Fn = Mean; Of = "x" }
+let private sumN: Agg =
+    { Name = "total"
+      Fn = Sum
+      Of = "n"
+      Weight = None }
+
+let private meanX: Agg =
+    { Name = "mean_x"
+      Fn = Mean
+      Of = "x"
+      Weight = None }
+
 let private bootstrap = BootstrapSpec.create [ sumN; meanX ] 25 7L
 
 /// The rows a group's replicate draws, re-derived from the generator: `count` answers of `below`.
@@ -517,7 +527,12 @@ let tests =
                           [ Bootstrap
                                 { bootstrap with
                                     Cluster = Some "truth"
-                                    Aggregates = [ sumN; { Name = "rows"; Fn = Count; Of = "n" } ] } ]
+                                    Aggregates =
+                                        [ sumN
+                                          { Name = "rows"
+                                            Fn = Count
+                                            Of = "n"
+                                            Weight = None } ] } ]
                           plane
                   )
 
@@ -595,10 +610,12 @@ let tests =
                                 [ "half" ],
                                 [ { Name = "se_total"
                                     Fn = StdDev
-                                    Of = "total" }
+                                    Of = "total"
+                                    Weight = None }
                                   { Name = "se_mean_x"
                                     Fn = StdDev
-                                    Of = "mean_x" } ]
+                                    Of = "mean_x"
+                                    Weight = None } ]
                             ) ]
                           replicates
                   )
@@ -678,20 +695,44 @@ let tests =
 
               run
                   [ Bootstrap
-                        { BootstrapSpec.create [ { Name = "s"; Fn = Sum; Of = "v" } ] 3 1L with
+                        { BootstrapSpec.create
+                              [ { Name = "s"
+                                  Fn = Sum
+                                  Of = "v"
+                                  Weight = None } ]
+                              3
+                              1L with
                             Cluster = Some "unit" } ]
                   holed
               |> refusedWith "bootstrap: row 1: the cluster column 'unit' is null"
 
               // An aggregate the group cannot evaluate: a sum over strings.
-              match run [ Bootstrap(BootstrapSpec.create [ { Name = "s"; Fn = Sum; Of = "label" } ] 3 1L) ] plane with
+              match
+                  run
+                      [ Bootstrap(
+                            BootstrapSpec.create
+                                [ { Name = "s"
+                                    Fn = Sum
+                                    Of = "label"
+                                    Weight = None } ]
+                                3
+                                1L
+                        ) ]
+                      plane
+              with
               | Error(AggError detail) -> Expect.stringContains detail "sum" "the aggregate is named"
               | other -> failtestf "a sum over strings is refused, got %A" other
 
               // And one a summary cannot state: every replicate's mean of an all-null column is null.
               run
                   [ Bootstrap
-                        { BootstrapSpec.create [ { Name = "m"; Fn = Mean; Of = "w" } ] 3 1L with
+                        { BootstrapSpec.create
+                              [ { Name = "m"
+                                  Fn = Mean
+                                  Of = "w"
+                                  Weight = None } ]
+                              3
+                              1L with
                             Output = BootstrapOutput.Summary } ]
                   holed
               |> refusedWith "bootstrap: group 1, replicate 1: the aggregate 'm' is null"
@@ -723,7 +764,8 @@ let tests =
                             Aggregates =
                                 [ { Name = "first"
                                     Fn = First
-                                    Of = "label" } ]
+                                    Of = "label"
+                                    Weight = None } ]
                             Output = BootstrapOutput.Summary } ]
                   plane
               |> refusedWith "bootstrap: the aggregate 'first' is a string column"

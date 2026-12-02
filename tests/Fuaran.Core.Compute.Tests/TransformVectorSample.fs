@@ -340,6 +340,22 @@ module TransformVectorSample =
           "bootstrap-aggregate-refused"
           "bootstrap-level-refused" ]
 
+    /// The weighted shapes (Phase 617, `docs/decisions/D0617.1.md`), over the weighted table: the four
+    /// weighted aggregates per group under weights of one, equal weights, weights spanning `1e-6` to
+    /// `1e6` and design weights over a base carrying a null value and a null weight; an int and a
+    /// decimal source read as floats; a bootstrap of a weighted mean; and the refusals by name.
+    let private weightedShapeNames =
+        [ "weighted-ones"
+          "weighted-equal"
+          "weighted-span"
+          "weighted-design"
+          "weighted-int-decimal"
+          "weighted-bootstrap-replicates"
+          "weighted-negative-weight-refused"
+          "weighted-weight-missing-refused"
+          "weighted-weight-unread-refused"
+          "weighted-pivot-refused" ]
+
     /// Every shape after the base draws, in the order the iterations take them.
     let private drawnShapeNames =
         decimalShapeNames
@@ -356,6 +372,7 @@ module TransformVectorSample =
         @ fitFamilyShapeNames
         @ glmShapeNames
         @ seededShapeNames
+        @ weightedShapeNames
 
     /// Every shape a vector is rendered for, in the order the iterations take them.
     let shapeNames = baseShapeNames @ drawnShapeNames
@@ -370,7 +387,11 @@ module TransformVectorSample =
         else
             List.item (i - baseIterations) drawnShapeNames
 
-    let private agg name fn ofCol : Agg = { Name = name; Fn = fn; Of = ofCol }
+    let private agg name fn ofCol : Agg =
+        { Name = name
+          Fn = fn
+          Of = ofCol
+          Weight = None }
 
     /// A decimal cell from a count of hundredths, through the canonicalising constructor.
     let cents (c: int) : Cell =
@@ -1452,6 +1473,89 @@ module TransformVectorSample =
             "
 "
 
+    /// The weighted table (Phase 617): twelve rows in two groups (`g`, alternating); a float source
+    /// `x` in kilograms and a design base `xd` carrying one null; an int `n` and a decimal `m`; and the
+    /// weightings — `one`, `equal` (2.5), `span` (`1e-6` to `1e6`), `design` (carrying one null) and
+    /// `neg` (one negative weight).
+    let weightedTable: Table =
+        let rows = 12
+        let xs = [| 0.1; 0.2; 0.3; 1.7; -2.9; 4.4 |]
+        let spans = [| 1e-6; 1e6; 0.001; 1000.0; 3.0; 1e-3 |]
+        let design = [| 1.25; 0.8; 0.0; 2.4; 0.55; 1.9 |]
+        let at (a: float[]) i = a[(i / 2 + i % 2 * 3) % 6]
+
+        { Schema =
+            [ Field.create "g" StringType
+              Field.create "x" FloatType |> Field.withUnit (unitOf "kg")
+              Field.create "xd" FloatType
+              Field.create "n" IntType
+              Field.create "m" DecimalType
+              Field.create "one" FloatType
+              Field.create "equal" FloatType
+              Field.create "span" FloatType
+              Field.create "design" FloatType
+              Field.create "neg" FloatType ]
+          Columns =
+            [ KitColumn.create "g" StringType [ for i in 0 .. rows - 1 -> Str(if i % 2 = 0 then "a" else "b") ]
+              KitColumn.create "x" FloatType [ for i in 0 .. rows - 1 -> Float(at xs i) ]
+              KitColumn.create "xd" FloatType [ for i in 0 .. rows - 1 -> if i = 3 then Null else Float(at xs i) ]
+              KitColumn.create "n" IntType [ for i in 0 .. rows - 1 -> Int((i * 5) % 7 - 2) ]
+              KitColumn.create "m" DecimalType [ for i in 0 .. rows - 1 -> cents (1250 * (i % 3) + (53 * i) % 17 * 10) ]
+              KitColumn.create "one" FloatType [ for _ in 0 .. rows - 1 -> Float 1.0 ]
+              KitColumn.create "equal" FloatType [ for _ in 0 .. rows - 1 -> Float 2.5 ]
+              KitColumn.create "span" FloatType [ for i in 0 .. rows - 1 -> Float(at spans i) ]
+              KitColumn.create
+                  "design"
+                  FloatType
+                  [ for i in 0 .. rows - 1 -> if i = 6 then Null else Float(at design i + 0.05) ]
+              KitColumn.create "neg" FloatType [ for i in 0 .. rows - 1 -> Float(if i = 7 then -1.0 else 1.0) ] ] }
+
+    /// The weighted shapes (Phase 617) over `weightedTable`.
+    let private weightedPipelineOf (shape: string) : Transform list =
+        let weighted name fn ofCol weight : Agg =
+            { Name = name
+              Fn = fn
+              Of = ofCol
+              Weight = Some weight }
+
+        let four ofCol weight =
+            [ GroupBy(
+                  [ "g" ],
+                  [ weighted "wsum" WeightedSum ofCol weight
+                    weighted "wmean" WeightedMean ofCol weight
+                    weighted "wvar" WeightedVariance ofCol weight
+                    weighted "neff" EffectiveN ofCol weight ]
+              ) ]
+
+        match shape with
+        | "weighted-ones" -> four "x" "one"
+        | "weighted-equal" -> four "x" "equal"
+        | "weighted-span" -> four "x" "span"
+        | "weighted-design" -> four "xd" "design"
+        | "weighted-int-decimal" ->
+            [ GroupBy(
+                  [ "g" ],
+                  [ weighted "n_mean" WeightedMean "n" "design"
+                    weighted "m_mean" WeightedMean "m" "design"
+                    weighted "m_var" WeightedVariance "m" "span" ]
+              ) ]
+        | "weighted-bootstrap-replicates" ->
+            [ Bootstrap(BootstrapSpec.create [ weighted "wmean" WeightedMean "x" "design" ] 4 617L) ]
+        | "weighted-negative-weight-refused" -> four "x" "neg"
+        | "weighted-weight-missing-refused" -> [ GroupBy([ "g" ], [ agg "wsum" WeightedSum "x" ]) ]
+        | "weighted-weight-unread-refused" ->
+            [ GroupBy(
+                  [ "g" ],
+                  [ { agg "s" Sum "x" with
+                        Weight = Some "one" } ]
+              ) ]
+        | _ ->
+            [ Pivot
+                  { Index = [ "g" ]
+                    On = "g"
+                    Values = "x"
+                    Agg = WeightedMean } ]
+
     let private pipelineOf (k: int) : Transform list =
         match k with
         | 0 -> [ Filter(Binary(Gt, Col "v", Lit(Int 0))) ]
@@ -1526,6 +1630,8 @@ module TransformVectorSample =
                 (fitTable, fitPipelineOf shape), r2
             elif shape.StartsWith "kmeans-" || shape.StartsWith "bootstrap-" then
                 (seededTable, seededPipelineOf shape), r2
+            elif shape.StartsWith "weighted-" then
+                (weightedTable, weightedPipelineOf shape), r2
             else
                 (decimalTable rows offset, decimalPipelineOf shape rows offset), r2
 

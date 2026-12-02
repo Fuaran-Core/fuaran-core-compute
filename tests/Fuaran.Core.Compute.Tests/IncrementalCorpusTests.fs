@@ -195,7 +195,8 @@ let private aggOf (v: JVal) : Agg =
 
     { Name = str (mem "name" v)
       Fn = fn
-      Of = str (mem "of" v) }
+      Of = str (mem "of" v)
+      Weight = None }
 
 let private orderOf (v: JVal) : string * SortDir =
     let dir =
