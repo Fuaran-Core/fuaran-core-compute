@@ -251,6 +251,16 @@
     },
     {
       "members": [
+        "DataFrame.aggregateCellsWeighted",
+        "DataFrame.aggregateWeightRefusal",
+        "Agg.reads"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "The weighted aggregates (Phase 617, D617.1): the two-column reference aggregation an incremental evaluator recomputes a group with, the check of an aggregate's weight against its function, and the columns an aggregate reads. `Conformance.aggregateParityLaws` samples the four against Core's `Column.aggregateWeighted`; the weighted tests pin the refusals, the reads and the planner's projection.",
+      "standIn": "tests/Fuaran.Core.Compute.Tests/WeightedAggregateTests.fs"
+    },
+    {
+      "members": [
         "DataFrame.windowUnit",
         "DataFrame.unpivotUnit"
       ],

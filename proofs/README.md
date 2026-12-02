@@ -70,10 +70,11 @@ rewrites it); no count here is written by hand.
 | Package | Owner | Operations | Ladder | trivial | forward | obsolete | host-seam | measured-elsewhere |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | `Fuaran.Compute.ColumnOps` | `ColumnOps` | 17 | 5 | 1 | 0 | 0 | 0 | 11 |
+| `Fuaran.Compute.DataFrame` | `Agg` | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | `Fuaran.Compute.DataFrame` | `BootstrapSpec` | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
 | `Fuaran.Compute.DataFrame` | `ColExpr` | 5 | 0 | 0 | 0 | 0 | 0 | 5 |
 | `Fuaran.Compute.DataFrame` | `ColumnKnowledge` | 8 | 0 | 8 | 0 | 0 | 0 | 0 |
-| `Fuaran.Compute.DataFrame` | `DataFrame` | 42 | 11 | 2 | 7 | 0 | 0 | 22 |
+| `Fuaran.Compute.DataFrame` | `DataFrame` | 44 | 11 | 2 | 7 | 0 | 0 | 24 |
 | `Fuaran.Compute.DataFrame` | `DataFrameCodec` | 7 | 0 | 0 | 0 | 0 | 0 | 7 |
 | `Fuaran.Compute.DataFrame` | `Delta` | 21 | 0 | 0 | 0 | 0 | 0 | 21 |
 | `Fuaran.Compute.DataFrame` | `DeltaCodec` | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
@@ -94,7 +95,7 @@ rewrites it); no count here is written by hand.
 | `Fuaran.Compute.DataFrame` | `Syntax` | 33 | 0 | 33 | 0 | 0 | 0 | 0 |
 | `Fuaran.Compute.DataFrame` | `Transform` | 29 | 14 | 0 | 0 | 0 | 0 | 15 |
 | `Fuaran.Compute.DataFrame` | `WorkerPool` | 5 | 0 | 0 | 0 | 0 | 2 | 3 |
-| **Total** |  | 260 | 35 | 49 | 8 | 0 | 5 | 163 |
+| **Total** |  | 263 | 35 | 49 | 8 | 0 | 5 | 166 |
 <!-- operation-coverage:end -->
 
 ## Adopted from the kit's release asset
