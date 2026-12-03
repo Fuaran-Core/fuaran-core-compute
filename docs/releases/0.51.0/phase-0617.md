@@ -10,7 +10,8 @@ or hash move. `DataFrame.aggregateUnit` takes the weight's unit as a third argum
 and `DataFrame.aggregateWeightRefusal` are new.
 
 **The class.** A closed union gaining cases and a record gaining a field are breaking. `0.50.1` is tagged, so this
-change advanced the slot to `0.51.0`. `Fuaran.Core.*` is raised to `0.47.0`, which carries the four cases.
+change advanced the slot to `0.51.0`. `Fuaran.Core.*` is raised to `0.47.1`, which carries the four cases (Core's
+`v0.47.0` was tagged and never published; `0.47.1` publishes its content).
 
 **The vectors.** `conformance/laws/transform-laws.json` gains the weighted rows (weights of one, equal weights, a
 `1e-6`–`1e6` span and a design-weight base) and the kit version `0.51.0`; no existing row moves.
