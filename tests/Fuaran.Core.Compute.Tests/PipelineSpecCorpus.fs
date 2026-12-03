@@ -221,18 +221,30 @@ let private nameOf (union: string) (case: string) : string =
     | "slot" -> union.Substring(5, union.Length - 6).ToLowerInvariant() + "-" + kebab case
     | _ -> kebab case
 
+/// The four aggregate functions that read a weight column (Phase 617, D617.1).
+let private weightedAggregates =
+    set [ "weightedSum"; "weightedMean"; "weightedVariance"; "effectiveN" ]
+
 /// The reflective builder writes the shortest value of each type — `"s"` for every string — which is
 /// the right exemplar for a byte baseline and not always a value a reader accepts. Realising swaps in
 /// the smallest value that IS one, where the member's meaning needs it: a unit text, a date, an
-/// instant, a decimal.
+/// instant, a decimal. An aggregate keeps its `weight` only where its function reads one (Phase 617):
+/// the builder fills every option, and a weight beside `sum` is a document the step refuses, which
+/// would also move every unweighted aggregate's vector for a member it does not carry.
 let rec private realise (v: JVal) : JVal =
     match v with
     | JObj fields ->
         let tag =
             fields |> List.tryPick (fun (k, x) -> if k = "$type" then Some x else None)
 
+        let unweighted =
+            match fields |> List.tryPick (fun (k, x) -> if k = "fn" then Some x else None) with
+            | Some(JStr fn) -> not (weightedAggregates.Contains fn)
+            | _ -> false
+
         JObj(
             fields
+            |> List.filter (fun (k, _) -> not (unweighted && k = "weight"))
             |> List.map (fun (k, x) ->
                 match k, x, tag with
                 | "unit", JStr "ss", _ -> k, JStr "m"
