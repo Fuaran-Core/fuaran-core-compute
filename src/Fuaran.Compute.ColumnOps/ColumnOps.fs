@@ -354,6 +354,16 @@ module ColumnOps =
 
     let private kindOf el = field "$type" el |> Result.bind strOf
 
+    /// Phase 780: the first member of an object that `declared` does not name is refused as
+    /// `unknown member: <name> in <where>`, never read past. A non-object is left to `field` to refuse.
+    let private closed (where: string) (declared: string list) (el: JVal) : Result<unit, string> =
+        match el with
+        | JObj fields ->
+            match fields |> List.tryFind (fun (n, _) -> not (List.contains n declared)) with
+            | Some(n, _) -> Error("unknown member: " + n + " in " + where)
+            | None -> Ok()
+        | _ -> Ok()
+
     let private mapM (f: 'a -> Result<'b, string>) (xs: 'a list) : Result<'b list, string> =
         let rec go acc =
             function
@@ -364,6 +374,9 @@ module ColumnOps =
 
     let private cellOfJson (el: JVal) : Result<Cell, string> =
         kindOf el
+        |> Result.bind (fun k ->
+            closed ("a " + k + " cell") (if k = "Null" then [ "$type" ] else [ "$type"; "v" ]) el
+            |> Result.map (fun () -> k))
         |> Result.bind (fun k ->
             let v () = field "v" el
 
@@ -404,7 +417,8 @@ module ColumnOps =
               "cells", JArr(Column.toCells c |> List.map cellToJson) ]
 
     let private columnOfJson (el: JVal) : Result<Column, string> =
-        field "name" el
+        closed "a column" [ "name"; "type"; "cells" ] el
+        |> Result.bind (fun () -> field "name" el)
         |> Result.bind strOf
         |> Result.bind (fun name ->
             field "type" el
@@ -427,7 +441,8 @@ module ColumnOps =
         arrOf el
         |> Result.bind (
             mapM (fun cellEl ->
-                field "col" cellEl
+                closed "a row entry" [ "col"; "value" ] cellEl
+                |> Result.bind (fun () -> field "col" cellEl)
                 |> Result.bind strOf
                 |> Result.bind (fun n -> field "value" cellEl |> Result.bind cellOfJson |> Result.map (fun v -> n, v)))
         )
@@ -449,8 +464,26 @@ module ColumnOps =
     let encode (op: ColumnOp) : string =
         Canonical.write Rendering.CrossHost (encodeJson op)
 
+    /// The members each op kind declares, `$type` included; a kind not listed is refused by name below.
+    let private opMembers (kind: string) : string list =
+        match kind with
+        | "setCell" -> [ "$type"; "col"; "row"; "value" ]
+        | "setColumn" -> [ "$type"; "column" ]
+        | "insertColumn" -> [ "$type"; "index"; "column" ]
+        | "removeColumn" -> [ "$type"; "name" ]
+        | "appendRows" -> [ "$type"; "rows" ]
+        | "applyTransform" -> [ "$type"; "pipeline" ]
+        | _ -> []
+
+    /// Decode a `ColumnOp` from a `JVal`. A member the op, a column, a row entry or a cell does not
+    /// declare is refused as `unknown member: <name> in <where>` (Phase 780); a pipeline step is the
+    /// dataframe codec's to read, under its own rule.
     let decodeJson (el: JVal) : Result<ColumnOp, string> =
         kindOf el
+        |> Result.bind (fun k ->
+            match opMembers k with
+            | [] -> Ok k
+            | declared -> closed ("a " + k + " op") declared el |> Result.map (fun () -> k))
         |> Result.bind (fun k ->
             match k with
             | "setCell" ->

@@ -470,3 +470,47 @@ let preparedTests =
                       (Ok(DataFrame.toTable after))
                       (ColumnOps.apply (List.item i ops) (DataFrame.toTable before))
                       (sprintf "version %d is apply over version %d" (i + 1) i)) ]
+
+// Phase 780 — a member the op wire does not define is refused, at every position this codec owns: the op object,
+// a column, a row's cell entry and a cell. A pipeline step is the dataframe codec's and keeps its rule.
+[<Tests>]
+let strictDecodeTests =
+    let refused (wire: string) (memberName: string) =
+        match ColumnOps.decode wire with
+        | Ok op -> failtestf "accepted %s as %A" wire op
+        | Error m -> Expect.stringContains m ("unknown member: " + memberName) wire
+
+    testList
+        "ColumnOps.decode refuses an undeclared member (Phase 780)"
+        [ testCase "on the op object, for every kind"
+          <| fun _ ->
+              let column = """{"cells":[{"$type":"Int","v":1}],"name":"a","type":"int"}"""
+
+              refused """{"$type":"setCell","col":"a","row":0,"value":{"$type":"Int","v":1},"x":1}""" "x"
+              refused ("""{"$type":"setColumn","column":""" + column + ""","x":1}""") "x"
+              refused ("""{"$type":"insertColumn","column":""" + column + ""","index":0,"x":1}""") "x"
+              refused """{"$type":"removeColumn","name":"a","x":1}""" "x"
+              refused """{"$type":"appendRows","rows":[],"x":1}""" "x"
+              refused """{"$type":"applyTransform","pipeline":[],"x":1}""" "x"
+
+          testCase "inside a column, a row entry and a cell"
+          <| fun _ ->
+              refused
+                  """{"$type":"setColumn","column":{"cells":[],"name":"a","nullable":true,"type":"int"}}"""
+                  "nullable"
+
+              refused """{"$type":"appendRows","rows":[[{"col":"a","value":{"$type":"Null"},"x":1}]]}""" "x"
+              refused """{"$type":"setCell","col":"a","row":0,"value":{"$type":"Int","v":1,"x":1}}""" "x"
+              refused """{"$type":"setCell","col":"a","row":0,"value":{"$type":"Null","v":1}}""" "v"
+
+          testCase "every op the encoder writes still decodes"
+          <| fun _ ->
+              let ops =
+                  [ SetCell("a", 1, Null)
+                    SetCell("a", 1, Float 1.5)
+                    SetCell("a", 1, Decimal "1.5")
+                    SetColumn(KitColumn.create "b" IntType [ Int 0; Null ])
+                    AppendRows [ [ "a", Int 1; "b", Null ] ] ]
+
+              for op in ops do
+                  Expect.equal (ColumnOps.decode (ColumnOps.encode op)) (Ok op) (sprintf "%A" op) ]
