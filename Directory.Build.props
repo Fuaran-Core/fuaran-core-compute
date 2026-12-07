@@ -62,7 +62,7 @@
          a DRAFT: docs/releases/0.48.0/README.md heads it. 0.50.1 is tagged, so Phase 617's breaking
          change (the weighted aggregates: Agg gains Weight, at Core 0.47.0) advanced the slot to 0.51.0,
          a DRAFT: docs/releases/0.51.0/README.md heads it. -->
-    <Version>0.51.0</Version>
+    <Version>0.52.0</Version>
     <Authors>Andrew J. Willshire</Authors>
     <Company>Diametrical Ltd</Company>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
