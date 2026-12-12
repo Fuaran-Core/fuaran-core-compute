@@ -368,8 +368,9 @@ module DataFrame =
 #endif
 
     /// A total comparison between two *present, same-family* cells. `None` ⇒ incomparable (a type
-    /// error). Numerics compare as float; strings/date/timestamp by ordinal (ISO sorts
-    /// chronologically); bool false < true.
+    /// error). Numerics compare as float; strings and dates by ordinal (fixed-width ISO dates sort
+    /// chronologically); timestamps chronologically (`Cell.compare` / `TemporalText.compareInstants`,
+    /// because ordinal comparison puts `'Z'` after `'.'` when fraction lengths vary); bool false < true.
     /// The numeric family's comparison, in the float carrier every numeric cell is compared in. One
     /// definition, because the compiled comparison kernel (Phase 266) and `compareCells` must agree
     /// on every float, `NaN` and `-0.0` included, on every host — two calls to one function do.
@@ -402,7 +403,7 @@ module DataFrame =
         | Bool x, Bool y -> Some(compare x y)
         | Str x, Str y -> Some(System.String.CompareOrdinal(x, y))
         | Date x, Date y -> Some(System.String.CompareOrdinal(x, y))
-        | Timestamp x, Timestamp y -> Some(System.String.CompareOrdinal(x, y))
+        | Timestamp _, Timestamp _ -> Cell.compare a b
         | _ -> None
 
     let private cellEq (a: Cell) (b: Cell) : bool =
@@ -3170,7 +3171,7 @@ module DataFrame =
         | FloatArith
         /// The six comparisons over the numeric family, in the float carrier.
         | NumCompare
-        /// The six comparisons over two strings, two dates or two timestamps, ordinal.
+        /// The six comparisons over two strings or two dates (ordinal), or two timestamps (chronological).
         | OrdinalCompare
         /// `Contains`/`StartsWith`/`EndsWith` over two strings, ordinal.
         | StrPredicate
@@ -3602,7 +3603,13 @@ module DataFrame =
             | OrdinalCompare ->
                 match comparisonTest op, asStr na, asStr nb with
                 | Some test, Some ra, Some rb ->
-                    Some(NBool(lift2 ra rb false (fun x y -> test (System.String.CompareOrdinal(x, y)))))
+                    let cmp =
+                        match na, nb with
+                        | NStr(TimestampType _, _), _
+                        | _, NStr(TimestampType _, _) -> TemporalText.compareInstants
+                        | _ -> fun x y -> System.String.CompareOrdinal(x, y)
+
+                    Some(NBool(lift2 ra rb false (fun x y -> test (cmp x y))))
                 | _ -> None
             | StrPredicate ->
                 match stringTest op, asStr na, asStr nb with
@@ -3740,8 +3747,8 @@ module DataFrame =
                     both (fun x y ->
                         match x, y with
                         | Str p, Str q
-                        | Date p, Date q
-                        | Timestamp p, Timestamp q -> Bool(test (System.String.CompareOrdinal(p, q)))
+                        | Date p, Date q -> Bool(test (System.String.CompareOrdinal(p, q)))
+                        | Timestamp p, Timestamp q -> Bool(test (TemporalText.compareInstants p q))
                         | Null, _
                         | _, Null -> Null
                         | _ -> boxed x y)
@@ -7213,8 +7220,8 @@ module DataFrame =
 
     /// One sort key's ordering over two PHYSICAL rows of its vector — the pinned ordering
     /// (`compareResolved`) read from the carrier: nulls last regardless of direction, the numeric
-    /// family in the float carrier, strings, dates and timestamps ordinal, and a boxed vector
-    /// through `compareCells` with an incomparable pair ordered equal.
+    /// family in the float carrier, strings and dates ordinal, timestamps chronological, and a boxed
+    /// vector through `compareCells` with an incomparable pair ordered equal.
     let private keyComparer (v: Vec) (dir: SortDir) : int -> int -> int =
         // The direction read once, not per comparison: under JavaScript a union's `=` is a
         // structural comparison call (Phase 326).
