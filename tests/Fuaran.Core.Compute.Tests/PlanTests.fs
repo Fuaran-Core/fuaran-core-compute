@@ -143,6 +143,47 @@ let planTests =
               Expect.isFalse (total (InList(Col "i", [ Lit(Str "1") ]))) "membership across types"
               Expect.isTrue (total (Case([ Binary(Gt, Col "i", Lit(Int 0)), Lit(Str "p") ], Col "s"))) "a case"
 
+          // Phase 866: an instant's day is always a day; a truncation is total but for `week`, which
+          // refuses the first two days a date holds, and for any unit the verdict cannot read.
+          testCase "isTotal: a cast of an instant to a date, and dateTrunc under a literal unit"
+          <| fun _ ->
+              let dated: Schema =
+                  [ Field.create "d" DateType
+                    Field.create "s" StringType
+                    Field.create "i" IntType
+                    yield!
+                        [ TimeUnit.Seconds
+                          TimeUnit.Milliseconds
+                          TimeUnit.Microseconds
+                          TimeUnit.Nanoseconds ]
+                        |> List.mapi (fun k u -> Field.create ("t" + string k) (TimestampType u)) ]
+
+              let total e = Plan.isTotal dated (Derive("x", e))
+
+              for k in 0..3 do
+                  let t = Col("t" + string k)
+                  Expect.isTrue (total (Cast(DateType, t))) (sprintf "an instant to a date (t%d)" k)
+
+                  for unit in [ "year"; "quarter"; "month"; "day" ] do
+                      Expect.isTrue (total (ApplyFn(DateTrunc, [ Lit(Str unit); t ]))) (unit + " of an instant")
+
+                  Expect.isFalse (total (ApplyFn(DateTrunc, [ Lit(Str "week"); t ]))) "week can leave the range"
+
+              for unit in [ "year"; "quarter"; "month"; "day" ] do
+                  Expect.isTrue (total (ApplyFn(DateTrunc, [ Lit(Str unit); Col "d" ]))) (unit + " of a date")
+
+              Expect.isTrue
+                  (Plan.isTotal dated (Filter(IsNull(ApplyFn(DateTrunc, [ Lit(Str "fortnight"); Lit Null ])))))
+                  "a null is null whatever the unit"
+
+              Expect.isFalse (total (ApplyFn(DateTrunc, [ Lit(Str "week"); Col "d" ]))) "the week of 0000-01-01"
+              Expect.isFalse (total (ApplyFn(DateTrunc, [ Lit(Str "Year"); Col "d" ]))) "an unknown unit"
+              Expect.isFalse (total (ApplyFn(DateTrunc, [ Col "s"; Col "d" ]))) "a unit the verdict cannot read"
+              Expect.isFalse (total (ApplyFn(DateTrunc, [ Lit(Str "year"); Col "s" ]))) "a text is no date"
+              Expect.isFalse (total (ApplyFn(DateTrunc, [ Lit(Str "year"); Col "i" ]))) "an int is no date"
+              Expect.isFalse (total (ApplyFn(DateTrunc, [ Lit(Str "year") ]))) "an arity error"
+              Expect.isFalse (total (Cast(TimestampType TimeUnit.Seconds, Col "d"))) "a date is not an instant"
+
           // ---- fusion ----
 
           testCase "Sort > Limit is reported as a top-n and answers what the sort then the limit answer"

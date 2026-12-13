@@ -2840,6 +2840,7 @@ let tests =
               Expect.contains scalars "indexOf" "the scalar roster gained indexOf"
               Expect.contains scalars "pow" "the scalar roster gained pow (Phase 557)"
               Expect.contains scalars "log10" "the scalar roster gained log10 (Phase 557)"
+              Expect.contains scalars "dateTrunc" "the scalar roster gained dateTrunc (Phase 866)"
 
               match
                   DataFrameCodec.decodePipeline
@@ -4739,7 +4740,8 @@ let private allFns: ScalarFn list =
       Pow
       Exp
       Ln
-      Log10 ]
+      Log10
+      DateTrunc ]
 
 let private allTypes: ColumnType list =
     [ IntType
@@ -8911,3 +8913,319 @@ let temporalVectorTests =
                   | [| _; Dates _ |] -> ()
                   | other -> failtestf "the cast column is held as days, got %A" other
               | Error e -> failtestf "refused: %A" e ]
+
+// ---- Phase 866: the calendar meanings (`docs/decisions/D0866.1.md`) ----
+
+/// The four instant resolutions, each with one text of its own grain.
+let private resolutions: (TimeUnit * string) list =
+    [ TimeUnit.Seconds, "2024-02-29T23:59:59Z"
+      TimeUnit.Milliseconds, "2024-02-29T23:59:59.999Z"
+      TimeUnit.Microseconds, "2024-02-29T23:59:59.999999Z"
+      TimeUnit.Nanoseconds, "2024-02-29T23:59:59.999999999Z" ]
+
+/// The first day of `unit` containing `y-m-d`, by the platform calendar: a second implementation the
+/// evaluator's integer arithmetic is held to (years `1`..`9999`, the range the platform's dates hold).
+let private truncOracle (unit: string) (y: int) (m: int) (d: int) : string =
+    let day = System.DateTime(y, m, d)
+
+    let first =
+        match unit with
+        | "year" -> System.DateTime(y, 1, 1)
+        | "quarter" -> System.DateTime(y, (m - 1) / 3 * 3 + 1, 1)
+        | "month" -> System.DateTime(y, m, 1)
+        | "week" -> day.AddDays(-(float ((int day.DayOfWeek + 6) % 7)))
+        | _ -> day
+
+    first.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+
+let private units = [ "year"; "quarter"; "month"; "week"; "day" ]
+
+/// Every row of `t` through the compiled expression and through the row evaluator: the same cell,
+/// or the same error.
+let private compiledAgrees (t: Table) (e: ColExpr) =
+    let f = Frame.ofTable t
+    let compiled = DataFrame.compileExpr f (DataFrame.resolveExpr Map.empty t.Schema e)
+
+    for row in 0 .. Table.rowCount t - 1 do
+        Expect.equal
+            (DataFrame.runCompiled compiled row)
+            (DataFrame.evalExprInRow Map.empty t.Schema (t.Columns |> List.map (fun c -> (Column.toCells c)[row])) e)
+            (sprintf "%A at row %d" e row)
+
+[<Tests>]
+let calendarTests =
+    testList
+        "DataFrame.Calendar"
+        [ testCase "a cast of an instant to a date is its UTC calendar day, at every resolution"
+          <| fun _ ->
+              for unit, text in resolutions do
+                  let ty = TimestampType unit
+
+                  let t: Table =
+                      { Schema = [ Field.create "ts" ty ]
+                        Columns =
+                          [ column
+                                "ts"
+                                ty
+                                [ Timestamp text
+                                  Timestamp "1969-12-31T23:59:59Z"
+                                  Timestamp "1970-01-01T00:00:00Z"
+                                  Timestamp "0000-01-01T00:00:00Z"
+                                  Timestamp "9999-12-31T23:59:59Z"
+                                  Null ] ] }
+
+                  let out =
+                      okTable (DataFrame.evalPipeline [ Derive("d", cast DateType (col "ts")) ] t)
+
+                  Expect.equal
+                      (cellsOf "d" out)
+                      [ Date "2024-02-29"
+                        Date "1969-12-31"
+                        Date "1970-01-01"
+                        Date "0000-01-01"
+                        Date "9999-12-31"
+                        Null ]
+                      (sprintf "the day of each instant, %A" unit)
+
+                  match (Frame.ofTable out).Vecs with
+                  | [| _; Dates _ |] -> ()
+                  | other -> failtestf "the cast column is held as days, got %A" other
+
+                  compiledAgrees t (cast DateType (col "ts"))
+
+          testCase "a cast rounds toward negative infinity: the last instant before the epoch is the day before it"
+          <| fun _ ->
+              for text, day in
+                  [ "1969-12-31T23:59:59Z", "1969-12-31"
+                    "1969-12-31T23:59:59.999999999Z", "1969-12-31"
+                    "1969-12-31T00:00:00Z", "1969-12-31"
+                    "1970-01-01T00:00:00.000000001Z", "1970-01-01"
+                    "1900-03-01T12:00:00Z", "1900-03-01" ] do
+                  Expect.equal
+                      (DataFrame.evalExprInRow Map.empty [] [] (cast DateType (litTimestamp text)))
+                      (Ok(Date day))
+                      text
+
+              Expect.equal
+                  (DataFrame.evalExprInRow Map.empty [] [] (cast DateType (litTimestamp "1970-01-01T24:00:00Z")))
+                  (Error(TypeError "cannot cast '1970-01-01T24:00:00Z' to date: not a canonical instant"))
+                  "an instant that does not exist is refused by name"
+
+          testCase "dateTrunc over dates: the five units, leap days, quarter, year and week boundaries"
+          <| fun _ ->
+              let rows =
+                  [ // day, then year, quarter, month, week
+                    "2024-02-29", [ "2024-01-01"; "2024-01-01"; "2024-02-01"; "2024-02-26" ]
+                    "2024-12-31", [ "2024-01-01"; "2024-10-01"; "2024-12-01"; "2024-12-30" ]
+                    "2025-01-01", [ "2025-01-01"; "2025-01-01"; "2025-01-01"; "2024-12-30" ]
+                    "2026-12-13", [ "2026-01-01"; "2026-10-01"; "2026-12-01"; "2026-12-07" ]
+                    "2026-12-14", [ "2026-01-01"; "2026-10-01"; "2026-12-01"; "2026-12-14" ]
+                    "1970-01-01", [ "1970-01-01"; "1970-01-01"; "1970-01-01"; "1969-12-29" ]
+                    "2000-03-31", [ "2000-01-01"; "2000-01-01"; "2000-03-01"; "2000-03-27" ]
+                    "1900-03-01", [ "1900-01-01"; "1900-01-01"; "1900-03-01"; "1900-02-26" ]
+                    "0000-01-03", [ "0000-01-01"; "0000-01-01"; "0000-01-01"; "0000-01-03" ]
+                    "9999-12-31", [ "9999-01-01"; "9999-10-01"; "9999-12-01"; "9999-12-27" ] ]
+
+              let t: Table =
+                  { Schema = [ Field.create "d" DateType ]
+                    Columns = [ column "d" DateType ((rows |> List.map (fst >> Date)) @ [ Null ]) ] }
+
+              let pipeline =
+                  units
+                  |> List.map (fun u -> Derive(u, ApplyFn(DateTrunc, [ litStr u; col "d" ])))
+
+              let out = okTable (DataFrame.evalPipeline pipeline t)
+
+              for i, u in List.indexed [ "year"; "quarter"; "month"; "week" ] do
+                  Expect.equal
+                      (cellsOf u out)
+                      ((rows |> List.map (fun (_, firsts) -> Date(List.item i firsts))) @ [ Null ])
+                      u
+
+              Expect.equal (cellsOf "day" out) ((rows |> List.map (fst >> Date)) @ [ Null ]) "day is the day itself"
+
+              for u in units do
+                  Expect.equal
+                      (out.Schema |> List.tryFind (fun f -> f.Name = u) |> Option.map _.Type)
+                      (Some DateType)
+                      (u + " is a date column")
+
+                  compiledAgrees t (ApplyFn(DateTrunc, [ litStr u; col "d" ]))
+
+              // The compiled tree truncates over the day count: a day node in, a day node out.
+              match
+                  (DataFrame.compileExpr
+                      (Frame.ofTable t)
+                      (DataFrame.resolveExpr Map.empty t.Schema (ApplyFn(DateTrunc, [ litStr "week"; col "d" ]))))
+                      .Node
+              with
+              | DataFrame.NDays _ -> ()
+              | other -> failtestf "a day node expected, got %A" other
+
+          testCase "dateTrunc over dates agrees with the platform calendar on every unit over a drawn sample"
+          <| fun _ ->
+              let rng = System.Random 866
+
+              for _ in 1..2000 do
+                  let day = System.DateTime(1, 1, 1).AddDays(float (rng.Next 3652059))
+
+                  let text =
+                      day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+
+                  for u in units do
+                      Expect.equal
+                          (DataFrame.evalExprInRow Map.empty [] [] (ApplyFn(DateTrunc, [ litStr u; litDate text ])))
+                          (Ok(Date(truncOracle u day.Year day.Month day.Day)))
+                          (u + " of " + text)
+
+          testCase "dateTrunc over instants reads the UTC calendar day, at every resolution"
+          <| fun _ ->
+              for unit, text in resolutions do
+                  let ty = TimestampType unit
+
+                  let t: Table =
+                      { Schema = [ Field.create "ts" ty ]
+                        Columns =
+                          [ column
+                                "ts"
+                                ty
+                                [ Timestamp text
+                                  Timestamp "1969-12-31T23:59:59Z"
+                                  Timestamp "2025-01-01T00:00:00Z"
+                                  Null ] ] }
+
+                  let out =
+                      okTable (
+                          DataFrame.evalPipeline
+                              (units
+                               |> List.map (fun u -> Derive(u, ApplyFn(DateTrunc, [ litStr u; col "ts" ]))))
+                              t
+                      )
+
+                  Expect.equal
+                      (cellsOf "week" out)
+                      [ Date "2024-02-26"; Date "1969-12-29"; Date "2024-12-30"; Null ]
+                      (sprintf "week, %A" unit)
+
+                  Expect.equal
+                      (cellsOf "quarter" out)
+                      [ Date "2024-01-01"; Date "1969-10-01"; Date "2025-01-01"; Null ]
+                      (sprintf "quarter, %A" unit)
+
+                  Expect.equal
+                      (cellsOf "day" out)
+                      [ Date "2024-02-29"; Date "1969-12-31"; Date "2025-01-01"; Null ]
+                      (sprintf "day, %A" unit)
+
+                  for u in units do
+                      compiledAgrees t (ApplyFn(DateTrunc, [ litStr u; col "ts" ]))
+                      // An instant's day is the cast's day, so truncating either agrees.
+                      compiledAgrees t (ApplyFn(DateTrunc, [ litStr u; cast DateType (col "ts") ]))
+
+          testCase "dateTrunc: the week of 0000-01-01 and 0000-01-02 begins before the first day a date holds"
+          <| fun _ ->
+              for text in [ "0000-01-01"; "0000-01-02" ] do
+                  Expect.equal
+                      (DataFrame.evalExprInRow Map.empty [] [] (ApplyFn(DateTrunc, [ litStr "week"; litDate text ])))
+                      (Error(
+                          OverflowError(
+                              "dateTrunc: the week of "
+                              + text
+                              + " begins before 0000-01-01, the first day a date holds"
+                          )
+                      ))
+                      text
+
+              Expect.equal
+                  (DataFrame.evalExprInRow
+                      Map.empty
+                      []
+                      []
+                      (ApplyFn(DateTrunc, [ litStr "week"; litTimestamp "0000-01-02T23:59:59Z" ])))
+                  (Error(
+                      OverflowError(
+                          "dateTrunc: the week of 0000-01-02 begins before 0000-01-01, the first day a date holds"
+                      )
+                  ))
+                  "an instant on that day"
+
+              let t: Table =
+                  { Schema = [ Field.create "d" DateType ]
+                    Columns = [ column "d" DateType [ Date "0000-01-03"; Date "0000-01-02"; Date "0000-01-01" ] ] }
+
+              for u in units do
+                  compiledAgrees t (ApplyFn(DateTrunc, [ litStr u; col "d" ]))
+
+          testCase "dateTrunc: a null expression is null whatever the unit; any other refusal is a TypeError"
+          <| fun _ ->
+              let eval e =
+                  DataFrame.evalExprInRow Map.empty [] [] e
+
+              let expects = Error(TypeError "dateTrunc expects (string unit, date/timestamp)")
+
+              for unit in [ litStr "year"; litStr "fortnight"; litNull; litInt 1 ] do
+                  Expect.equal (eval (ApplyFn(DateTrunc, [ unit; litNull ]))) (Ok Null) (sprintf "%A" unit)
+
+              Expect.equal
+                  (eval (ApplyFn(DateTrunc, [ litStr "Week"; litDate "2026-12-13" ])))
+                  (Error(TypeError "dateTrunc: unknown unit 'Week'"))
+                  "a unit is compared byte for byte"
+
+              Expect.equal
+                  (eval (ApplyFn(DateTrunc, [ litStr "hour"; litTimestamp "2026-12-13T10:00:00Z" ])))
+                  (Error(TypeError "dateTrunc: unknown unit 'hour'"))
+                  "no unit finer than a day"
+
+              Expect.equal (eval (ApplyFn(DateTrunc, [ litNull; litDate "2026-12-13" ]))) expects "a null unit"
+              Expect.equal (eval (ApplyFn(DateTrunc, [ litInt 1; litDate "2026-12-13" ]))) expects "an int unit"
+
+              Expect.equal
+                  (eval (ApplyFn(DateTrunc, [ litStr "year"; litStr "2026-12-13" ])))
+                  expects
+                  "a text is no date"
+
+              Expect.equal (eval (ApplyFn(DateTrunc, [ litStr "year"; litInt 20000 ]))) expects "an int is no date"
+
+              Expect.equal
+                  (eval (ApplyFn(DateTrunc, [ litStr "year"; litDate "2026-02-30" ])))
+                  (Error(TypeError "dateTrunc: '2026-02-30' is not a canonical date"))
+                  "a date that does not exist"
+
+              Expect.equal
+                  (eval (ApplyFn(DateTrunc, [ litDate "2026-12-13" ])))
+                  (Error(ArityError("DateTrunc", 2, 1)))
+                  "two arguments"
+
+              // Through the compiled tree, with the unit a constant, a column, or a column's nulls.
+              let t: Table =
+                  { Schema =
+                      [ Field.create "u" StringType
+                        Field.create "n" IntType
+                        Field.create "d" DateType ]
+                    Columns =
+                      [ column "u" StringType [ Str "month"; Str "Week"; Null; Str "week"; Str "day" ]
+                        column "n" IntType [ Int 1; Int 2; Int 3; Null; Int 5 ]
+                        column
+                            "d"
+                            DateType
+                            [ Date "2026-12-13"
+                              Date "2026-12-13"
+                              Date "2026-12-13"
+                              Null
+                              Date "0000-01-01" ] ] }
+
+              for e in
+                  [ ApplyFn(DateTrunc, [ col "u"; col "d" ])
+                    ApplyFn(DateTrunc, [ col "n"; col "d" ])
+                    ApplyFn(DateTrunc, [ litStr "fortnight"; col "d" ])
+                    ApplyFn(DateTrunc, [ litNull; col "d" ])
+                    ApplyFn(DateTrunc, [ litInt 1; col "d" ])
+                    ApplyFn(DateTrunc, [ litStr "year"; col "u" ]) ] do
+                  compiledAgrees t e
+
+          testCase "dateTrunc rides the wire as `dateTrunc`, and the scalar roster names it"
+          <| fun _ ->
+              let pipeline = [ Derive("w", ApplyFn(DateTrunc, [ litStr "week"; col "d" ])) ]
+              let wire = DataFrameCodec.encodePipeline pipeline
+              Expect.stringContains wire "\"fn\":\"dateTrunc\"" "the token"
+              Expect.equal (DataFrameCodec.decodePipeline wire) (Ok pipeline) "the round trip" ]

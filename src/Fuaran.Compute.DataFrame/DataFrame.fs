@@ -698,6 +698,48 @@ module DataFrame =
             | None -> Error(TypeError("dateDiffDays: '" + s + "' is not YYYY-MM-DD[...]"))
         | _ -> Error(TypeError "dateDiffDays expects date/timestamp/string operands")
 
+    // ---- the calendar meanings (Phase 866, `docs/decisions/D0866.1.md`; the specification's D11) ----
+
+    /// The UTC calendar day of a canonical instant text, as a day count from `1970-01-01`: its epoch
+    /// second divided by a day's seconds, rounded toward negative infinity, so `1969-12-31T23:59:59Z`
+    /// is `1969-12-31`. Every resolution, because the epoch second does not depend on the fraction.
+    /// `None` for a text that is not a canonical instant. `Cast` to a date and `DateTrunc` both read an
+    /// instant through this one rule, so the two cannot disagree about a day.
+    let private dayOfInstant (s: string) : int option =
+        TemporalText.tryInstant TimeUnit.Nanoseconds s
+        |> Option.map (fun (second, _) -> int (floor (second / 86400.0)))
+
+    /// `DateTrunc`'s refusal of an operand pair it does not read.
+    let private dateTruncExpects = "dateTrunc expects (string unit, date/timestamp)"
+
+    /// The first day of `unit` that contains the day `days`, as a day count — `DateTrunc` over the
+    /// integer form, which the reference arm and the compiled day path both call. Integer arithmetic
+    /// over Core's civil-date functions only, so every host answers the same day. The weekday is a
+    /// floored remainder (`1970-01-01` was a Thursday), written so a truncating `%` gives it on every
+    /// host. The week of `0000-01-01` and `0000-01-02` begins in the year `-1`, which no date holds.
+    let private truncDays (unit: string) (days: int) : Result<int, EvalError> =
+        match unit with
+        | "year" -> Ok(TemporalText.daysOfCivil (TemporalText.yearOfDays days) 1 1)
+        | "quarter" ->
+            let month = TemporalText.monthOfDays days
+            Ok(TemporalText.daysOfCivil (TemporalText.yearOfDays days) (month - (month - 1) % 3) 1)
+        | "month" -> Ok(days - TemporalText.dayOfDays days + 1)
+        | "week" ->
+            let monday = days - ((days + 3) % 7 + 7) % 7
+
+            if monday < TemporalText.MinDay then
+                Error(
+                    OverflowError(
+                        "dateTrunc: the week of "
+                        + TemporalText.dateText days
+                        + " begins before 0000-01-01, the first day a date holds"
+                    )
+                )
+            else
+                Ok monday
+        | "day" -> Ok days
+        | other -> Error(TypeError("dateTrunc: unknown unit '" + other + "'"))
+
     let private castCell (ty: ColumnType) (c: Cell) : Result<Cell, EvalError> =
         match c with
         | Null -> Ok Null
@@ -769,6 +811,11 @@ module DataFrame =
                 | Date _ -> Ok c
                 | Str s when TemporalText.isCanonicalDate s -> Ok(Date s)
                 | Str s -> Error(TypeError("cannot cast '" + s + "' to date: not a canonical YYYY-MM-DD"))
+                // Phase 866: an instant's UTC calendar day, every resolution (`dayOfInstant`).
+                | Timestamp s ->
+                    match dayOfInstant s with
+                    | Some days -> Ok(Date(TemporalText.dateText days))
+                    | None -> Error(TypeError("cannot cast '" + s + "' to date: not a canonical instant"))
                 | _ -> Error(TypeError "cannot cast to date")
             | TimestampType unit ->
                 match c with
@@ -1221,6 +1268,25 @@ module DataFrame =
                 // (JS `indexOf` is code-unit-wise over the same UTF-16).
                 | Str subj, Str needle -> Ok(Int(subj.IndexOf(needle, System.StringComparison.Ordinal)))
                 | _ -> Error(TypeError "indexOf expects (string, string)"))
+        // Phase 866: a null expression answers null whatever the unit; a date reads its day, an
+        // instant its UTC calendar day; the unit is checked only beside a day it would truncate.
+        | DateTrunc ->
+            arity 2
+            |> Result.bind (fun () ->
+                let truncate (unit: string) (days: int) =
+                    truncDays unit days |> Result.map (fun d -> Date(TemporalText.dateText d))
+
+                match args.[0], args.[1] with
+                | _, Null -> Ok Null
+                | Str unit, Date s ->
+                    match TemporalText.tryDays s with
+                    | Some days -> truncate unit days
+                    | None -> Error(TypeError("dateTrunc: '" + s + "' is not a canonical date"))
+                | Str unit, Timestamp s ->
+                    match dayOfInstant s with
+                    | Some days -> truncate unit days
+                    | None -> Error(TypeError("dateTrunc: '" + s + "' is not a canonical instant"))
+                | _ -> Error(TypeError dateTruncExpects))
 
     /// A `ColExpr` with every name it reads already resolved against one step's schema and env
     /// (Phase 263) — the per-step, index-resolved twin the evaluator walks once per row.
@@ -1439,7 +1505,8 @@ module DataFrame =
                 | Trim
                 | Replace
                 | DateDiffDays
-                | IndexOf -> Ok(None, e'))
+                | IndexOf
+                | DateTrunc -> Ok(None, e'))
         | InList(x, items) ->
             go x
             |> Result.bind (fun (ux, x') ->
@@ -1998,6 +2065,14 @@ module DataFrame =
                     match List.item 1 args with
                     | Absent -> Absent
                     | _ -> Of IntType
+            // Phase 866: a day, null exactly where the expression is.
+            | DateTrunc ->
+                if not (arity 2) then
+                    Absent
+                else
+                    match List.item 1 args with
+                    | Absent -> Absent
+                    | _ -> Of DateType
             | Concat ->
                 if List.isEmpty args || anyAbsent then
                     Absent
@@ -2567,6 +2642,8 @@ module DataFrame =
                     | IntType, (Of IntType | Of BoolType) -> true
                     | BoolType, (Of BoolType | Of IntType) -> true
                     | DateType, (Of DateType | Of StringType) -> true
+                    // Phase 866: an instant's UTC calendar day is always a day a date holds.
+                    | DateType, Of(TimestampType _) -> true
                     | TimestampType _, (Of(TimestampType _) | Of StringType) -> true
                     // An int is exactly a decimal; a decimal is itself. From a float (non-finite) or
                     // a string (parsed) the cast can refuse.
@@ -2635,6 +2712,15 @@ module DataFrame =
                     // Both parse the date they are handed.
                     | DatePart
                     | DateDiffDays -> false
+                    // Phase 866: a literal unit over a day or an instant, or over a null. Not `week`,
+                    // which refuses the first two days a date holds.
+                    | DateTrunc ->
+                        arity 2
+                        && (match args, ts with
+                            | _, [ _; Absent ] -> true
+                            | [ Lit(Str("year" | "quarter" | "month" | "day")); _ ],
+                              [ _; (Of DateType | Of(TimestampType _)) ] -> true
+                            | _ -> false)
                     // Variadic over any cells: a null propagates, everything else stringifies.
                     | Concat -> not (List.isEmpty args)
                     | Replace -> arity 3 && ts |> List.forall isStr
@@ -4170,6 +4256,43 @@ module DataFrame =
                             else
                                 let days = d p
                                 if erred () || slot.Null then 0 else readPart which days)
+                // Phase 866: a day truncates to a day over the integer form, as `DatePart` reads one,
+                // through the reference arm's `truncDays`, so the answers and the errors are its own.
+                | DateTrunc, [ unit; NDays d ] ->
+                    let truncateBy (which: Cell) : int -> int =
+                        let failed (err: EvalError) =
+                            fail err |> ignore
+                            0
+
+                        match which with
+                        | Str u ->
+                            fun days ->
+                                match truncDays u days with
+                                | Ok t -> t
+                                | Error err -> failed err
+                        | _ -> fun _ -> failed (TypeError dateTruncExpects)
+
+                    match args with
+                    // A constant unit is read once, and raises nothing until a present day needs it.
+                    | RConst which :: _ ->
+                        let truncate = truncateBy which
+
+                        typed,
+                        NDays(fun p ->
+                            let days = d p
+                            if erred () || slot.Null then 0 else truncate days)
+                    | _ ->
+                        let unitOf = cellOf unit
+
+                        typed,
+                        NDays(fun p ->
+                            let which = unitOf p
+
+                            if erred () then
+                                0
+                            else
+                                let days = d p
+                                if erred () || slot.Null then 0 else truncateBy which days)
                 | _ ->
 
                     let rs = ns |> List.map cellOf |> List.toArray

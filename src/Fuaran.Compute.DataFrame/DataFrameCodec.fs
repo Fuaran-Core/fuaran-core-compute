@@ -149,6 +149,7 @@ module DataFrameCodec =
         | Exp -> "exp"
         | Ln -> "ln"
         | Log10 -> "log10"
+        | DateTrunc -> "dateTrunc"
 
     let private scalarOf =
         function
@@ -173,6 +174,7 @@ module DataFrameCodec =
         | "exp" -> Some Exp
         | "ln" -> Some Ln
         | "log10" -> Some Log10
+        | "dateTrunc" -> Some DateTrunc
         | _ -> None
 
     let private binTag =
@@ -603,7 +605,8 @@ module DataFrameCodec =
                                   "pow"
                                   "exp"
                                   "ln"
-                                  "log10" ]
+                                  "log10"
+                                  "dateTrunc" ]
                             )
                         )
                     | Some fn ->

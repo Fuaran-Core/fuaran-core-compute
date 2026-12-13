@@ -3,7 +3,7 @@
 # one line per document — name, sha256 of the emitted bytes, the document rendered canonically.
 # Regenerate with:
 #   CORE_APPROVE_WIRE=1 dotnet run --project tests/Fuaran.Core.Compute.Tests
-# class since v0.50.1: additive
+# class since v0.51.0: additive
 doc	columnOp	sha256:6e529d2f6ec7e4c4412c5b2374b4065e2bff8d9b62b4ef6a5850a7ef259fd3ad	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Int","v":1}}
 doc	columnOp / AggFn.Count	sha256:4988a3cc88195427113ead0a9e89c697000a602acc003d0e7efab856f10aedae	{"$type":"applyTransform","pipeline":[{"$type":"groupBy","aggs":[{"fn":"count","name":"s","of":"s","weight":"s"}],"keys":["s"]}]}
 doc	columnOp / AggFn.CountDistinct	sha256:98474f3b010d11f281471dc728eae27111d16d9c5023bead37a41b4d9cd9064d	{"$type":"applyTransform","pipeline":[{"$type":"groupBy","aggs":[{"fn":"countDistinct","name":"s","of":"s","weight":"s"}],"keys":["s"]}]}
@@ -148,6 +148,7 @@ doc	columnOp / ScalarFn.Ceil	sha256:48e88eb0f4d3e0b4e9e9f0a10591ca93a5e3497a39a6
 doc	columnOp / ScalarFn.Concat	sha256:1e0631dd8ec71e766d612d2f7848e34be13462ff2a463d24f3134a3b6920c9d1	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"apply","args":[{"$type":"col","name":"s"}],"fn":"concat"}}]}
 doc	columnOp / ScalarFn.DateDiffDays	sha256:76326cf9f20ffd111868ec6d5495196b49e23a85b121b0b4b39d2fe18f59d974	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"apply","args":[{"$type":"col","name":"s"}],"fn":"dateDiffDays"}}]}
 doc	columnOp / ScalarFn.DatePart	sha256:7929656aeedd9c4ea675e38febde6ec890222a570f11661a108583d28b9c2c13	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"apply","args":[{"$type":"col","name":"s"}],"fn":"datePart"}}]}
+doc	columnOp / ScalarFn.DateTrunc	sha256:41b9ed9f99470b8510e47cd07ad11380d96992f8b25d1d26d9c8a4cb40ddc34a	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"apply","args":[{"$type":"col","name":"s"}],"fn":"dateTrunc"}}]}
 doc	columnOp / ScalarFn.Exp	sha256:3e9da75d16008c83d0e159488f7b446d258e350a71b4d9e7bb8e7c795b0ab64d	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"apply","args":[{"$type":"col","name":"s"}],"fn":"exp"}}]}
 doc	columnOp / ScalarFn.Floor	sha256:28bf81349ab05a82cc8162d38389ef9a1e7ae1a8c3c89ceecd7a9126c6f1b2e3	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"apply","args":[{"$type":"col","name":"s"}],"fn":"floor"}}]}
 doc	columnOp / ScalarFn.Greatest	sha256:ab70f0da917663527d7ac4339c02800010a0d63da861d2c5ce67442d5e6c3480	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"apply","args":[{"$type":"col","name":"s"}],"fn":"greatest"}}]}

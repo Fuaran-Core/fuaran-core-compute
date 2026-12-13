@@ -163,6 +163,15 @@ type ScalarFn =
     | Ln
     /// The base-10 logarithm, on `Ln`'s terms.
     | Log10
+    // Phase 866 (`docs/decisions/D0866.1.md`) — the specification's `dateTrunc` (its D11).
+    /// `DateTrunc(unit, expr)`: the first day of the unit containing `expr`'s day, always a `Date`.
+    /// `unit` is one of `"year"`, `"quarter"`, `"month"`, `"week"` (the Monday on or before) and
+    /// `"day"`, compared byte for byte; `expr` is a `Date`, or a `Timestamp` read as its UTC
+    /// calendar day (the day `Cast(DateType, _)` gives it). A null `expr` is `Null` whatever the
+    /// unit; any other unit, a null or non-string unit, or an `expr` that is neither a date nor an
+    /// instant is a `TypeError`. The week of `0000-01-01` and `0000-01-02` begins before the first
+    /// day a date holds and is refused `OverflowError`.
+    | DateTrunc
 
 /// A binary operator: arithmetic, comparison, or logical. Null propagates through arithmetic +
 /// comparison (any null operand ⇒ null); the logical pair is three-valued (Kleene).
@@ -192,7 +201,7 @@ type BinOp =
 /// columnar model has exactly two that carry a moment: `Cell.Date` (`YYYY-MM-DD`) and
 /// `Cell.Timestamp` (`YYYY-MM-DDThh:mm:ssZ`), both canonical ISO-8601 strings. A finer or coarser
 /// grain would be vocabulary with no semantics — admitted by the type, meaningless to every
-/// evaluator. Truncating an existing moment to a period is `ScalarFn.DatePart`'s job and always was.
+/// evaluator. Truncating an existing moment to a period is a scalar function's job: `ScalarFn.DateTrunc`.
 [<RequireQualifiedAccess>]
 type NowGrain =
     /// A calendar day: `Cell.Date`, `YYYY-MM-DD`.
