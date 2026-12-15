@@ -270,7 +270,7 @@ module DataFrameConformance =
     // (Phase 257, D68).
 
     /// The aggregate-parity law (Phase 36; the `GroupBy` half since Phase 257). Self-contained — over
-    /// a seed-replayable sample of random (int/float, null-bearing) columns it certifies, for every
+    /// a seed-replayable sample of random (int/float/int64/decimal, null-bearing) columns it certifies, for every
     /// `AggFn`:
     ///
     ///  - **single-source parity** — `Column.aggregate fn col` equals the cell a single-group
@@ -284,6 +284,8 @@ module DataFrameConformance =
         let mutable parity = None
         // Phase 321 — the decimal columns the sample reached, each holding a present decimal cell.
         let mutable decimals = 0
+        // The 64-bit integer columns the sample reached, each holding a present cell.
+        let mutable int64s = 0
 
         let fns =
             [ Sum
@@ -302,7 +304,7 @@ module DataFrameConformance =
               EffectiveN ]
 
         for i in 0 .. iterations - 1 do
-            let kind, r1 = ConfRng.intBelow 3 rng
+            let kind, r1 = ConfRng.intBelow 4 rng
             let nRows, r2 = ConfRng.intBelow 6 r1
             rng <- r2
 
@@ -310,6 +312,7 @@ module DataFrameConformance =
                 match kind with
                 | 0 -> IntType
                 | 1 -> FloatType
+                | 2 -> Int64Type
                 | _ -> DecimalType
 
             let mutable r = rng
@@ -328,6 +331,13 @@ module DataFrameConformance =
                           match ty with
                           | IntType -> Int(v - 100)
                           | FloatType -> Float(float (v - 100) * 0.5)
+                          // Past 2^53, where a float drops a digit; one in four sits at the top of the
+                          // range, so a sum of two overflows and both sides must refuse it alike.
+                          | Int64Type ->
+                              if v % 4 = 0 then
+                                  Int64(System.Int64.MaxValue - int64 v)
+                              else
+                                  Int64(9007199254740993L + int64 (v - 100) * 3L)
                           // Hundredths, so a sum needs every digit and a float would lose one.
                           | _ ->
                               Cell.decimal (sprintf "%d.%02d" ((v - 100) / 3) (v % 100))
@@ -335,8 +345,11 @@ module DataFrameConformance =
 
             rng <- r
 
-            if ty = DecimalType && cells |> List.exists (fun c -> c <> Null) then
-                decimals <- decimals + 1
+            if cells |> List.exists (fun c -> c <> Null) then
+                match ty with
+                | DecimalType -> decimals <- decimals + 1
+                | Int64Type -> int64s <- int64s + 1
+                | _ -> ()
 
             let col = KitColumn.create "c" ty cells
 
@@ -394,7 +407,10 @@ module DataFrameConformance =
               parity
           // Phase 321 — a sample that drew no present decimal certifies the decimal arms of the
           // fourteen aggregates by nothing.
-          SampleAdequacy.reached "Conformance.aggregateParityLaws" "decimal column" seed [ "decimal", decimals ] ]
+          SampleAdequacy.reached "Conformance.aggregateParityLaws" "decimal column" seed [ "decimal", decimals ]
+          // A sample that drew no present 64-bit integer certifies the exact-integer arms (a sum past
+          // 2^53, an overflow) of the fourteen aggregates by nothing.
+          SampleAdequacy.reached "Conformance.aggregateParityLaws" "int64 column" seed [ "int64", int64s ] ]
 
     // ---- columnar op-algebra + op-stream (Phase 31) ----
     // The teeth on `ColumnOps`: a table-edit op DU applies totally, `canApply ≡ apply`, `apply ∘ invert =

@@ -153,8 +153,9 @@ module DataFrameFamilies =
                 "decimal sample" ]
 
           // ---- unconditional: every iteration builds the evidence for every branch ----
-          // Phase 321 — guarded since the column type became a three-way draw with the decimal.
-          "Conformance.aggregateParityLaws", Guarded [ "decimal column" ]
+          // Phase 321 — guarded since the column type became a three-way draw with the decimal; and
+          // since it became a four-way draw, on the 64-bit integer column too.
+          "Conformance.aggregateParityLaws", Guarded [ "decimal column"; "int64 column" ]
           "Conformance.incrementalLaws",
           Unconditional "each iteration compares evalFrom against a full evalPipeline over the same change"
           // Phase 321 — guarded on the decimal params it binds (one draw in three).

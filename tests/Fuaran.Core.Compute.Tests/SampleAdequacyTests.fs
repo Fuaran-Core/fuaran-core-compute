@@ -355,7 +355,22 @@ let decimalReachTests =
                     "Conformance.paramLaws", "decimal param" ] do
                   let hollow = SampleAdequacy.reached family dimension 4242 [ "decimal", 0 ]
                   Expect.isFalse hollow.Passed (sprintf "%s: a zero count is red" family)
-                  Expect.stringContains (cx hollow) "decimal" "and it names what was never drawn" ]
+                  Expect.stringContains (cx hollow) "decimal" "and it names what was never drawn"
+
+          testCase
+              "the aggregate-parity family also reaches an int64 column, and its guard goes red on a sample with none"
+          <| fun _ ->
+              let rs = Conformance.aggregateParityLaws 4242 200
+
+              match adequacyLaws rs |> List.filter (fun r -> r.Law.Contains "int64") with
+              | [ g ] -> Expect.isTrue g.Passed (sprintf "the shipped sample reaches one: %A" g.Counterexample)
+              | gs -> failtestf "expected one int64 guard, got %d" (List.length gs)
+
+              let hollow =
+                  SampleAdequacy.reached "Conformance.aggregateParityLaws" "int64 column" 4242 [ "int64", 0 ]
+
+              Expect.isFalse hollow.Passed "a zero count is red"
+              Expect.stringContains (cx hollow) "int64" "and it names what was never drawn" ]
 
 // ---------------------------------------------------------------------------
 //  census completeness — the half a declaration cannot check about itself

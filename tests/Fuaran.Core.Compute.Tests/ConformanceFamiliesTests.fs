@@ -141,8 +141,8 @@ let conformanceTests =
           testCase "aggregateParityLaws certify single-source parity (Phase 36)"
           <| fun _ ->
               let results = Conformance.aggregateParityLaws 4242 200
-              // Phase 321: and the decimal column's adequacy guard beside it.
-              Expect.equal (List.length results) 2 "the parity law and its decimal guard reported"
+              // Phase 321: and the decimal column's adequacy guard beside it; the int64 column's too.
+              Expect.equal (List.length results) 3 "the parity law and its decimal and int64 guards reported"
 
               if results |> List.exists (fun r -> not r.Passed) then
                   let fails =
