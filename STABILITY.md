@@ -47,6 +47,12 @@ CORE_APPROVE_API=1 dotnet run --project tests/Fuaran.Core.Compute.Tests
 It rewrites EVERY drifted baseline, not only the one you were looking at: stage the baselines you
 meant to move by name.
 
+**A case the substrate adds.** A new case of a substrate union that this repository's packages carry on the wire
+reaches the wire baselines as added documents, which the `Wire surface` family reads as additive, and every match on
+it here gains a stated arm rather than a wildcard. The substrate's 64-bit integer (`Fuaran.Core` `0.48.0`: the
+column type `Int64Type`, the cell `Int64`, the vector `Int64s`) arrived that way at `0.53.0`; the rule each
+operation follows over it is `docs/decisions/D0895.1.md`.
+
 ## The release record
 
 What each version changed, by class, is [`docs/releases/`](docs/releases/README.md): a directory per version and a

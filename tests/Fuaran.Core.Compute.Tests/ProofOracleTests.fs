@@ -101,6 +101,11 @@ let private inv = System.Globalization.CultureInfo.InvariantCulture
 //  often that was.
 // ---------------------------------------------------------------------------
 
+/// Phase 895: no model carries a 64-bit integer, and no generator here draws one (the cast sample filters
+/// it out), so a bridge that meets one is a generator defect, named rather than mapped to another type.
+let private noInt64 () : 'a =
+    failwith "the proof models carry no 64-bit integer (Phase 895): no generator here draws one"
+
 let private colTypeToModel (t: ColumnType) : ModelCol.coltype =
     match t with
     | IntType -> ModelCol.IntType
@@ -111,6 +116,7 @@ let private colTypeToModel (t: ColumnType) : ModelCol.coltype =
     | TimestampType _ -> ModelCol.TimestampType
     // Phase 321: the model carries the decimal column type, so the differential draws one.
     | DecimalType -> ModelCol.DecimalType
+    | Int64Type -> noInt64 ()
 
 let private colTypeOfModel (t: ModelCol.coltype) : ColumnType =
     match t with
@@ -135,6 +141,7 @@ let private cellToModel (c: Cell) : ModelCol.cell =
     // The decimal text VERBATIM, as the other string-carried kinds: production compares a decimal
     // cell structurally (its text), and the carrier premise is that the model compares the same.
     | Decimal s -> ModelCol.Present(ModelCol.DecimalType, s)
+    | Int64 _ -> noInt64 ()
 
 /// The BLIND cell bridge — the go-red's instrument: every present cell is read as a string, so
 /// the model's type check sees a `Str` where production sees an `Int`, and the two must part.
@@ -281,6 +288,7 @@ let private genColCell (ty: ColumnType) (r: ConfRng.T) : Cell * ConfRng.T =
         | TimestampType _ -> Timestamp(sprintf "2026-01-01T00:00:%02dZ" (v % 60))
         // Phase 321: a decimal with a fraction, so it is never the digits of an int.
         | DecimalType -> Decimal(sprintf "%d.%d" (v / 10) (1 + v % 9))
+        | Int64Type -> noInt64 ()
 
     if roll < 7 then
         ofType ty, r2
@@ -777,6 +785,7 @@ let private pColToModel (t: ColumnType) : ModelPipe.column_type =
     | DateType -> ModelPipe.DateType
     | TimestampType _ -> ModelPipe.TimestampType
     | DecimalType -> ModelPipe.DecimalType
+    | Int64Type -> noInt64 ()
 
 let private pColOfModel (t: ModelPipe.column_type) : ColumnType =
     match t with
@@ -798,6 +807,7 @@ let private pCellToModel (c: Cell) : ModelPipe.cell =
     | Cell.Timestamp v -> ModelPipe.Timestamp v
     | Cell.Null -> ModelPipe.Null
     | Cell.Decimal v -> ModelPipe.Decimal v
+    | Cell.Int64 _ -> noInt64 ()
 
 let private pCellOfModel (c: ModelPipe.cell) : Cell =
     match c with
@@ -1614,13 +1624,15 @@ let rec private pGenExpr (depth: int) (rng: ConfRng.T) : ColExpr * ConfRng.T =
         Case([ w, t ], els), r3
     | 7 ->
         // The model's `TimestampType` carries no unit (it predates Core's Phase 422), so a cast to a
-        // sub-second unit cannot cross to it and back; the sample draws the types the model has.
+        // sub-second unit cannot cross to it and back; the sample draws the types the model has —
+        // which hold no 64-bit integer either (Phase 895).
         let ty, r1 =
             pPick
                 (ColumnType.all
                  |> List.filter (fun t ->
                      match t with
                      | TimestampType u -> u = TimeUnit.Seconds
+                     | Int64Type -> false
                      | _ -> true))
                 r
 
@@ -4305,6 +4317,7 @@ let private fType (t: ColumnType) : ModelFrame.ftype =
     | DateType -> ModelFrame.TDate
     | TimestampType u -> ModelFrame.TStamp(fUnit u)
     | DecimalType -> ModelFrame.TDecimal
+    | Int64Type -> noInt64 ()
 
 let private fFloat (x: float) : string = x.ToString("R", inv)
 
@@ -4371,6 +4384,7 @@ let private fColumnWith (validity: int -> Validity -> ModelFrame.validity) (c: C
         | ColumnData.Timestamps(u, s, f, va) ->
             ModelFrame.DStamps(fUnit u, Vector.toList s |> List.map bigint, f |> Option.map ints |> fOpt, validity n va)
         | ColumnData.Decimals(v, va) -> ModelFrame.DDecimals(Vector.toList v, validity n va)
+        | ColumnData.Int64s _ -> noInt64 ()
 
     { ModelFrame.ccolumn.cname = c.Name
       ModelFrame.ccolumn.cdata = data }
@@ -4589,6 +4603,7 @@ let private fGenColumn (d: FDraw) (name: string) (ty: ColumnType) (n: int) : Col
 
         Column.ofTimestamps name u (Vector.ofArray seconds) fraction validity
     | DecimalType -> Column.ofDecimals name (Vector.ofArray (Array.init n (fun _ -> fDecimalText d))) validity
+    | Int64Type -> noInt64 ()
 
 /// A table: one field per drawn type, its column usually of the field's type and the table's
 /// length, and now and then of another type (an int column under a float field, …), of another
@@ -4760,6 +4775,7 @@ let private fGenRowCell (d: FDraw) (ty: ColumnType) : Cell =
                 Int(d.Below 50)
             else
                 Cell.Decimal(fDecimalText d)
+        | Int64Type -> noInt64 ()
 
 let private fRowsOf (rows: Cell[][]) : ModelPipe.cell list list =
     rows |> Array.toList |> List.map (Array.toList >> List.map pCellToModel)

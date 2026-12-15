@@ -128,6 +128,22 @@ let tests =
                   for i in 0 .. onDotnet.Length - 1 do
                       Expect.equal underNode[i] onDotnet[i] (sprintf "under node, seeded vector %d differs from .NET" i)
 
+                  // Phase 895 - and the 64-bit integer vectors: under node an int64 is a BigInt, and every
+                  // cell, type and refusal is this host's, line for line.
+                  let first = Array.IndexOf(lines, "BEGIN int64-vectors")
+                  let last = Array.IndexOf(lines, "END int64-vectors")
+                  Expect.isTrue (first >= 0 && last > first) "the node leg printed the int64 vectors"
+                  let underNode = lines[first + 1 .. last - 1]
+                  let onDotnet = TransformVectorSample.int64Render().Split('\n')
+                  Expect.equal underNode.Length onDotnet.Length "one line per int64 shape"
+
+                  Expect.isTrue
+                      (onDotnet |> Array.forall (fun line -> line.Contains " round-trips "))
+                      "every int64 pipeline round-trips its wire on .NET"
+
+                  for i in 0 .. onDotnet.Length - 1 do
+                      Expect.equal underNode[i] onDotnet[i] (sprintf "under node, int64 vector %d differs from .NET" i)
+
                   // Phase 604 - and the pipeline hash: every declared pipeline's hash, or its refusal,
                   // under node is this host's, line for line (the corpus holds the same hashes).
                   let first = Array.IndexOf(lines, "BEGIN pipeline-hash")

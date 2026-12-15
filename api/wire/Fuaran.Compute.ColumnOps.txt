@@ -3,7 +3,7 @@
 # one line per document — name, sha256 of the emitted bytes, the document rendered canonically.
 # Regenerate with:
 #   CORE_APPROVE_WIRE=1 dotnet run --project tests/Fuaran.Core.Compute.Tests
-# class since v0.51.0: additive
+# class since v0.52.0: additive
 doc	columnOp	sha256:6e529d2f6ec7e4c4412c5b2374b4065e2bff8d9b62b4ef6a5850a7ef259fd3ad	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Int","v":1}}
 doc	columnOp / AggFn.Count	sha256:4988a3cc88195427113ead0a9e89c697000a602acc003d0e7efab856f10aedae	{"$type":"applyTransform","pipeline":[{"$type":"groupBy","aggs":[{"fn":"count","name":"s","of":"s","weight":"s"}],"keys":["s"]}]}
 doc	columnOp / AggFn.CountDistinct	sha256:98474f3b010d11f281471dc728eae27111d16d9c5023bead37a41b4d9cd9064d	{"$type":"applyTransform","pipeline":[{"$type":"groupBy","aggs":[{"fn":"countDistinct","name":"s","of":"s","weight":"s"}],"keys":["s"]}]}
@@ -42,6 +42,7 @@ doc	columnOp / Cell.Date	sha256:08542bb754e7bd94722ca461b9a8e45eca4093322a97cea5
 doc	columnOp / Cell.Decimal	sha256:15b9644c9660bc3098376a0e68604495d86a264dc3364eca6bde4efa89c03999	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Decimal","v":"s"}}
 doc	columnOp / Cell.Float	sha256:585d5fa97efe6d67f456d60e07a3e2a4a867b984a9fd090a7efe71a7566424f0	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Float","v":1.5}}
 doc	columnOp / Cell.Int	sha256:6e529d2f6ec7e4c4412c5b2374b4065e2bff8d9b62b4ef6a5850a7ef259fd3ad	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Int","v":1}}
+doc	columnOp / Cell.Int64	sha256:51bcf855d4b7e1686de139c96527c5096d87cce234173a5f0e53c92c0b20edf7	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Int64","v":"1"}}
 doc	columnOp / Cell.Null	sha256:0b14e4bbc74b79ad6e57707271888c56406dacf37b93351f37cc996c66a8a109	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Null"}}
 doc	columnOp / Cell.Str	sha256:969eb512d888adb501a918c9fabba9261fa09e55760f6d2594b7731f9058f697	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Str","v":"s"}}
 doc	columnOp / Cell.Timestamp	sha256:b71f59549333deebc795aaecf27f7c70b6390971aafedc0108cb1dfb093ba3e2	{"$type":"setCell","col":"s","row":1,"value":{"$type":"Timestamp","v":"s"}}
@@ -70,6 +71,7 @@ doc	columnOp / ColumnData.Bools	sha256:5f39755c874b745239d35d2bec344cfd9cf8fe19b
 doc	columnOp / ColumnData.Dates	sha256:6460c6209577dc2c5ce35b2acb19a1dd8d27b049321d09aa8ab92234416557a4	{"$type":"setColumn","column":{"cells":[{"$type":"Date","v":"1970-01-02"}],"name":"s","type":"date"}}
 doc	columnOp / ColumnData.Decimals	sha256:2f5c2b2b118ba04cb35a4853b684ddde1cb2ca50c3d0989d2984e2cafc4781d5	{"$type":"setColumn","column":{"cells":[{"$type":"Decimal","v":"s"}],"name":"s","type":"decimal"}}
 doc	columnOp / ColumnData.Floats	sha256:0e87f438b325b4244fa1df09f422bf1c224c318e1ca9be3f527e74aaa517b89b	{"$type":"setColumn","column":{"cells":[{"$type":"Float","v":1.5}],"name":"s","type":"float"}}
+doc	columnOp / ColumnData.Int64s	sha256:61cba463e5165b8f45b08bb3fc1f36838f30dd8d729b0d0b27a63fa813a624b3	{"$type":"setColumn","column":{"cells":[{"$type":"Int64","v":"1"}],"name":"s","type":"int64"}}
 doc	columnOp / ColumnData.Ints	sha256:316ae9f217bffc546e9726879ceaa18d2273c3fcce3deeb17ef1acdad7c12aa9	{"$type":"setColumn","column":{"cells":[{"$type":"Int","v":1}],"name":"s","type":"int"}}
 doc	columnOp / ColumnData.Strs	sha256:670127ce62aa29872baa31fee66a54ddc9c9bff8bf6ef50860c3aa879cc161c6	{"$type":"setColumn","column":{"cells":[{"$type":"Str","v":"s"}],"name":"s","type":"string"}}
 doc	columnOp / ColumnData.Timestamps	sha256:63c3c41433685fa32c1b17aa0330a7df4c06bf071680832f946eac85f6a2b81b	{"$type":"setColumn","column":{"cells":[{"$type":"Timestamp","v":"1970-01-01T00:00:01.1Z"}],"name":"s","type":"timestamp"}}
@@ -83,6 +85,7 @@ doc	columnOp / ColumnType.BoolType	sha256:f99659b91d556fce9e5c1ff69e087ff7d6f24b
 doc	columnOp / ColumnType.DateType	sha256:59b6ec7eb1b598ade2b80e9284f9299e094ffabfabe3b981b1962206b7c64fb1	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"cast","expr":{"$type":"col","name":"s"},"type":"date"}}]}
 doc	columnOp / ColumnType.DecimalType	sha256:932a81601d833f60fab801e9afea209e631fe21a4729151aa4d3558cd1894041	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"cast","expr":{"$type":"col","name":"s"},"type":"decimal"}}]}
 doc	columnOp / ColumnType.FloatType	sha256:07e4e5c07788dddbdec0a3d1892ea0aa9a4a04ef923b3219c87c0544af581f42	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"cast","expr":{"$type":"col","name":"s"},"type":"float"}}]}
+doc	columnOp / ColumnType.Int64Type	sha256:31b33cba9d2fad59af524d105692fca1bdd3d513749c52c09d218ffb74cc20ad	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"cast","expr":{"$type":"col","name":"s"},"type":"int64"}}]}
 doc	columnOp / ColumnType.IntType	sha256:64655cd1ef46c43612ec223ae99e58dbf8191a87f17eae83551455e6d4a06383	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"cast","expr":{"$type":"col","name":"s"},"type":"int"}}]}
 doc	columnOp / ColumnType.StringType	sha256:42cc2588473a149d8334e25e5fad021cf840b90850985e3618d333399546be35	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"cast","expr":{"$type":"col","name":"s"},"type":"string"}}]}
 doc	columnOp / ColumnType.TimestampType	sha256:3e4166a0305f4dd2435fb58c9b10c2bf218b4f8d83ceeaeda9875c08382773c4	{"$type":"applyTransform","pipeline":[{"$type":"filter","pred":{"$type":"cast","expr":{"$type":"col","name":"s"},"type":"timestamp"}}]}

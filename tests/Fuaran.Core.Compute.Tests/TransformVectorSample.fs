@@ -356,6 +356,40 @@ module TransformVectorSample =
           "weighted-weight-unread-refused"
           "weighted-pivot-refused" ]
 
+    /// The 64-bit integer shapes (Phase 895, D895.1), one vector each after the weighted ones, over the
+    /// 64-bit integer table: a column across the 32-bit boundary and past 2^53 through every verb, its
+    /// arithmetic with an int and a decimal, each cast, each aggregate, a grouping, join, sort and window
+    /// key, and the refusals by name — a float beside it, a division, a transcendental function, and
+    /// each overflow, none wrapped.
+    let private int64ShapeNames =
+        [ "int64-filter"
+          "int64-compare-int"
+          "int64-compare-decimal"
+          "int64-derive-int"
+          "int64-derive-decimal"
+          "int64-scalar"
+          "int64-cast-out"
+          "int64-cast-in"
+          "int64-group-agg"
+          "int64-group-key"
+          "int64-join"
+          "int64-join-int"
+          "int64-sort"
+          "int64-distinct"
+          "int64-window"
+          "int64-window-order"
+          "int64-pivot"
+          "int64-unpivot"
+          "int64-union"
+          "int64-in-list"
+          "int64-float-refused"
+          "int64-div-refused"
+          "int64-sqrt-refused"
+          "int64-add-overflow-refused"
+          "int64-sum-overflow-refused"
+          "int64-window-overflow-refused"
+          "int64-cast-overflow-refused" ]
+
     /// Every shape after the base draws, in the order the iterations take them.
     let private drawnShapeNames =
         decimalShapeNames
@@ -373,6 +407,7 @@ module TransformVectorSample =
         @ glmShapeNames
         @ seededShapeNames
         @ weightedShapeNames
+        @ int64ShapeNames
 
     /// Every shape a vector is rendered for, in the order the iterations take them.
     let shapeNames = baseShapeNames @ drawnShapeNames
@@ -1600,6 +1635,155 @@ module TransformVectorSample =
 
         table, pipelineOf (iteration % List.length baseShapeNames)
 
+    /// The 64-bit integer table (Phase 895): a tie-heavy string key; a 64-bit integer column `k` whose
+    /// values straddle the 32-bit range and pass 2^53, where no double holds them, with a null; and an
+    /// int `v`, a float `w` and a decimal `m` beside it. Any three consecutive rows hold a value outside
+    /// the 32-bit range.
+    let int64Table (rows: int) (offset: int) : Table =
+        let keys = [| "a"; "b"; "c" |]
+
+        let ks =
+            [| Int64 9007199254740993L
+               Int64 -2147483649L
+               Int64 2147483648L
+               Null
+               Int64 9007199254740992L
+               Int64 1L
+               Int64 -9007199254740993L |]
+
+        { Schema =
+            [ Field.create "g" StringType
+              Field.create "k" Int64Type
+              Field.create "v" IntType
+              Field.create "w" FloatType
+              Field.create "m" DecimalType ]
+          Columns =
+            [ KitColumn.create "g" StringType [ for i in 0 .. rows - 1 -> Str keys[i % 3] ]
+              KitColumn.create "k" Int64Type [ for i in 0 .. rows - 1 -> ks[(i + offset) % 7] ]
+              KitColumn.create "v" IntType [ for i in 0 .. rows - 1 -> Int(i * 3 - offset) ]
+              KitColumn.create "w" FloatType [ for i in 0 .. rows - 1 -> Float(float (i + offset) / 4.0) ]
+              KitColumn.create "m" DecimalType [ for i in 0 .. rows - 1 -> cents (i * 137 - offset * 25) ] ] }
+
+    let private int64PipelineOf (shape: string) (rows: int) (offset: int) : Transform list =
+        let k = Col "k"
+        let l (v: int64) = Lit(Int64 v)
+        let other = Embedded(int64Table (rows - 1) offset)
+
+        let window name fn ofCol order =
+            Window
+                { PartitionBy = [ "g" ]
+                  OrderBy = order
+                  Fn = fn
+                  Of = ofCol
+                  As = name }
+
+        match shape with
+        | "int64-filter" -> [ Filter(Binary(Ge, k, l 9007199254740992L)) ]
+        | "int64-compare-int" ->
+            [ Derive("above", Binary(Gt, k, Lit(Int System.Int32.MaxValue)))
+              Derive("eq", Binary(Eq, k, Lit(Int 1))) ]
+        | "int64-compare-decimal" -> [ Filter(Binary(Lt, k, Col "m")) ]
+        | "int64-derive-int" ->
+            [ Derive("sum", Binary(Add, k, Col "v"))
+              Derive("diff", Binary(Sub, Col "v", k))
+              Derive("prod", Binary(Mul, k, Lit(Int -2)))
+              Derive("rem", Binary(Mod, k, Lit(Int 7))) ]
+        | "int64-derive-decimal" -> [ Derive("t", Binary(Add, k, Col "m")); Derive("p", Binary(Mul, k, Col "m")) ]
+        | "int64-scalar" ->
+            [ Derive("abs", ApplyFn(Abs, [ k ]))
+              Derive("round", ApplyFn(Round, [ k ]))
+              Derive("pow", ApplyFn(Pow, [ Binary(Mod, k, Lit(Int 1000)); Lit(Int 3) ]))
+              Derive("least", ApplyFn(Least, [ k; Lit(Int 0) ]))
+              Derive("text", ApplyFn(Concat, [ Lit(Str "#"); k ]))
+              Derive(
+                  "q",
+                  Quotient(
+                      k,
+                      Lit(Int 3),
+                      { Scale = Slot.Lit 2
+                        Mode = RoundingMode.HalfEven }
+                  )
+              ) ]
+        | "int64-cast-out" ->
+            [ Derive("f", Cast(FloatType, k))
+              Derive("d", Cast(DecimalType, k))
+              Derive("s", Cast(StringType, k))
+              Derive("b", Cast(BoolType, k)) ]
+        | "int64-cast-in" ->
+            [ Derive("fromInt", Cast(Int64Type, Col "v"))
+              Derive("fromFloat", Cast(Int64Type, Col "w"))
+              Derive("fromDecimal", Cast(Int64Type, Col "m"))
+              Derive("fromText", Cast(Int64Type, Cast(StringType, k))) ]
+        | "int64-group-agg" ->
+            [ GroupBy(
+                  [ "g" ],
+                  [ agg "s" Sum "k"
+                    agg "lo" Min "k"
+                    agg "hi" Max "k"
+                    agg "n" Count "k"
+                    agg "nd" CountDistinct "k"
+                    agg "mean" Mean "k"
+                    agg "first" First "k"
+                    agg "last" Last "k" ]
+              ) ]
+        | "int64-group-key" -> [ GroupBy([ "k" ], [ agg "n" Count "g" ]) ]
+        | "int64-join" -> [ Join(other, [ "k", "k" ], Inner) ]
+        // A 64-bit integer key beside an int key: an int64 equals only an int64, so nothing matches.
+        | "int64-join-int" -> [ Join(other, [ "k", "v" ], Left) ]
+        | "int64-sort" -> [ Transform.sortBy [ "k", Desc ] ]
+        | "int64-distinct" -> [ Project [ "k", "k" ]; Distinct ]
+        | "int64-window" ->
+            [ window "run" CumulSum "k" [ "v", Asc ]
+              window "roll" RollingSum "k" [ "v", Asc ]
+              window "mean" RollingMean "k" [ "v", Asc ]
+              window "hi" CumulMax "k" [ "v", Asc ]
+              window "prev" Lag "k" [ "v", Asc ] ]
+        | "int64-window-order" ->
+            [ window "rn" RowNumber "k" [ "k", Asc ]
+              window "rank" DenseRank "k" [ "k", Desc ] ]
+        | "int64-pivot" ->
+            [ Pivot
+                  { Index = [ "v" ]
+                    On = "g"
+                    Values = "k"
+                    Agg = Sum } ]
+        | "int64-unpivot" -> [ Unpivot([ "g" ], [ "k" ]) ]
+        | "int64-union" -> [ Union other ]
+        | "int64-in-list" -> [ Filter(InList(k, [ l 9007199254740993L; Lit(Int 1); Lit(Decimal "2147483648") ])) ]
+        | "int64-float-refused" -> [ Derive("x", Binary(Add, k, Col "w")) ]
+        | "int64-div-refused" -> [ Derive("x", Binary(Div, k, Col "v")) ]
+        | "int64-sqrt-refused" -> [ Derive("x", ApplyFn(Sqrt, [ k ])) ]
+        | "int64-add-overflow-refused" -> [ Derive("x", Binary(Add, k, l System.Int64.MaxValue)) ]
+        | "int64-sum-overflow-refused" -> [ Derive("big", l System.Int64.MaxValue); GroupBy([], [ agg "s" Sum "big" ]) ]
+        | "int64-window-overflow-refused" ->
+            [ Derive("big", l System.Int64.MaxValue)
+              window "run" CumulSum "big" [ "v", Asc ] ]
+        | _ -> [ Derive("x", Cast(IntType, k)) ]
+
+    /// Every 64-bit integer shape's answer over `int64Table 5 0`, one line each, as `seededRender` renders
+    /// the seeded shapes': the node leg prints it under Fable, where an `int64` is a BigInt, and the
+    /// suite holds it equal to this host's line for line (Phase 895) — every cell, type and refusal. Each
+    /// line also carries the pipeline's wire string and whether it decodes to the pipeline it encodes.
+    let int64Render () : string =
+        let table = int64Table 5 0
+
+        int64ShapeNames
+        |> List.map (fun shape ->
+            let pipeline = int64PipelineOf shape 5 0
+            let wire = DataFrameCodec.encodePipeline pipeline
+
+            shape
+            + " "
+            + wire
+            + (if DataFrameCodec.decodePipeline wire = Ok pipeline then
+                   " round-trips "
+               else
+                   " DOES-NOT-ROUND-TRIP ")
+            + (match DataFrame.evalPipeline pipeline table with
+               | Ok t -> ColumnCodec.encode (Embedded t)
+               | Error e -> "error " + DataFrame.errorString e))
+        |> String.concat "\n"
+
     /// One drawn sample. The first sixteen iterations are the base shapes above; from there each
     /// takes the next decimal shape (Phase 277) over the decimal table, with three rows or more so
     /// that a present decimal exists for each refusal to meet. Both read the same two draws, so the
@@ -1632,6 +1816,8 @@ module TransformVectorSample =
                 (seededTable, seededPipelineOf shape), r2
             elif shape.StartsWith "weighted-" then
                 (weightedTable, weightedPipelineOf shape), r2
+            elif shape.StartsWith "int64-" then
+                (int64Table rows offset, int64PipelineOf shape rows offset), r2
             else
                 (decimalTable rows offset, decimalPipelineOf shape rows offset), r2
 

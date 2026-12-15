@@ -87,13 +87,23 @@ module DataFrame =
         | Date s -> s
         | Timestamp s -> s
         | Decimal s -> DecimalText.tryCanonical s |> Option.defaultValue s
+        // Phase 895: the canonical digits, `Int64Text`'s form.
+        | Int64 v -> string v
         | Null -> ""
 
+    /// A cell in the float carrier: an int or a float. A 64-bit integer is not in it (Phase 895): no
+    /// operation reads one as a float unless the pipeline casts it.
     let private asNum (c: Cell) : float option =
         match c with
         | Int i -> Some(float i)
         | Float f -> Some f
-        | _ -> None
+        | Int64 _
+        | Bool _
+        | Str _
+        | Date _
+        | Timestamp _
+        | Decimal _
+        | Null -> None
 
     /// The canonical, host-deterministic token for ONE cell (Phase 41; made public in Phase 98). A raw
     /// `Cell` keys a `Map`/`Set` on each host's float comparison/equality semantics, which differ for
@@ -122,6 +132,8 @@ module DataFrame =
         // and a decimal never shares a token with an int or a float of the same value — Core's
         // `Cell.token` spelling, which this function agrees with case for case.
         | Decimal _ -> Cell.token c
+        // Phase 895: Core's `l:` tag, so `Int64 1L` and `Int 1` are two values, as Core's token says.
+        | Int64 _ -> Cell.token c
         | Null -> "n:"
 
     /// The canonical, host-deterministic grouping/dedup key for a row's cells — `cellToken` per cell,
@@ -278,6 +290,7 @@ module DataFrame =
             | Date x, Date y
             | Timestamp x, Timestamp y -> System.String.Equals(x, y)
             | Decimal _, Decimal _ -> System.String.Equals(Cell.token a, Cell.token b)
+            | Int64 x, Int64 y -> x = y
             | Null, Null -> true
             | _ -> false
 
@@ -298,6 +311,8 @@ module DataFrame =
             | Timestamp s -> mix 6 (hash s)
             | Null -> mix 7 0
             | Decimal _ -> mix 8 (hash (Cell.token c))
+            // Phase 895: through the token, so the hash is one 32-bit value on every host.
+            | Int64 _ -> mix 9 (hash (Cell.token c))
 
         /// Token equality over rows of cells, cell by cell: two rows are equal exactly when their
         /// `rowTokenString`s are (that string is length-prefixed per cell and so injective: equal
@@ -390,11 +405,17 @@ module DataFrame =
         | Date _
         | Timestamp _
         | Decimal _
+        | Int64 _
         | Null -> nan
 
     let private compareCells (a: Cell) (b: Cell) : int option =
         match a, b with
         | (Int _ | Float _), (Int _ | Float _) -> Some(compareNum (numOf a) (numOf b))
+        // Phase 895: a 64-bit integer against an integer of either width or a decimal compares
+        // EXACTLY (`Cell.compare`); against a float it is incomparable, a type error, as
+        // `ColumnType.widens` relates the two in neither direction.
+        | Int64 _, (Int64 _ | Int _ | Decimal _)
+        | (Int _ | Decimal _), Int64 _ -> Cell.compare a b
         // Phase 277: a decimal against a decimal or an int compares EXACTLY (`Cell.compare`, the
         // column layer's one order, `DecimalText.compare` underneath); against a float it is
         // incomparable, a type error, as `ColumnType.widens` refuses that retype.
@@ -414,6 +435,11 @@ module DataFrame =
         | Decimal _, Decimal _ -> Cell.compare a b = Some 0
         | Decimal _, _
         | _, Decimal _ -> false
+        // Phase 895: a 64-bit integer matches only a 64-bit integer of the same value, as a decimal
+        // matches only a decimal (`RowHash`'s coder agrees).
+        | Int64 x, Int64 y -> x = y
+        | Int64 _, _
+        | _, Int64 _ -> false
         | _ ->
             match compareCells a b with
             | Some 0 -> true
@@ -488,7 +514,14 @@ module DataFrame =
         match c with
         | Decimal s -> Some s
         | Int i -> Some(string i)
-        | _ -> None
+        // Phase 895: a 64-bit integer widens into a decimal exactly (`ColumnType.widens`).
+        | Int64 v -> Some(string v)
+        | Float _
+        | Bool _
+        | Str _
+        | Date _
+        | Timestamp _
+        | Null -> None
 
     /// The refusal a `Decimal` beside a `Float` meets (Phase 277), naming both types and the `Cast`
     /// that resolves it: `widens` refuses that retype in either direction, so nothing converts
@@ -525,12 +558,76 @@ module DataFrame =
             )
         | _ -> Error(TypeError "not an arithmetic operator")
 
+    // ---- Phase 895: the 64-bit integer (`docs/decisions/D0895.1.md`) ----
+    //
+    // Arithmetic over a 64-bit integer is exact and is carried as decimal TEXT (`DecimalArith`), the
+    // one integer arithmetic that answers the same digits on every host: under JavaScript an int64 is
+    // a BigInt, and the text never meets either host's machine integer. A result outside the signed
+    // 64-bit range is refused by name with its exact digits, never wrapped.
+
+    /// The refusal a 64-bit integer beside a float meets (Phase 895): `widens` relates the two in
+    /// neither direction, so nothing turns one into the other unless the pipeline casts.
+    let private int64FloatMismatch (what: string) : EvalError =
+        TypeError(
+            what
+            + " between a 64-bit integer and a float: cast one to the other's type first — Cast(int64, …) "
+            + "or Cast(decimal, …) to keep the value exact, Cast(float, …) to compute approximately"
+        )
+
+    /// `Div` with a 64-bit integer operand (Phase 895): a quotient of integers is a float under the
+    /// 32-bit rule, and a 64-bit integer is never read as a float in silence.
+    let private int64Division: EvalError =
+        TypeError(
+            "division of a 64-bit integer names its result: Cast(float, …) to compute approximately, "
+            + "or write Quotient(dividend, divisor, { Scale; Mode }) for an exact decimal"
+        )
+
+    /// A 64-bit integer answer from exact digits: the value, or the named overflow carrying the
+    /// exact result where it leaves the signed 64-bit range.
+    let private int64Result (ctx: string) (r: string option) : Result<Cell, EvalError> =
+        match r with
+        | Some text ->
+            match Int64Text.tryParse text with
+            | Some v -> Ok(Int64 v)
+            | None -> Error(OverflowError(ctx + " overflowed int64: " + text))
+        | None -> Error(TypeError(ctx + ": an operand is not an integer"))
+
+    /// `Add` / `Sub` / `Mul` / `Mod` over two integers at least one of which is a 64-bit integer
+    /// (Phase 895): exact, an `Int64`, refused past 64 bits; `Mod` by zero is `Null`, as an int's is.
+    let private int64Arith (op: BinOp) (x: string) (y: string) : Result<Cell, EvalError> =
+        match op with
+        | Add -> int64Result "add" (DecimalArith.add x y)
+        | Sub -> int64Result "sub" (DecimalArith.sub x y)
+        | Mul -> int64Result "mul" (DecimalArith.mul x y)
+        | Mod ->
+            if y = "0" then
+                Ok Null
+            else
+                int64Result "mod" (DecimalArith.rem x y)
+        | Div -> Error int64Division
+        | Eq
+        | Ne
+        | Lt
+        | Le
+        | Gt
+        | Ge
+        | And
+        | Or
+        | Contains
+        | StartsWith
+        | EndsWith -> Error(TypeError "not an arithmetic operator")
+
     let private arith (op: BinOp) (a: Cell) (b: Cell) : Result<Cell, EvalError> =
         match a, b with
         | Null, _
         | _, Null -> Ok Null
-        | Decimal _, (Decimal _ | Int _)
-        | Int _, Decimal _ ->
+        | Int64 _, Float _
+        | Float _, Int64 _ -> Error(int64FloatMismatch "arithmetic")
+        | Int64 x, Int64 y -> int64Arith op (string x) (string y)
+        | Int64 x, Int y -> int64Arith op (string x) (string y)
+        | Int x, Int64 y -> int64Arith op (string x) (string y)
+        | Decimal _, (Decimal _ | Int _ | Int64 _)
+        | (Int _ | Int64 _), Decimal _ ->
             match decimalText a, decimalText b with
             | Some x, Some y -> decimalArith op x y
             | _ -> Error(TypeError "arithmetic on a non-numeric operand")
@@ -622,6 +719,8 @@ module DataFrame =
                 match a, b with
                 | Decimal _, Float _
                 | Float _, Decimal _ -> Error(decimalFloatMismatch "comparison")
+                | Int64 _, Float _
+                | Float _, Int64 _ -> Error(int64FloatMismatch "comparison")
                 | _ -> Error(TypeError "comparison between incompatible types")
             | Some c ->
                 let r =
@@ -740,6 +839,23 @@ module DataFrame =
         | "day" -> Ok days
         | other -> Error(TypeError("dateTrunc: unknown unit '" + other + "'"))
 
+    /// The exact decimal digits of a float that holds an integer (Phase 895): below 2^53 in magnitude
+    /// through the 64-bit integer it is, which every host converts exactly; above it the float is an
+    /// integer times a power of two, and the product is formed in decimal text, so no host's
+    /// formatting of a large float decides a digit.
+    let private exactIntegerDigits (t: float) : string =
+        if abs t < 9007199254740992.0 then
+            string (int64 t)
+        else
+            let mutable k = t
+            let mutable scale = "1"
+
+            while abs k >= 9007199254740992.0 do
+                k <- k / 2.0
+                scale <- (DecimalArith.mul scale "2").Value
+
+            (DecimalArith.mul (string (int64 k)) scale).Value
+
     let private castCell (ty: ColumnType) (c: Cell) : Result<Cell, EvalError> =
         match c with
         | Null -> Ok Null
@@ -757,6 +873,12 @@ module DataFrame =
                         match DecimalText.tryToFloat s with
                         | Some f -> Ok(Float f)
                         | None -> Error(TypeError("cannot cast decimal '" + s + "' to float: outside the float range"))
+                    // Phase 895: the nearest float to the 64-bit integer, read through its digits as a
+                    // decimal's are, so every host rounds it alike. The cast is the pipeline asking.
+                    | Int64 v ->
+                        match DecimalText.tryToFloat (string v) with
+                        | Some f -> Ok(Float f)
+                        | None -> Error(TypeError("cannot cast int64 '" + string v + "' to float"))
                     | Str s ->
                         match
                             System.Double.TryParse(
@@ -791,6 +913,12 @@ module DataFrame =
                     | Some v when inInt32Range v -> Ok(Int(int v))
                     | Some _
                     | None -> Error(OverflowError("decimal→int cast out of int32 range: " + s))
+                // Phase 895: inside the int32 band the value, outside it a named overflow.
+                | Int64 v ->
+                    if v >= int64 System.Int32.MinValue && v <= int64 System.Int32.MaxValue then
+                        Ok(Int(int v))
+                    else
+                        Error(OverflowError("int64→int cast out of int32 range: " + string v))
                 | Bool b -> Ok(Int(if b then 1 else 0))
                 | Str s ->
                     match System.Int32.TryParse s with
@@ -801,6 +929,7 @@ module DataFrame =
                 match c with
                 | Bool _ -> Ok c
                 | Int i -> Ok(Bool(i <> 0))
+                | Int64 v -> Ok(Bool(v <> 0L))
                 | _ -> Error(TypeError "cannot cast to bool")
             // Phase 423 (operator ruling 2026-10-10, `DECISIONS.md` D18): a text that is not the
             // canonical form is REFUSED by name. Core `1.0.0`'s date column holds calendar days and
@@ -833,6 +962,8 @@ module DataFrame =
                     | Some canonical -> Ok(Decimal canonical)
                     | None -> Error(TypeError("cannot cast '" + s + "' to decimal"))
                 | Int i -> Ok(Decimal(string i))
+                // Phase 895: exactly, its digits.
+                | Int64 v -> Ok(Decimal(string v))
                 | Float f ->
                     match DecimalArith.ofFloat f with
                     | Some text -> Ok(Decimal text)
@@ -842,6 +973,58 @@ module DataFrame =
                     | Some canonical -> Ok(Decimal canonical)
                     | None -> Error(TypeError("cannot cast '" + s + "' to decimal"))
                 | _ -> Error(TypeError "cannot cast to decimal")
+            // Phase 895. An int is exactly a 64-bit integer; a decimal and a finite float are truncated
+            // toward zero, exactly, a value outside the 64-bit range a named overflow; a string is read
+            // only in `Int64Text`'s canonical form; a bool is `0` or `1`, as for an int.
+            | Int64Type ->
+                match c with
+                | Int64 _ -> Ok c
+                | Int i -> Ok(Int64(int64 i))
+                | Bool b -> Ok(Int64(if b then 1L else 0L))
+                | Decimal s ->
+                    match DecimalArith.parts s with
+                    | Some(negative, digits, scale) ->
+                        let whole =
+                            if scale >= digits.Length then
+                                "0"
+                            else
+                                digits.Substring(0, digits.Length - scale)
+
+                        match Int64Text.tryParse (DecimalArith.render negative whole 0) with
+                        | Some v -> Ok(Int64 v)
+                        | None -> Error(OverflowError("decimal→int64 cast out of int64 range: " + s))
+                    | None -> Error(TypeError("cannot cast '" + s + "' to int64"))
+                | Float f ->
+                    if System.Double.IsNaN f || System.Double.IsInfinity f then
+                        Error(TypeError "cannot cast a non-finite float to int64")
+                    else
+                        let digits = exactIntegerDigits (truncate f)
+
+                        match Int64Text.tryParse digits with
+                        | Some v -> Ok(Int64 v)
+                        | None ->
+                            Error(
+                                OverflowError(
+                                    "float→int64 cast out of int64 range: "
+                                    + Canonical.write Rendering.CrossHost (JFloat f)
+                                )
+                            )
+                | Str s ->
+                    match Int64Text.tryParse s with
+                    | Some v -> Ok(Int64 v)
+                    | None ->
+                        // Canonical integer digits that `Int64Text` does not read lie outside the range.
+                        if DecimalText.tryCanonical s = Some s && not (s.Contains ".") then
+                            Error(OverflowError("cannot cast '" + s + "' to int64: outside the 64-bit range"))
+                        else
+                            Error(
+                                TypeError(
+                                    "cannot cast '" + s + "' to int64: not the canonical decimal text of an integer"
+                                )
+                            )
+                | Date _
+                | Timestamp _
+                | Null -> Error(TypeError "cannot cast to int64")
 
     /// Round half away from zero — host-independent (not `Math.Round`'s banker's rounding, which
     /// diverges between .NET and JS). Pinned so the three evaluators agree.
@@ -866,6 +1049,9 @@ module DataFrame =
         | Int i -> read (float i)
         | Float f -> read f
         | Decimal _ -> Error(TypeError "interpolate: a decimal operand is refused; cast it to a float first (Cast)")
+        // Phase 895: a curve reads a float, and a 64-bit integer is not read as one unasked.
+        | Int64 _ ->
+            Error(TypeError "interpolate: a 64-bit integer operand is refused; cast it to a float first (Cast)")
         | Bool _
         | Str _
         | Date _
@@ -885,7 +1071,8 @@ module DataFrame =
             match c with
             | Null -> Ok Null
             | Decimal _
-            | Int _ -> decimalResult "rounded" (decimalText c |> Option.bind (DecimalArith.quantize mode scale))
+            | Int _
+            | Int64 _ -> decimalResult "rounded" (decimalText c |> Option.bind (DecimalArith.quantize mode scale))
             | Float _ -> Error(decimalFloatMismatch "rounding")
             | _ -> Error(TypeError "rounding of a non-numeric")
 
@@ -905,7 +1092,7 @@ module DataFrame =
             match a, b with
             | Null, _
             | _, Null -> Ok Null
-            | (Decimal _ | Int _), (Decimal _ | Int _) ->
+            | (Decimal _ | Int _ | Int64 _), (Decimal _ | Int _ | Int64 _) ->
                 match decimalText a, decimalText b with
                 | Some x, Some y ->
                     match DecimalArith.divide mode scale x y with
@@ -1011,6 +1198,28 @@ module DataFrame =
 
         if n = 0 then Ok(Int 1) else go None (int64 x) n
 
+    /// The 64-bit integer power (Phase 895): the exact product by squaring, over decimal text. A
+    /// partial product only grows in magnitude once `|x| >= 2`, so the first one past the 64-bit range
+    /// means the power is past it too, and the refusal names the power (`x^n`) rather than a partial
+    /// product. Called with `n >= 0`.
+    let private powInt64Exact (x: int64) (n: int) : Result<Cell, EvalError> =
+        let past = OverflowError("pow overflowed int64: " + string x + "^" + string n)
+
+        let rec go (acc: string) (b: string) (k: int) : Result<Cell, EvalError> =
+            let acc' = if k % 2 = 1 then (DecimalArith.mul acc b).Value else acc
+
+            match Int64Text.tryParse acc' with
+            | None -> Error past
+            | Some v when k / 2 = 0 -> Ok(Int64 v)
+            | Some _ ->
+                let b2 = (DecimalArith.mul b b).Value
+
+                match Int64Text.tryParse b2 with
+                | Some _ -> go acc' b2 (k / 2)
+                | None -> Error past
+
+        if n = 0 then Ok(Int64 1L) else go "1" (string x) n
+
     /// A cell from one of `Elementary`'s special-value tables (D43 item 3, carried by D52): a NaN
     /// is D16's one NaN, the table's own value is that value, an input outside the reals is `Null`
     /// (as `Div` by zero is), and every other input is the pinned routine's — `compute`, called only
@@ -1057,6 +1266,8 @@ module DataFrame =
                 | Int i -> Ok(Int(abs i))
                 | Float f -> Ok(Float(abs f))
                 | Decimal s -> decimalResult "abs" (DecimalArith.abs s)
+                // Phase 895: exact; the magnitude of the least 64-bit integer is past the range.
+                | Int64 v -> int64Result "abs" (DecimalArith.abs (string v))
                 | _ -> Error(TypeError "abs of a non-numeric"))
         // Over a decimal `Round`, `Floor` and `Ceil` are scale-0 `Rounded`s under their pinned modes
         // (Phase 277) — exact, through the one rounding kernel; over the numeric family, unchanged.
@@ -1064,6 +1275,8 @@ module DataFrame =
             unary (fun c ->
                 match c with
                 | Decimal _ -> roundedCell RoundingMode.HalfUp 0 c
+                // Phase 895: an integer is its own rounding, and stays a 64-bit integer.
+                | Int64 _ -> Ok c
                 | _ ->
                     match asNum c with
                     | Some f -> Ok(Float(roundHalfAway f))
@@ -1072,6 +1285,8 @@ module DataFrame =
             unary (fun c ->
                 match c with
                 | Decimal _ -> roundedCell RoundingMode.Floor 0 c
+                // Phase 895: an integer is its own rounding, and stays a 64-bit integer.
+                | Int64 _ -> Ok c
                 | _ ->
                     match asNum c with
                     | Some f -> Ok(Float(floor f))
@@ -1080,6 +1295,8 @@ module DataFrame =
             unary (fun c ->
                 match c with
                 | Decimal _ -> roundedCell RoundingMode.Ceiling 0 c
+                // Phase 895: an integer is its own rounding, and stays a 64-bit integer.
+                | Int64 _ -> Ok c
                 | _ ->
                     match asNum c with
                     | Some f -> Ok(Float(ceil f))
@@ -1183,6 +1400,8 @@ module DataFrame =
             unary (fun c ->
                 match c with
                 | Decimal _ -> Error(TypeError "sqrt of a decimal is not exact: write Sqrt(Cast(float, x))")
+                | Int64 _ ->
+                    Error(TypeError "sqrt of a 64-bit integer reads it as a float: write Sqrt(Cast(float, x))")
                 | _ ->
                     match asNum c with
                     // A negative root is undefined over the reals; answer `Null`, the same way `Div` by
@@ -1202,6 +1421,16 @@ module DataFrame =
                 | Decimal _, _
                 | _, Decimal _ -> Error(TypeError "pow of a decimal is not exact: write Pow(Cast(float, x), n)")
                 | Int b, Int n -> if n >= 0 then powIntExact b n else reciprocal (float b) n
+                // Phase 895: a 64-bit integer base under an int exponent at or above zero is exact, its
+                // overflow refused; every other power with a 64-bit integer operand is a float, refused
+                // by name.
+                | Int64 b, Int n when n >= 0 -> powInt64Exact b n
+                | Int64 _, _
+                | _, Int64 _ ->
+                    Error(
+                        TypeError
+                            "pow of a 64-bit integer answers a 64-bit integer only under an int exponent at or above zero: write Pow(Cast(float, x), y) otherwise"
+                    )
                 | x, Int n ->
                     match asNum x with
                     | Some f ->
@@ -1217,6 +1446,7 @@ module DataFrame =
             unary (fun c ->
                 match c with
                 | Decimal _ -> Error(TypeError "exp of a decimal is not exact: write Exp(Cast(float, x))")
+                | Int64 _ -> Error(TypeError "exp of a 64-bit integer reads it as a float: write Exp(Cast(float, x))")
                 | _ ->
                     match asNum c with
                     | Some f -> Ok(expCell f)
@@ -1232,6 +1462,15 @@ module DataFrame =
                         TypeError(
                             name
                             + " of a decimal is not exact: write "
+                            + (if fn = Ln then "Ln" else "Log10")
+                            + "(Cast(float, x))"
+                        )
+                    )
+                | Int64 _ ->
+                    Error(
+                        TypeError(
+                            name
+                            + " of a 64-bit integer reads it as a float: write "
                             + (if fn = Ln then "Ln" else "Log10")
                             + "(Cast(float, x))"
                         )
@@ -1895,10 +2134,12 @@ module DataFrame =
             | Of _
             | Unknown -> false
 
-        /// The exact family (Phase 277): a decimal, or an int, which promotes to one losslessly.
+        /// The exact family (Phase 277): a decimal, or an int or a 64-bit integer (Phase 895), each of
+        /// which promotes to one losslessly.
         let private exact (t: Typing) : bool =
             match t with
             | Of IntType
+            | Of Int64Type
             | Of DecimalType -> true
             | Absent
             | Of _
@@ -1907,6 +2148,14 @@ module DataFrame =
         /// Two exact operands at least one of which is a decimal — the pair decimal arithmetic takes.
         let private decimalPair (a: Typing) (b: Typing) : bool =
             exact a && exact b && (a = Of DecimalType || b = Of DecimalType)
+
+        /// Two integers at least one of which is a 64-bit integer — the pair 64-bit arithmetic takes
+        /// (Phase 895).
+        let private int64Pair (a: Typing) (b: Typing) : bool =
+            match a, b with
+            | Of Int64Type, (Of Int64Type | Of IntType)
+            | Of IntType, Of Int64Type -> true
+            | _ -> false
 
         /// A binary node's typing. Null propagates through every operator but the logical pair
         /// BEFORE any type is examined, so an `Absent` operand makes the node `Absent` there; the
@@ -1926,14 +2175,20 @@ module DataFrame =
                     match a, b with
                     | Of IntType, Of IntType -> Of IntType
                     | (Of IntType | Of FloatType), (Of IntType | Of FloatType) -> Of FloatType
-                    | _ -> if decimalPair a b then Of DecimalType else Unknown)
+                    | _ ->
+                        if int64Pair a b then Of Int64Type
+                        elif decimalPair a b then Of DecimalType
+                        else Unknown)
             // A decimal `Div` is refused on every row (it names `Quotient`), so no present value.
             | Div -> nullPropagating (fun () -> if numeric a && numeric b then Of FloatType else Unknown)
             | Mod ->
                 nullPropagating (fun () ->
                     match a, b with
                     | Of IntType, Of IntType -> Of IntType
-                    | _ -> if decimalPair a b then Of DecimalType else Unknown)
+                    | _ ->
+                        if int64Pair a b then Of Int64Type
+                        elif decimalPair a b then Of DecimalType
+                        else Unknown)
             | Eq
             | Ne
             | Lt
@@ -1943,7 +2198,7 @@ module DataFrame =
                 nullPropagating (fun () ->
                     match a, b with
                     | (Of IntType | Of FloatType), (Of IntType | Of FloatType)
-                    | (Of IntType | Of DecimalType), (Of IntType | Of DecimalType)
+                    | (Of IntType | Of Int64Type | Of DecimalType), (Of IntType | Of Int64Type | Of DecimalType)
                     | Of StringType, Of StringType
                     | Of DateType, Of DateType
                     | Of(TimestampType _), Of(TimestampType _)
@@ -2010,6 +2265,7 @@ module DataFrame =
                     | Of IntType -> Of IntType
                     | Of FloatType -> Of FloatType
                     | Of DecimalType -> Of DecimalType
+                    | Of Int64Type -> Of Int64Type
                     | Absent
                     | Of _
                     | Unknown -> Unknown)
@@ -2023,6 +2279,8 @@ module DataFrame =
                 unary (fun t ->
                     match t with
                     | Of DecimalType -> Of DecimalType
+                    // Phase 895: an integer is its own rounding.
+                    | Of Int64Type -> Of Int64Type
                     | Unknown -> Unknown
                     | Absent
                     | Of _ -> Of FloatType)
@@ -2044,6 +2302,8 @@ module DataFrame =
                     | Absent, _
                     | _, Absent -> Absent
                     | Of IntType, Of IntType -> Unknown
+                    // Phase 895: the exponent's sign decides between an `Int64` and a refusal.
+                    | Of Int64Type, Of IntType -> Unknown
                     | Unknown, _
                     | _, Unknown -> Unknown
                     | _ -> Of FloatType
@@ -2095,6 +2355,8 @@ module DataFrame =
             match b with
             | Absent -> Absent
             | Of IntType -> if n >= 0 then Of IntType else Of FloatType
+            // Phase 895: exact at or above zero; below it refused on every row.
+            | Of Int64Type -> if n >= 0 then Of Int64Type else Of FloatType
             | Unknown -> Unknown
             | Of _ -> Of FloatType
 
@@ -2112,6 +2374,7 @@ module DataFrame =
             match a with
             | Absent -> Absent
             | Of IntType
+            | Of Int64Type
             | Of DecimalType -> Of DecimalType
             | Of _
             | Unknown -> Unknown
@@ -2341,6 +2604,7 @@ module DataFrame =
                 | FloatType -> sawFloat <- true
                 | DecimalType -> sawDecimal <- true
                 | IntType
+                | Int64Type
                 | BoolType
                 | StringType
                 | DateType
@@ -4082,6 +4346,9 @@ module DataFrame =
                  // A decimal constant is read boxed: expressions over decimals are exact text
                  // arithmetic, and a filter's comparison of a carried column is the kernel's (Phase 280).
                  | Decimal _ -> NCell(present c)
+                 // Phase 895: a 64-bit integer constant is read boxed, as a decimal's is: expressions
+                 // over one are exact text arithmetic (`int64Arith`), outside the typed kernels.
+                 | Int64 _ -> NCell(present c)
                  | Null -> NNull)
             | RFail err -> Absent, NCell(fun _ -> fail err)
             | RBinary(op, a, b) ->
@@ -5897,6 +6164,8 @@ module DataFrame =
                 Micros: CodeMap<int64>
                 Instants: CodeMap<struct (float * int)>
                 DecVals: CodeMap<int64>
+                /// Phase 895: the 64-bit integers, by value.
+                Longs: CodeMap<int64>
                 Specials: int[]
                 /// The int direct table (token relation only): built from the first int vector a
                 /// fresh coder meets when its range is small.
@@ -5947,6 +6216,7 @@ module DataFrame =
               Micros = longs ()
               Instants = instants ()
               DecVals = longs ()
+              Longs = longs ()
               Specials = Array.create 4 -1
               IntDirect = Direct()
               DayDirect = Direct()
@@ -5966,6 +6236,7 @@ module DataFrame =
               Micros = System.Collections.Generic.Dictionary<int64, int>()
               Instants = System.Collections.Generic.Dictionary<struct (float * int), int>()
               DecVals = System.Collections.Generic.Dictionary<int64, int>()
+              Longs = System.Collections.Generic.Dictionary<int64, int>()
               Specials = Array.create 4 -1
               IntDirect = Direct()
               DayDirect = Direct()
@@ -6238,7 +6509,8 @@ module DataFrame =
             | IntType
             | FloatType
             | BoolType
-            | DecimalType -> fun s openNew -> codeIn c c.Strs s openNew
+            | DecimalType
+            | Int64Type -> fun s openNew -> codeIn c c.Strs s openNew
 
         /// One cell's code — the boxed path, agreeing with every typed one above case for case.
         let cellCode (c: Coder) (cell: Cell) (openNew: bool) : int =
@@ -6252,6 +6524,9 @@ module DataFrame =
             | Timestamp s -> stampTextCode c s openNew
             // By value (Phase 277, D61): `1.50` and `1.5` are one value, in both relations.
             | Decimal s -> decTextCode c s openNew
+            // Phase 895: by value in its own dictionary, in both relations — a 64-bit integer equals
+            // only a 64-bit integer, never an int or a float of the same value (`cellEq` agrees).
+            | Int64 v -> codeIn c c.Longs v openNew
 
         /// Give a coder the direct table `v`'s carrier codes through, where it has none yet, over the
         /// values at `phys`.
@@ -6331,7 +6606,8 @@ module DataFrame =
                     | IntType
                     | FloatType
                     | BoolType
-                    | DecimalType ->
+                    | DecimalType
+                    | Int64Type ->
                         let b = c.Strs.Count
                         fun () -> sizeFor c.Strs b rows
 
@@ -8601,6 +8877,10 @@ module DataFrame =
     /// Does a running total over `spec.Of` stay EXACT (Phase 277): is the source a decimal column?
     let private windowSourceIsDecimal (cols: Schema) (spec: WindowSpec) : bool = colType cols spec.Of = Some DecimalType
 
+    /// Does a running or rolling total over `spec.Of` stay a 64-bit integer (Phase 895): is the source
+    /// a 64-bit integer column? Its totals are exact and refused past 64 bits, as `Sum`'s are.
+    let private windowSourceIsInt64 (cols: Schema) (spec: WindowSpec) : bool = colType cols spec.Of = Some Int64Type
+
     /// Phase 333 — is `seed` a running state a prefix fold's scan can resume from: the cell the
     /// function's own scan writes at a row, which is the only place a seed may be read from. A row
     /// number is an `Int`, a float running total a `Float`, an exact one a `Decimal`; a running
@@ -8609,7 +8889,8 @@ module DataFrame =
         match spec.Fn, seed with
         | RowNumber, Int _ -> true
         | CumulSum, Decimal _ -> windowSourceIsDecimal cols spec
-        | CumulSum, Float _ -> not (windowSourceIsDecimal cols spec)
+        | CumulSum, Int64 _ -> windowSourceIsInt64 cols spec
+        | CumulSum, Float _ -> not (windowSourceIsDecimal cols spec) && not (windowSourceIsInt64 cols spec)
         | CumulMax, _
         | CumulMin, _ -> true
         | _ -> false
@@ -8708,6 +8989,8 @@ module DataFrame =
             let n = phys.Length
             // A running total over a decimal column stays exact (Phase 277).
             let sourceIsDecimal = windowSourceIsDecimal cols spec
+            // So does one over a 64-bit integer column (Phase 895): a total past the range is refused.
+            let sourceIsInt64 = windowSourceIsInt64 cols spec
             let perm = wo.Perm
 
             // The running state partition slot `g`'s run resumes from, or `null` where it starts the
@@ -8729,10 +9012,15 @@ module DataFrame =
                 match spec.Fn with
                 | RollingMean -> true
                 | CumulSum
-                | RollingSum -> not sourceIsDecimal
+                | RollingSum -> not sourceIsDecimal && not sourceIsInt64
                 | _ -> false
 
             let ints: int[] = if intOut then Array.zeroCreate n else null
+
+            // Phase 895: the exact total that left the 64-bit range at a row, where one did. Read after
+            // every partition is scanned, at the lowest row, so the refusal does not depend on the
+            // order the partitions were visited in.
+            let overflowAt: string[] = if sourceIsInt64 then Array.create n null else null
             let floats: float[] = if floatOut then Array.zeroCreate n else null
             let present: bool[] = if floatOut then Array.zeroCreate n else null
 
@@ -8782,6 +9070,12 @@ module DataFrame =
                         match valueAt i with
                         | Decimal t ->
                             match DecimalText.tryToFloat t with
+                            | Some x -> ValueSome x
+                            | None -> ValueNone
+                        // Phase 895: a mean is a statistic, so a 64-bit integer is read at its nearest
+                        // float, as `Mean` over one reads it; its digits decide the float on every host.
+                        | Int64 v ->
+                            match DecimalText.tryToFloat (string v) with
                             | Some x -> ValueSome x
                             | None -> ValueNone
                         | c ->
@@ -8869,6 +9163,32 @@ module DataFrame =
                         | None -> ()
 
                         out[i] <- Decimal acc
+                // Phase 895: over a 64-bit integer column the running total is EXACT and a 64-bit
+                // integer, as `Sum` over one is; the first total past the range is recorded.
+                | CumulSum when sourceIsInt64 ->
+                    let mutable acc =
+                        if fresh then
+                            "0"
+                        else
+                            match seed with
+                            | Int64 v -> string v
+                            | _ -> "0"
+
+                    let mutable over = false
+
+                    for k in 0 .. len - 1 do
+                        let i = Raw.at (s + k) perm
+
+                        if not over then
+                            match decimalText (valueAt i) with
+                            | Some x -> acc <- DecimalArith.add acc x |> Option.defaultValue acc
+                            | None -> ()
+
+                            match Int64Text.tryParse acc with
+                            | Some v -> out[i] <- Int64 v
+                            | None ->
+                                over <- true
+                                overflowAt[i] <- acc
                 // The running float total, left to right from 0.0 in window order.
                 // A typed source is read straight from its carrier, one array read per row.
                 | CumulSum ->
@@ -8918,13 +9238,30 @@ module DataFrame =
                 | RollingMean
                 | RollingSum ->
                     let decimalSum = sourceIsDecimal && spec.Fn = RollingSum
+                    let int64Sum = sourceIsInt64 && spec.Fn = RollingSum
 
                     for k in 0 .. len - 1 do
                         let first = s + max 0 (k - 2)
                         let last = s + k
                         let i = perm[last]
 
-                        if decimalSum then
+                        // Phase 895: an exact 64-bit integer, or the total that left the range.
+                        if int64Sum then
+                            let mutable sum = "0"
+                            let mutable count = 0
+
+                            for j in first..last do
+                                match decimalText (valueAt perm[j]) with
+                                | Some x ->
+                                    sum <- DecimalArith.add sum x |> Option.defaultValue sum
+                                    count <- count + 1
+                                | None -> ()
+
+                            if count > 0 then
+                                match Int64Text.tryParse sum with
+                                | Some v -> out[i] <- Int64 v
+                                | None -> overflowAt[i] <- sum
+                        elif decimalSum then
                             let mutable sum = DecimalText.zero
                             let mutable count = 0
 
@@ -9028,6 +9365,8 @@ module DataFrame =
                 | CumulSum
                 | RollingSum when sourceIsDecimal -> DecimalType
                 | CumulSum
+                | RollingSum when sourceIsInt64 -> Int64Type
+                | CumulSum
                 | RollingMean
                 | RollingSum -> FloatType
                 | Lag
@@ -9051,7 +9390,17 @@ module DataFrame =
                 elif floatOut then WFloats(floats, present)
                 else WCells out
 
-            Ok(ty, column)
+            let overflowed =
+                if isNull overflowAt then
+                    None
+                else
+                    overflowAt |> Array.tryFind (fun t -> not (isNull t))
+
+            match overflowed with
+            | Some total ->
+                let name = if spec.Fn = CumulSum then "cumulSum" else "rollingSum"
+                Error(OverflowError(name + " overflowed int64: " + total))
+            | None -> Ok(ty, column)
 
     /// `windowColumnOverWith` through the portable member — the scan in sequence, as the
     /// incremental seam's suffix recompute runs it.

@@ -781,7 +781,8 @@ module internal Vec =
         | IntType
         | FloatType
         | BoolType
-        | DecimalType -> Str s
+        | DecimalType
+        | Int64Type -> Str s
 
     /// The cell at physical row `p` — boxed on demand from the typed carrier, or read as it is from
     /// the boxed one.
@@ -832,6 +833,13 @@ module internal Vec =
             | DecimalType ->
                 function
                 | Int v -> Decimal(string v)
+                // Phase 895: a 64-bit integer widens into a decimal exactly, as Core holds it.
+                | Int64 v -> Decimal(string v)
+                | c -> c
+            // Phase 895: an int in a 64-bit integer column is held as the 64-bit integer of its value.
+            | Int64Type ->
+                function
+                | Int v -> Int64(int64 v)
                 | c -> c
             | _ -> id
 
@@ -983,6 +991,11 @@ module internal Vec =
                 i <- i + 1
 
             if ok then Stamps(unit, secs, fraction, mask) else boxed ()
+        // Phase 895: a 64-bit integer column is carried BOXED, every int widened to the 64-bit integer
+        // of its value. No typed carrier holds it: a float64 does not hold every 64-bit integer, and
+        // under JavaScript an int64 is a BigInt, so a typed kernel would answer differently per host.
+        // Every expression, order, group and join over it goes through the cell arms, which are exact.
+        | Int64Type -> boxed ()
         | StringType ->
             let vals: string[] = Array.zeroCreate count
             let mask = Shared.mask count
@@ -1637,6 +1650,11 @@ module internal Vec =
             // Phase 440: the column's decimal texts are held as they are, beside the integers read
             // from them; no cell is boxed.
             | ColumnData.Decimals(v, va) -> ofDecimalTexts (borrowed v) (maskOf n va)
+            // Phase 895: a 64-bit integer column is carried boxed (`packAt`'s `Int64Type` arm says why).
+            | ColumnData.Int64s(v, va) ->
+                let values = borrowed v
+                let mask = maskOf n va
+                Cells(Array.init n (fun i -> if Mask.at i mask then Int64(Raw.get i values) else Null))
 
     /// The frame's mask as a column's validity: `AllValid` where every row is present, else the
     /// mask itself — on .NET the very array, adopted; `Validity.ofVector` normalises.

@@ -328,6 +328,8 @@ module ColumnOps =
         // cell built by hand as `1.50` encodes as `1.5` and the wire round trip is byte-identical;
         // text that is not decimal at all is written as found, for the decoder to refuse by name.
         | Decimal s -> Canonical.typed "Decimal" [ "v", JStr(DecimalText.tryCanonical s |> Option.defaultValue s) ]
+        // Phase 895: the canonical digits as a JSON string, as the column codec writes them.
+        | Int64 v -> Canonical.typed "Int64" [ "v", JStr(string v) ]
 
     let private field (k: string) (el: JVal) : Result<JVal, string> =
         match el with
@@ -408,6 +410,16 @@ module ColumnOps =
                         | None -> Error("not decimal text: " + s)
                     | JInt i -> Ok(Decimal(string i))
                     | _ -> Error "expected decimal text")
+            // Phase 895: only the canonical digits, a string; a number token is refused, as the column
+            // codec refuses it.
+            | "Int64" ->
+                v ()
+                |> Result.bind (function
+                    | JStr s ->
+                        match Int64Text.tryParse s with
+                        | Some n -> Ok(Int64 n)
+                        | None -> Error("not the canonical text of a 64-bit integer: " + s)
+                    | _ -> Error "expected the canonical text of a 64-bit integer")
             | other -> Error("unknown cell kind: " + other))
 
     let private columnToJson (c: Column) : JVal =

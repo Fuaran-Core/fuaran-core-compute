@@ -157,6 +157,16 @@ host-rounded within 2 ulp (D43 item 4, superseded by D54). The static walk's `Ho
 a rounding, a cast to int reached by such a value) remain for a value whose lineage the caller declares
 host-rounded; no scalar function produces one.
 
+**A 64-bit integer is exact or refused, never a float in silence** (`docs/decisions/D0895.1.md`). Over the
+substrate's `int64` column type (`Cell.Int64`), comparison and order are exact against another 64-bit integer, an
+`Int` and a `Decimal`, past 2^53 included. `Add`, `Sub`, `Mul`, `Mod`, `Abs`, an integer `Pow`, `Sum`, `CumulSum`
+and `RollingSum` answer exact 64-bit integers and refuse a result past the 64-bit range by name, never wrapping;
+beside a `Decimal` the arithmetic is the exact decimal's. Beside a `Float`, `Div`, `Sqrt`, `Exp`, `Ln`, `Log10` and
+`Interpolate` are refused by name until the pipeline casts. A join or grouping key matches only a 64-bit integer, as
+a decimal key matches only a decimal. `Count` stays an `Int`, and arithmetic over two `Int`s still refuses past
+32 bits. The frame carries the column boxed, outside the float fast paths, and on the wire the value is its
+decimal digits in a string.
+
 ## Adoption, in five lines
 
 ```fsharp

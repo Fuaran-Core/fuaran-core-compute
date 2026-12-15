@@ -378,6 +378,44 @@ let castVectors () : Vector list =
                 Document = "pipeline"
                 Description = sprintf "A `cast` to the column type `%s`, by its tag." (ColumnType.tag ty) } ]
 
+/// Phase 895: the specification's `Int64` cell at the edges a string carries and a double does not
+/// (its D12), and a comparison with one past 2^53 — hash vectors with no case, as the reject vectors are
+/// written by hand.
+let int64Vectors () : Vector list =
+    let lit (v: int64) = [ Filter(Lit(Int64 v)) ]
+
+    let vector family name pipeline description =
+        { Family = family
+          Name = name
+          Kind = "hash"
+          Text = DataFrameCodec.encodePipeline pipeline
+          Case = None
+          Reject = None
+          Refused = None
+          Document = "pipeline"
+          Description = description }
+
+    [ vector
+          "pipeline"
+          "int64-key-compare"
+          [ Filter(Binary(Ge, Cast(Int64Type, Col "key"), Lit(Int64 9007199254740993L))) ]
+          "A 64-bit integer column compared with a 64-bit literal past 2^53: the column `key` cast to `int64`, kept where it is at least `9007199254740993`, a value no double holds."
+      vector
+          "cell"
+          "int64-max"
+          (lit System.Int64.MaxValue)
+          "The largest 64-bit integer cell, `9223372036854775807`, as its decimal digits in a string."
+      vector
+          "cell"
+          "int64-min"
+          (lit System.Int64.MinValue)
+          "The smallest 64-bit integer cell, `-9223372036854775808`, as its decimal digits in a string."
+      vector
+          "cell"
+          "int64-past-double"
+          (lit 9007199254740993L)
+          "A 64-bit integer cell one past 2^53, `9007199254740993`: the first integer a double cannot hold, which a string carries exactly." ]
+
 /// The declared pipelines (PipelineHashSample) that have canonical bytes: the worked examples the
 /// text cites, and the ones the node leg reproduces.
 let sampleVectors () : Vector list =
@@ -564,6 +602,58 @@ let rejectVectors () : Vector list =
           litRefused
           """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Timestamp","value":"2026-01-15T09:30:00.250Z"}}}]"""
           "A `Timestamp` cell whose fraction ends in a zero: one instant has one text."
+      // Phase 895: the specification's `Int64` cell (its D12). Every spelling but the canonical digits
+      // in a string is refused; no spelling of one is read leniently, so there is no accept vector.
+      reject
+          "cell"
+          "reject-int64-fraction"
+          "invalid-value"
+          "schema"
+          litRefused
+          """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":"1.5"}}}]"""
+          "A 64-bit integer cell whose text carries a fraction. Its text is digits with an optional `-`, and nothing else."
+      reject
+          "cell"
+          "reject-int64-leading-zero"
+          "invalid-value"
+          "schema"
+          litRefused
+          """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":"007"}}}]"""
+          "A 64-bit integer cell whose digits carry a leading zero: one integer has one text."
+      reject
+          "cell"
+          "reject-int64-negative-zero"
+          "invalid-value"
+          "schema"
+          litRefused
+          """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":"-0"}}}]"""
+          "A 64-bit integer cell written `-0`. Zero is written `0`."
+      // This reader's JSON layer refuses an integer token it cannot hold exactly, so the document is
+      // refused before its cell is read (`MalformedNumber`); the class is the specification's.
+      reject
+          "cell"
+          "reject-int64-number"
+          "wrong-type"
+          "schema"
+          (notJson (Some MalformedNumber))
+          """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":9007199254740993}}}]"""
+          "A 64-bit integer cell whose value is a JSON number. It travels as its decimal digits in a string: a reader whose numbers are doubles would read this one as 9007199254740992."
+      reject
+          "cell"
+          "reject-int64-out-of-range"
+          "invalid-value"
+          "rule"
+          litRefused
+          """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":"9223372036854775808"}}}]"""
+          "A 64-bit integer cell one past the signed 64-bit range."
+      reject
+          "cell"
+          "reject-int64-plus-sign"
+          "invalid-value"
+          "schema"
+          litRefused
+          """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":"+7"}}}]"""
+          "A 64-bit integer cell whose text carries a `+`. A non-negative value is written unsigned."
       reject
           "cell"
           "reject-decimal-text"
@@ -956,6 +1046,7 @@ let vectors () : Vector list =
         sampleVectors ()
         @ harnessVectors ()
         @ castVectors ()
+        @ int64Vectors ()
         @ rejectVectors ()
         @ acceptVectors ()
         @ treeVectors ()

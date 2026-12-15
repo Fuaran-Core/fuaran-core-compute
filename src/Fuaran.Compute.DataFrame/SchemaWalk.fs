@@ -412,6 +412,8 @@ module SchemaWalk =
         | RollingSum ->
             match typeOf spec.Of input with
             | Some DecimalType -> Some DecimalType
+            // Phase 895: exact over a 64-bit integer column, refused past the range.
+            | Some Int64Type -> Some Int64Type
             | Some _ -> Some FloatType
             | None -> None
         | Lag

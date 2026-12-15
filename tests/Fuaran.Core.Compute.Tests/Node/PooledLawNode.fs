@@ -105,6 +105,10 @@ if isMainThread then
     printfn "BEGIN seeded-vectors"
     printfn "%s" (TransformVectorSample.seededRender ())
     printfn "END seeded-vectors"
+    // Phase 895 - and the 64-bit integer vectors, where an int64 is a BigInt, the same way.
+    printfn "BEGIN int64-vectors"
+    printfn "%s" (TransformVectorSample.int64Render ())
+    printfn "END int64-vectors"
     // Phase 604 - and the pipeline hash of every declared pipeline, the same way.
     printfn "BEGIN pipeline-hash"
     printfn "%s" (PipelineHashSample.render ())

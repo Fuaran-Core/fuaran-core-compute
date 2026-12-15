@@ -230,6 +230,9 @@ module DataFrameCodec =
         // Phase 277: the canonical decimal TEXT, a JSON string, as the column codec carries it
         // (Core `DECISIONS.md` D72 K5) — a number token would have been through a float.
         | Decimal s -> Canonical.typed "Decimal" [ "value", JStr s ]
+        // Phase 895: the canonical digits, a JSON string (`Int64Text`; the specification's `Int64`
+        // cell) — a number token past 2^53 has already been through a double in a JavaScript reader.
+        | Int64 v -> Canonical.typed "Int64" [ "value", JStr(string v) ]
 
     /// The refusal of a literal whose `value` is not of its `$type`: a `TypeMismatch` naming the
     /// column type the tag denotes (Core `1.0.0` types the expected side), or, for a tag outside
@@ -244,12 +247,24 @@ module DataFrameCodec =
             | "Date" -> Some DateType
             | "Timestamp" -> Some(TimestampType TimeUnit.Seconds)
             | "Decimal" -> Some DecimalType
+            | "Int64" -> Some Int64Type
             | _ -> None
 
         match known with
         | Some ty -> TypeMismatch("lit", ty, "value")
         | None ->
-            WireRefusal.unknownTag (tag, [ "Null"; "Int"; "Float"; "Bool"; "Str"; "Date"; "Timestamp"; "Decimal" ])
+            WireRefusal.unknownTag (
+                tag,
+                [ "Null"
+                  "Int"
+                  "Float"
+                  "Bool"
+                  "Str"
+                  "Date"
+                  "Timestamp"
+                  "Decimal"
+                  "Int64" ]
+            )
 
     let private cellOfJson (el: JVal) : Result<Cell, ColumnError> =
         match el with
@@ -278,6 +293,12 @@ module DataFrameCodec =
                     | Some canonical -> Ok(Decimal canonical)
                     | None -> Error(litMismatch t)
                 | Some(JInt i), "Decimal" -> Ok(Decimal(string i))
+                // Phase 895: only the canonical text is read, as for a date; a number token, a text
+                // in another spelling and a text outside the range are each refused.
+                | Some(JStr s), "Int64" ->
+                    match Int64Text.tryParse s with
+                    | Some v -> Ok(Int64 v)
+                    | None -> Error(litMismatch t)
                 | _ -> Error(litMismatch t)
             | _ -> Error(MissingField "lit.$type")
         | _ -> Error(MalformedShape "lit: expected object")

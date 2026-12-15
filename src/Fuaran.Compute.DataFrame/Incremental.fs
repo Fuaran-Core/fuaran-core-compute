@@ -994,6 +994,8 @@ module internal StateWire =
             | Date s -> JObj [ "d", JStr s ]
             | Timestamp s -> JObj [ "t", JStr s ]
             | Decimal s -> JObj [ "m", JStr s ]
+            // Phase 895: the canonical digits under their own key, a string as the column codec writes one.
+            | Int64 v -> JObj [ "l", JStr(string v) ]
 
     /// Decode one cell. `unreached` says whether `{}` (no cell) is admitted here: it is in a step's
     /// cached cells and nowhere else.
@@ -1013,6 +1015,10 @@ module internal StateWire =
         | JObj [ "d", JStr s ] -> Ok(Date s)
         | JObj [ "t", JStr s ] -> Ok(Timestamp s)
         | JObj [ "m", JStr s ] -> Ok(Decimal s)
+        | JObj [ "l", JStr s ] ->
+            match Int64Text.tryParse s with
+            | Some v -> Ok(Int64 v)
+            | None -> Error(MalformedShape("incremental state: not a 64-bit integer (" + s + ")"))
         | _ -> Error(MalformedShape("incremental state: not a cell (" + JVal.kindName el + ")"))
 
     // ---- the packed runs (Phase 357) ----
@@ -1365,6 +1371,8 @@ module internal StateWire =
         | Date _ -> "dates"
         | Timestamp _ -> "timestamps"
         | Decimal _ -> "decimals"
+        // Phase 895: no packed run carries a 64-bit integer; a run holding one is written as `cells`.
+        | Int64 _ -> "cells"
 
     let private runTags =
         [ "ints"
@@ -1392,7 +1400,9 @@ module internal StateWire =
                 | _ ->
                     let t = caseTag c
 
-                    if tag = "nulls" then
+                    if t = "cells" then
+                        mixed <- true
+                    elif tag = "nulls" then
                         tag <- t
                     elif tag <> t then
                         mixed <- true
@@ -1424,6 +1434,8 @@ module internal StateWire =
                     | Date s
                     | Timestamp s
                     | Decimal s -> appendString sb s
+                    // A run holding a 64-bit integer is `mixed`, written as `cells` above.
+                    | Int64 _ -> invalidOp "a packed run never holds a 64-bit integer"
 
             let mask =
                 if masked then
@@ -5689,6 +5701,7 @@ module Incremental =
             | FloatType -> sawFloat <- true
             | DecimalType -> sawDecimal <- true
             | IntType
+            | Int64Type
             | BoolType
             | StringType
             | DateType

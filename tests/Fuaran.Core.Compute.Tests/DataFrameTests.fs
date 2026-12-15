@@ -2976,6 +2976,27 @@ let private drawCell (rng: System.Random) (ty: ColumnType) (edge: int) : Cell =
             pick [| Null; Str "b"; Int 3 |]
         else
             pick [| Null; Str "b"; Str "a"; Str ""; Str "B"; Str "a" |]
+    // Phase 895: the range's ends (a sum past them overflows), cells outside the type (a float, a
+    // string), and ordinary values with an int and a value past 2^53 among them.
+    | Int64Type ->
+        match edge with
+        | 1 ->
+            pick
+                [| Null
+                   Int64 System.Int64.MaxValue
+                   Int64(System.Int64.MaxValue - 1L)
+                   Int64 System.Int64.MinValue
+                   Int64 1L |]
+        | 2 -> pick [| Null; Int64 3L; Float 1.5; Str "x" |]
+        | _ ->
+            pick
+                [| Null
+                   Int64 0L
+                   Int64 1L
+                   Int64 -1L
+                   Int64 9007199254740993L
+                   Int 7
+                   Int64 42L |]
 
 let private lawTypes =
     [| IntType
@@ -2984,7 +3005,8 @@ let private lawTypes =
        StringType
        BoolType
        DateType
-       TimestampType TimeUnit.Seconds |]
+       TimestampType TimeUnit.Seconds
+       Int64Type |]
 
 /// Case `seed`: a column of 0 to 23 cells over 1 to 4 groups, some of which may receive no row.
 let private drawCase (seed: int) : AggCase =
@@ -4678,6 +4700,13 @@ let private conformingCell (rng: System.Random) (ty: ColumnType) : Cell =
     | TimestampType _ -> Timestamp [ "2024-01-05T10:00:00Z"; "2024-01-05T09:59:59Z" ].[rng.Next 2]
     | BoolType -> Bool(rng.Next 2 = 0)
     | DecimalType -> Decimal [ "0"; "1.5"; "-0.25"; "12"; "0.1"; "-3"; "100.005" ].[rng.Next 7]
+    | Int64Type ->
+        Int64(
+            if rng.Next 10 = 0 then
+                9007199254740993L
+            else
+                int64 (rng.Next(-5, 6))
+        )
 
 /// A row over `typedSchema`: mostly conforming cells, some nulls, and now and then a cell that
 /// disagrees with its column — the case a typed kernel must hand to the reference arm.
@@ -9229,3 +9258,479 @@ let calendarTests =
               let wire = DataFrameCodec.encodePipeline pipeline
               Expect.stringContains wire "\"fn\":\"dateTrunc\"" "the token"
               Expect.equal (DataFrameCodec.decodePipeline wire) (Ok pipeline) "the round trip" ]
+
+// ---- Phase 895: the 64-bit integer (`docs/decisions/D0895.1.md`) ----
+
+/// A 64-bit integer column across the 32-bit boundary and past 2^53, beside one column of every other
+/// numeric type, a group key and nulls.
+let private wide: Table =
+    tbl
+        [ Field.create "k" Int64Type
+          Field.create "i" IntType
+          Field.create "f" FloatType
+          Field.create "d" DecimalType
+          Field.create "g" StringType ]
+        [ column
+              "k"
+              Int64Type
+              [ Int64 2147483648L
+                Int64 -2147483649L
+                Int64 9007199254740993L
+                Int64 9007199254740992L
+                Null
+                Int64 1L ]
+          column "i" IntType [ Int 1; Int 2; Int 3; Int 4; Int 5; Null ]
+          column "f" FloatType [ Float 1.5; Float 2.5; Float 0.5; Float 1.0; Float 2.0; Float 3.0 ]
+          column "d" DecimalType [ Decimal "0.5"; Decimal "1"; Decimal "-2.25"; Decimal "0"; Decimal "3"; Null ]
+          column "g" StringType [ Str "a"; Str "a"; Str "b"; Str "b"; Str "a"; Str "b" ] ]
+
+let private onWide pipeline = DataFrame.evalPipeline pipeline wide
+
+/// One expression over no row: the reference arm.
+let private ev (e: ColExpr) : Result<Cell, EvalError> =
+    DataFrame.evalExprInRow Map.empty [] [] e
+
+let private l (v: int64) = Lit(Int64 v)
+
+let private refusedWith (needle: string) (r: Result<'a, EvalError>) (msg: string) =
+    match r with
+    | Error e -> Expect.stringContains (DataFrame.errorString e) needle msg
+    | Ok v -> failtestf "%s: expected a refusal naming '%s', got %A" msg needle v
+
+let private overflowNamed (needle: string) (r: Result<'a, EvalError>) (msg: string) =
+    match r with
+    | Error(OverflowError d) -> Expect.equal d needle msg
+    | other -> failtestf "%s: expected OverflowError %s, got %A" msg needle other
+
+let private present (cells: Cell list) =
+    cells |> List.filter (fun c -> c <> Null)
+
+[<Tests>]
+let int64Tests =
+    testList
+        "Phase 895 - the 64-bit integer"
+        [ test "comparison is exact across the 32-bit boundary and past 2^53, against an int and a decimal" {
+              let kept pred =
+                  onWide [ Filter pred ] |> okTable |> cellsOf "k"
+
+              Expect.equal
+                  (kept (Binary(Gt, Col "k", Lit(Int System.Int32.MaxValue))))
+                  [ Int64 2147483648L; Int64 9007199254740993L; Int64 9007199254740992L ]
+                  "past int32's top, against an int"
+
+              Expect.equal
+                  (kept (Binary(Ge, Col "k", l 9007199254740993L)))
+                  [ Int64 9007199254740993L ]
+                  "2^53 + 1 is kept and 2^53 is not: no double reads either"
+
+              Expect.equal
+                  (kept (Binary(Lt, Col "k", Lit(Decimal "-2147483648.5"))))
+                  [ Int64 -2147483649L ]
+                  "against a decimal, exactly"
+
+              Expect.equal (ev (Binary(Eq, l 1L, Lit(Int 1)))) (Ok(Bool true)) "equal to an int of its value"
+              Expect.equal (ev (Binary(Eq, l 1L, Lit Null))) (Ok Null) "a null operand is null"
+
+              refusedWith
+                  "between a 64-bit integer and a float"
+                  (onWide [ Filter(Binary(Lt, Col "k", Col "f")) ])
+                  "against a float, refused by name"
+          }
+
+          test "ordering, a sort key and a window ordered by one" {
+              let sorted =
+                  onWide [ Sort [ Slot.Lit "k", Asc ] ] |> okTable |> cellsOf "k" |> present
+
+              Expect.equal
+                  sorted
+                  [ Int64 -2147483649L
+                    Int64 1L
+                    Int64 2147483648L
+                    Int64 9007199254740992L
+                    Int64 9007199254740993L ]
+                  "a sort key orders exactly"
+
+              let ranked =
+                  onWide
+                      [ Window
+                            { PartitionBy = []
+                              OrderBy = [ "k", Desc ]
+                              Fn = RowNumber
+                              Of = "k"
+                              As = "rn" }
+                        Filter(Not(IsNull(Col "k")))
+                        Sort [ Slot.Lit "rn", Asc ] ]
+                  |> okTable
+                  |> cellsOf "k"
+
+              Expect.equal
+                  ranked
+                  [ Int64 9007199254740993L
+                    Int64 9007199254740992L
+                    Int64 2147483648L
+                    Int64 1L
+                    Int64 -2147483649L ]
+                  "a window ordered by one numbers its rows in exact order"
+          }
+
+          test
+              "arithmetic with each numeric type: an int answers a 64-bit integer, a decimal a decimal, a float is refused" {
+              let derived e =
+                  onWide [ Derive("y", e) ] |> okTable |> cellsOf "y"
+
+              Expect.equal
+                  (derived (Binary(Add, Col "k", Col "i")))
+                  [ Int64 2147483649L
+                    Int64 -2147483647L
+                    Int64 9007199254740996L
+                    Int64 9007199254740996L
+                    Null
+                    Null ]
+                  "with an int: exact, a 64-bit integer, nulls propagating"
+
+              Expect.equal
+                  (derived (Binary(Add, Col "k", Col "d")))
+                  [ Decimal "2147483648.5"
+                    Decimal "-2147483648"
+                    Decimal "9007199254740990.75"
+                    Decimal "9007199254740992"
+                    Null
+                    Null ]
+                  "with a decimal: an exact decimal"
+
+              Expect.equal (ev (Binary(Sub, Lit(Int 5), l 7L))) (Ok(Int64 -2L)) "an int minus a 64-bit integer"
+              Expect.equal (ev (Binary(Mul, l 3037000499L, l 3037000499L))) (Ok(Int64 9223372030926249001L)) "mul"
+              Expect.equal (ev (Binary(Mod, l -7L, Lit(Int 3)))) (Ok(Int64 -1L)) "mod keeps the dividend's sign"
+              Expect.equal (ev (Binary(Mod, l 7L, l 0L))) (Ok Null) "mod by zero is null"
+              Expect.equal (ev (Binary(Mod, l System.Int64.MinValue, l -1L))) (Ok(Int64 0L)) "MinValue mod -1 is 0"
+
+              refusedWith "between a 64-bit integer and a float" (ev (Binary(Add, l 1L, Lit(Float 1.0)))) "a float"
+
+              refusedWith
+                  "division of a 64-bit integer"
+                  (ev (Binary(Div, l 1L, Lit(Int 2))))
+                  "division names its result"
+
+              Expect.equal
+                  (DataFrame.typeOf wide.Schema (Binary(Add, Col "k", Col "i")))
+                  (Some Int64Type)
+                  "the static typer agrees: int64 + int is int64"
+
+              Expect.equal
+                  (DataFrame.typeOf wide.Schema (Binary(Add, Col "k", Col "d")))
+                  (Some DecimalType)
+                  "int64 + decimal is decimal"
+
+              Expect.equal
+                  (DataFrame.typeOf wide.Schema (Binary(Add, Col "k", Col "f")))
+                  None
+                  "int64 + float is undecided"
+
+              Expect.equal
+                  (DataFrame.typeOf wide.Schema (Binary(Div, Col "k", Col "i")))
+                  None
+                  "int64 / int is undecided"
+          }
+
+          test "every overflow is refused with the exact result, never wrapped; an int's answers are unchanged" {
+              let max = System.Int64.MaxValue
+              let min = System.Int64.MinValue
+              overflowNamed "add overflowed int64: 9223372036854775808" (ev (Binary(Add, l max, Lit(Int 1)))) "add"
+              overflowNamed "sub overflowed int64: -9223372036854775809" (ev (Binary(Sub, l min, l 1L))) "sub"
+              overflowNamed "mul overflowed int64: 18446744073709551614" (ev (Binary(Mul, l max, Lit(Int 2)))) "mul"
+              overflowNamed "abs overflowed int64: 9223372036854775808" (ev (ApplyFn(Abs, [ l min ]))) "abs"
+
+              overflowNamed
+                  "pow overflowed int64: 4294967296^2"
+                  (ev (ApplyFn(Pow, [ l 4294967296L; Lit(Int 2) ])))
+                  "pow"
+
+              overflowNamed
+                  "add overflowed int32: 2147483648"
+                  (ev (Binary(Add, Lit(Int System.Int32.MaxValue), Lit(Int 1))))
+                  "an int's addition still refuses past 32 bits, and does not answer a 64-bit integer"
+
+              Expect.equal (ev (Binary(Add, Lit(Int 1), Lit(Int 2)))) (Ok(Int 3)) "an int's answer keeps its type"
+          }
+
+          test "each cast, in both directions" {
+              let cast ty c = ev (Cast(ty, Lit c))
+              Expect.equal (cast Int64Type (Int 5)) (Ok(Int64 5L)) "int -> int64"
+              Expect.equal (cast Int64Type (Bool true)) (Ok(Int64 1L)) "bool -> int64"
+              Expect.equal (cast Int64Type (Float -2.75)) (Ok(Int64 -2L)) "float -> int64 truncates toward zero"
+
+              Expect.equal
+                  (cast Int64Type (Float 9007199254740994.0))
+                  (Ok(Int64 9007199254740994L))
+                  "a float past 2^53, exactly"
+
+              Expect.equal
+                  (cast Int64Type (Float -9.2233720368547758e18))
+                  (Ok(Int64 System.Int64.MinValue))
+                  "-2^63 is in range"
+
+              overflowNamed
+                  "float→int64 cast out of int64 range: 9.223372036854776E+18"
+                  (cast Int64Type (Float 9.2233720368547758e18))
+                  "2^63 is not"
+
+              refusedWith "non-finite" (cast Int64Type (Float nan)) "NaN"
+              Expect.equal (cast Int64Type (Decimal "-12.9")) (Ok(Int64 -12L)) "decimal -> int64 truncates"
+
+              overflowNamed
+                  "decimal→int64 cast out of int64 range: 9223372036854775808.5"
+                  (cast Int64Type (Decimal "9223372036854775808.5"))
+                  "decimal past the range"
+
+              Expect.equal
+                  (cast Int64Type (Str "9223372036854775807"))
+                  (Ok(Int64 System.Int64.MaxValue))
+                  "canonical text"
+
+              refusedWith "not the canonical decimal text" (cast Int64Type (Str "+1")) "a non-canonical text"
+              refusedWith "outside the 64-bit range" (cast Int64Type (Str "9223372036854775808")) "text past the range"
+              refusedWith "cannot cast to int64" (cast Int64Type (Date "2026-01-01")) "a date"
+              Expect.equal (cast IntType (Int64 -5L)) (Ok(Int -5)) "int64 -> int inside the band"
+
+              overflowNamed
+                  "int64→int cast out of int32 range: 2147483648"
+                  (cast IntType (Int64 2147483648L))
+                  "outside it"
+
+              Expect.equal
+                  (cast FloatType (Int64 9007199254740993L))
+                  (Ok(Float 9007199254740992.0))
+                  "int64 -> float: the nearest float, asked for"
+
+              Expect.equal
+                  (cast DecimalType (Int64 System.Int64.MinValue))
+                  (Ok(Decimal "-9223372036854775808"))
+                  "int64 -> decimal"
+
+              Expect.equal (cast StringType (Int64 9007199254740993L)) (Ok(Str "9007199254740993")) "int64 -> string"
+              Expect.equal (cast BoolType (Int64 0L)) (Ok(Bool false)) "int64 -> bool"
+              Expect.equal (cast Int64Type Null) (Ok Null) "a null casts to null"
+          }
+
+          test "the scalar functions" {
+              let fn f args = ev (ApplyFn(f, args))
+              Expect.equal (fn Abs [ l -5L ]) (Ok(Int64 5L)) "abs"
+              Expect.equal (fn Round [ l 7L ]) (Ok(Int64 7L)) "round is the integer itself"
+              Expect.equal (fn Floor [ l 7L ]) (Ok(Int64 7L)) "floor"
+              Expect.equal (fn Ceil [ l -7L ]) (Ok(Int64 -7L)) "ceil"
+              Expect.equal (fn Pow [ l 3L; Lit(Int 3) ]) (Ok(Int64 27L)) "pow under a non-negative int exponent"
+              refusedWith "pow of a 64-bit integer" (fn Pow [ l 3L; Lit(Int -1) ]) "a negative exponent"
+              refusedWith "Sqrt(Cast(float, x))" (fn Sqrt [ l 4L ]) "sqrt names the cast"
+              refusedWith "Exp(Cast(float, x))" (fn Exp [ l 4L ]) "exp names the cast"
+              refusedWith "Ln(Cast(float, x))" (fn Ln [ l 4L ]) "ln names the cast"
+              Expect.equal (fn Least [ l 5L; Lit(Int 3) ]) (Ok(Int 3)) "least across an int"
+              refusedWith "incompatible" (fn Greatest [ l 5L; Lit(Float 1.0) ]) "greatest across a float"
+
+              Expect.equal
+                  (fn Concat [ Lit(Str "#"); l 9007199254740993L ])
+                  (Ok(Str "#9007199254740993"))
+                  "concat writes the digits"
+
+              Expect.equal (fn Abs [ Lit Null ]) (Ok Null) "a null operand"
+
+              Expect.equal
+                  (ev (
+                      Quotient(
+                          l 7L,
+                          Lit(Int 2),
+                          { Scale = Slot.Lit 1
+                            Mode = RoundingMode.HalfUp }
+                      )
+                  ))
+                  (Ok(Decimal "3.5"))
+                  "quotient is an exact decimal"
+
+              Expect.equal
+                  (ev (InList(l 9007199254740993L, [ l 9007199254740992L; l 9007199254740993L ])))
+                  (Ok(Bool true))
+                  "membership is exact"
+
+              refusedWith
+                  "cast it to a float first"
+                  (ev (Interpolate(l 1L, [ 0.0, 0.0; 2.0, 2.0 ], InterpKind.Linear, InterpOutside.Clamp)))
+                  "a curve"
+
+              Expect.equal
+                  (DataFrame.typeOf wide.Schema (ApplyFn(Round, [ Col "k" ])))
+                  (Some Int64Type)
+                  "round's static type"
+
+              Expect.equal
+                  (DataFrame.typeOf wide.Schema (ApplyFn(Abs, [ Col "k" ])))
+                  (Some Int64Type)
+                  "abs's static type"
+          }
+
+          test "each aggregate, a grouping key, and Count still an int" {
+              let t =
+                  onWide
+                      [ GroupBy(
+                            [ "g" ],
+                            [ for name, fn in
+                                  [ "sum", Sum
+                                    "min", Min
+                                    "max", Max
+                                    "count", Count
+                                    "distinct", CountDistinct
+                                    "first", First
+                                    "last", Last ] ->
+                                  { Name = name
+                                    Fn = fn
+                                    Of = "k"
+                                    Weight = None } ]
+                        ) ]
+                  |> okTable
+
+              Expect.equal (cellsOf "sum" t) [ Int64 -1L; Int64 18014398509481986L ] "sum is exact past 2^53"
+              Expect.equal (cellsOf "min" t) [ Int64 -2147483649L; Int64 1L ] "min"
+              Expect.equal (cellsOf "max" t) [ Int64 2147483648L; Int64 9007199254740993L ] "max"
+              Expect.equal (cellsOf "count" t) [ Int 2; Int 3 ] "count is an int"
+              Expect.equal (cellsOf "distinct" t) [ Int 2; Int 3 ] "count distinct"
+              Expect.equal (cellsOf "first" t) [ Int64 2147483648L; Int64 9007199254740993L ] "first"
+              Expect.equal (cellsOf "last" t) [ Null; Int64 1L ] "last"
+
+              let mean =
+                  onWide
+                      [ GroupBy(
+                            [],
+                            [ { Name = "m"
+                                Fn = Mean
+                                Of = "k"
+                                Weight = None } ]
+                        ) ]
+                  |> okTable
+                  |> cellsOf "m"
+
+              match mean with
+              | [ Float _ ] -> ()
+              | other -> failtestf "a mean is a float: %A" other
+
+              let keys =
+                  onWide
+                      [ GroupBy(
+                            [ "k" ],
+                            [ { Name = "n"
+                                Fn = Count
+                                Of = "k"
+                                Weight = None } ]
+                        ) ]
+                  |> okTable
+                  |> cellsOf "k"
+
+              Expect.equal (List.length keys) 6 "2^53 and 2^53 + 1 are two groups, and the null its own"
+
+              let edge =
+                  tbl [ Field.create "x" Int64Type ] [ column "x" Int64Type [ Int64 System.Int64.MaxValue; Int64 1L ] ]
+
+              match
+                  DataFrame.evalPipeline
+                      [ GroupBy(
+                            [],
+                            [ { Name = "s"
+                                Fn = Sum
+                                Of = "x"
+                                Weight = None } ]
+                        ) ]
+                      edge
+              with
+              | Error(OverflowError d) ->
+                  Expect.stringContains d "9223372036854775808" "the sum's overflow names the exact total"
+              | other -> failtestf "a sum past 64 bits is refused: %A" other
+          }
+
+          test "a join key against an int, and against a 64-bit integer past 2^53" {
+              let right =
+                  tbl
+                      [ Field.create "ik" IntType; Field.create "lk" Int64Type ]
+                      [ column "ik" IntType [ Int 1 ]
+                        column "lk" Int64Type [ Int64 9007199254740993L ] ]
+
+              let joined on =
+                  onWide [ Join(Embedded right, on, Inner) ] |> okTable |> cellsOf "k"
+
+              Expect.equal (joined [ "k", "ik" ]) [] "a 64-bit integer key matches only a 64-bit integer"
+              Expect.equal (joined [ "k", "lk" ]) [ Int64 9007199254740993L ] "and that one exactly"
+
+              Expect.equal
+                  (onWide
+                      [ Derive("kk", Cast(Int64Type, Col "i"))
+                        Join(Embedded right, [ "kk", "lk" ], Inner) ]
+                   |> okTable
+                   |> cellsOf "k")
+                  []
+                  "a cast int key is a 64-bit integer key"
+          }
+
+          test "windows over a 64-bit integer column: exact running totals, a float mean, the overflow refused" {
+              let over fn =
+                  onWide
+                      [ Filter(Not(IsNull(Col "k")))
+                        Window
+                            { PartitionBy = []
+                              OrderBy = [ "k", Asc ]
+                              Fn = fn
+                              Of = "k"
+                              As = "w" }
+                        Sort [ Slot.Lit "k", Asc ] ]
+                  |> okTable
+                  |> cellsOf "w"
+
+              Expect.equal
+                  (over CumulSum)
+                  [ Int64 -2147483649L
+                    Int64 -2147483648L
+                    Int64 0L
+                    Int64 9007199254740992L
+                    Int64 18014398509481985L ]
+                  "a running total is exact"
+
+              Expect.equal
+                  (over RollingSum)
+                  [ Int64 -2147483649L
+                    Int64 -2147483648L
+                    Int64 0L
+                    Int64 9007201402224641L
+                    Int64 18014400656965633L ]
+                  "a rolling total is exact"
+
+              Expect.equal (over CumulMax |> List.last) (Int64 9007199254740993L) "a running maximum keeps the type"
+
+              match over RollingMean with
+              | Float _ :: _ -> ()
+              | other -> failtestf "a rolling mean is a float: %A" other
+
+              let edge =
+                  tbl [ Field.create "x" Int64Type ] [ column "x" Int64Type [ Int64 System.Int64.MaxValue; Int64 1L ] ]
+
+              overflowNamed
+                  "cumulSum overflowed int64: 9223372036854775808"
+                  (DataFrame.evalPipeline
+                      [ Window
+                            { PartitionBy = []
+                              OrderBy = [ "x", Desc ]
+                              Fn = CumulSum
+                              Of = "x"
+                              As = "w" } ]
+                      edge)
+                  "a running total past the range"
+          }
+
+          test "the wire form round-trips, and a JSON number is not a 64-bit integer" {
+              let p = [ Filter(Binary(Ge, Cast(Int64Type, Col "key"), l System.Int64.MinValue)) ]
+
+              let text = DataFrameCodec.encodePipeline p
+
+              Expect.stringContains text "\"value\":\"-9223372036854775808\"" "the digits travel as a string"
+              Expect.stringContains text "\"type\":\"int64\"" "the cast names the type by its tag"
+              Expect.equal (DataFrameCodec.decodePipeline text) (Ok p) "and read back"
+
+              Expect.isError
+                  (DataFrameCodec.decodePipeline
+                      """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":7}}}]""")
+                  "a number token is refused"
+          } ]
