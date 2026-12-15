@@ -1507,14 +1507,25 @@ let private pLawVectors () : (string * Transform list * Table * bool) list =
                 | Pivot spec -> Column.isWeighted spec.Agg
                 | _ -> false)
 
+        // Phase 895 (D895.1): no model carries the 64-bit integer, so an `int64-` shape is outside the
+        // model too, held by the node leg and `DataFrameTests`' 64-bit integer family; no other shape
+        // draws one (its table, and the generated sample's, hold no int64 column).
+        let int64 = id.Contains "-int64-"
+
         match FnDef.expand pipeline with
-        | Ok expanded when not (readsCurve expanded) && not (fits expanded) && not (weighs expanded) ->
+        | Ok expanded when
+            not (readsCurve expanded)
+            && not (fits expanded)
+            && not (weighs expanded)
+            && not int64
+            ->
             Some(id, expanded, table, refuses)
         | _ -> None)
 
 /// How many law vectors `pLawVectors` leaves out (Phase 596, D48): every curve shape, every
 /// named-function shape refused at registration, (Phase 592, D53) every fit shape, (Phase 597, D56)
-/// every predict shape, (Phase 621, D76) every seeded shape and (Phase 617, D617.1) every weighted shape — counted from the shape names, so a
+/// every predict shape, (Phase 621, D76) every seeded shape, (Phase 617, D617.1) every weighted shape and (Phase
+/// 895, D895.1) every 64-bit integer shape — counted from the shape names, so a
 /// vector dropped for any other reason still turns a count red.
 let private pOutOfModelVectors () : int =
     [ 0 .. LawVectorExport.iterations - 1 ]
@@ -1527,7 +1538,8 @@ let private pOutOfModelVectors () : int =
         || shape.StartsWith "predict-"
         || shape.StartsWith "kmeans-"
         || shape.StartsWith "bootstrap-"
-        || shape.StartsWith "weighted-")
+        || shape.StartsWith "weighted-"
+        || shape.StartsWith "int64-")
     |> List.length
 
 /// The generated sample — the vectors' own draw recipe for the table (a tie-heavy string key, an
