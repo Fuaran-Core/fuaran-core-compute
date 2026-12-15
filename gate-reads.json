@@ -12,7 +12,8 @@
     "docs/releases/**",
     "fable-exclusions.json",
     "gates/check-publication-boundary.ps1",
-    "proofs.json"
+    "proofs.json",
+    "tools/**"
   ],
   "notRead": [],
   "builds": [
