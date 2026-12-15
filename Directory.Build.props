@@ -75,6 +75,13 @@
          loop's shadow at the same version, never the only source of a pin. -->
     <FuaranRestorePath>public</FuaranRestorePath>
   </PropertyGroup>
+  <!-- Non-packable test, benchmark, and oracle projects do not embed git commit SHAs or SourceLink maps
+       on ordinary inner-loop builds, keeping their compiled assemblies deterministic across commits that
+       only touch docs or sibling packages. -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'false'">
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
   <!-- Fable source distribution. Every packable F# project ships its source + .fsproj under
        `fable/` in the package, so a Fable-compiled consumer compiles the package from source —
        alongside the `lib/` DLL for .NET. The standard dual-pack convention (Feliz / Thoth). The
