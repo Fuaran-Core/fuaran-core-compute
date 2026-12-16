@@ -41,9 +41,19 @@
     <Compile Include="Delta.fs" />
     <!-- Phase 99 — the incremental evaluation seam. After Delta.fs (it consumes `TableDelta` and
          `RowIdentity`) and after DataFrame.fs (it calls the reference evaluator's exposed
-         primitives, and degrades to the reference evaluator itself). -->
+         primitives, and degrades to the reference evaluator itself). Phase 781 divided it: the
+         internal modules in dependency order, then the public `Incremental`, then its codec. -->
+    <Compile Include="IncrementalTypes.fs" />
+    <Compile Include="IncrementalStateWire.fs" />
+    <Compile Include="IncrementalPlanning.fs" />
+    <Compile Include="IncrementalFrame.fs" />
+    <Compile Include="IncrementalWalk.fs" />
+    <Compile Include="IncrementalGroup.fs" />
+    <Compile Include="IncrementalEngine.fs" />
+    <Compile Include="IncrementalChunked.fs" />
     <Compile Include="Incremental.fs" />
-    <!-- Phase 604 - the pipeline hash (`compute-pipeline-sha256-v1`). After Incremental.fs: it reuses
+    <Compile Include="IncrementalCodec.fs" />
+    <!-- Phase 604 - the pipeline hash (`compute-pipeline-sha256-v1`). After IncrementalCodec.fs: it reuses
          the package's one SHA-256, which the incremental state's pipeline key digests the same bytes with. -->
     <Compile Include="Pipeline.fs" />
     <!-- Phase 626 - the opt-in ColExpr authoring helpers (`open Fuaran.Compute.Syntax`). Last: it
