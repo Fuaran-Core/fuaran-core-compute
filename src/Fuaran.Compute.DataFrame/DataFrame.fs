@@ -9945,7 +9945,7 @@ module DataFrame =
              | FitFamily.QuasiPoisson
              | FitFamily.NegativeBinomial _ -> yUnit
              // Phase 598: a Tweedie unit deviance is in `unit(y)^(2 − p)`.
-             | FitFamily.Tweedie p when p = System.Math.Floor p && p <> 2.0 && abs p < 1e9 -> power (2 - int p)
+             | FitFamily.Tweedie p when p = floor p && p <> 2.0 && abs p < 1e9 -> power (2 - int p)
              | FitFamily.InverseGaussian -> power -1
              | _ -> None)
           Dispersion = (if gaussian then fitUnitSquared yUnit else None)

@@ -6,9 +6,11 @@
          strand matches over (Cell, ColumnType) gain cases on a substrate raise; a warning lets a
          case-blind arm compile and throw MatchFailureException on the first value of the new case,
          while an error makes the raise itself name every arm that must move (Phase 321,
-         DECISIONS.md D2). The proof oracle is exempt: it is extracted F* code whose matches are
-         total by proof rather than by syntax, and it keeps its own NoWarn set for that reason. -->
-    <WarningsAsErrors Condition="'$(MSBuildProjectName)' != 'Fuaran.Core.Compute.Proofs.Oracle'">$(WarningsAsErrors);FS0025</WarningsAsErrors>
+         DECISIONS.md D2). FS0049 (an uppercase pattern identifier that binds a variable, a silent
+         catch-all) and FS0026 (a rule that never matches) join it (Phase 795, D795.1). The proof
+         oracle is exempt: it is extracted F* code whose matches are total by proof rather than by
+         syntax, and it keeps its own NoWarn set for that reason. -->
+    <WarningsAsErrors Condition="'$(MSBuildProjectName)' != 'Fuaran.Core.Compute.Proofs.Oracle'">$(WarningsAsErrors);FS0025;FS0049;FS0026</WarningsAsErrors>
     <WarnOn>3390;$(WarnOn)</WarnOn>
     <!-- What each version changed, and the class it was cut as, is the release record:
          docs/releases/<version>/, a file per change, indexed by docs/releases/README.md. -->
@@ -20,25 +22,46 @@
     <PackageProjectUrl>https://github.com/Fuaran-Core/fuaran-core-compute</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Fuaran-Core/fuaran-core-compute</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <PackageTags>fuaran;dataframe;compute;pinned-math;conformance;fsharp;fable</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <!-- How this repository restores the Fuaran.Core packages it pins: from the public registry,
          exactly as an outside clone does. The local folder feed in nuget.config is the development
          loop's shadow at the same version, never the only source of a pin. -->
     <FuaranRestorePath>public</FuaranRestorePath>
   </PropertyGroup>
-  <!-- Non-packable test, benchmark, and oracle projects do not embed git commit SHAs or SourceLink maps
-       on ordinary inner-loop builds, keeping their compiled assemblies deterministic across commits that
-       only touch docs or sibling packages. -->
-  <PropertyGroup Condition="'$(IsPackable)' == 'false'">
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <EnableSourceLink>false</EnableSourceLink>
+  <!-- A package that can be checked and traced (Phase 795, D795.1). `Deterministic` is the SDK default
+       and is stated so a later edit cannot lose it quietly; `ContinuousIntegrationBuild` (CI only, never
+       a local build, where it would hide real source paths from the debugger) normalises embedded source
+       paths. SourceLink ships with the SDK for a GitHub `RepositoryUrl`; the symbols travel as a snupkg.
+       The symbols group is unconditional because this file is read before a project body sets
+       `IsPackable`, and the symbols only matter at pack time, which a non-packable project never
+       reaches. -->
+  <PropertyGroup>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true' Or '$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
+  <!-- Every package carries its XML documentation file, so a consumer restoring from the registry reads
+       the doc comments in the editor. Scoped by the project's FOLDER, `src/`, for the same reason as
+       above; `PackageRosterTests` refuses a packable project outside `src/`, so the two scopes are one
+       set, and `PackageDocsTests` refuses a package whose built assembly has no `.xml` beside it. -->
+  <PropertyGroup Condition="'$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName($(MSBuildProjectDirectory)))))' == 'src'">
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
   <!-- Fable source distribution. Every packable F# project ships its source + .fsproj under
        `fable/` in the package, so a Fable-compiled consumer compiles the package from source —
        alongside the `lib/` DLL for .NET. The standard dual-pack convention (Feliz / Thoth). The
        Fuaran.Core packages these depend on ship their own `fable/` source, so Fable resolves the
-       whole graph transitively. -->
+       whole graph transitively. The paths are written with a forward slash, the separator a package
+       path takes on every OS. -->
   <ItemGroup Condition="'$(IsPackable)' == 'true' And '$(MSBuildProjectExtension)' == '.fsproj'">
-    <Content Include="$(MSBuildProjectFile)" PackagePath="fable\" />
-    <Content Include="*.fs" PackagePath="fable\" />
+    <Content Include="$(MSBuildProjectFile)" PackagePath="fable/" />
+    <Content Include="*.fs" PackagePath="fable/" />
   </ItemGroup>
 </Project>
