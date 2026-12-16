@@ -10,61 +10,8 @@
          total by proof rather than by syntax, and it keeps its own NoWarn set for that reason. -->
     <WarningsAsErrors Condition="'$(MSBuildProjectName)' != 'Fuaran.Core.Compute.Proofs.Oracle'">$(WarningsAsErrors);FS0025</WarningsAsErrors>
     <WarnOn>3390;$(WarnOn)</WarnOn>
-    <!-- The version every package in this repository ships at. 0.33.0 was the first version this
-         repository emitted: the four ids shipped from the Fuaran.Core repository through 0.32.0, and
-         D6 of the split took the next minor above the last emission there, so a consumer raising
-         its pin can never meet one version number with two contracts behind it (DECISIONS.md D1).
-         0.33.0 is tagged, so Phase 267's additive surface (a prepared source, the public typer)
-         advanced the slot to 0.34.0; 0.34.0 is tagged, so Phase 268's additive surface (the ops
-         and the refresh over a prepared version) advanced it to 0.35.0, a draft that was never
-         tagged. Phase 322 renamed the packages to their own ids (Fuaran.Compute.DataFrame,
-         .ColumnOps, .PipelineQuery, .Conformance; DECISIONS.md D4), a BREAKING change, so it
-         ADVANCED the draft to 0.36.0 rather than riding it: the first version under the new ids is
-         a fresh contract, and 0.35.0 is released under no id. It is a DRAFT slot until it is
-         tagged: its release record heads it "0.36.0 — DRAFT", and an additive change rides it while a
-         breaking one advances it. 0.36.0 is tagged, so Phase 338's breaking change (a derived
-         column typed by its expression) advanced the slot to 0.37.0. 0.37.0 is tagged, so Phase
-         324's change (window and sort through order codes; no public surface moves) advanced the
-         slot to 0.38.0. 0.38.0 was packed as a draft with an earlier public surface than its
-         release commit's, and a released number names one contract, so the slot moved to 0.38.1
-         and 0.38.0 is never released. 0.38.1 is tagged, so Phase 423's breaking change (the
-         substrate at Core 0.37.0, the release of the draft once called 1.0.0: `Schema = Field
-         list` and the typed `Column` on every signature that carried one, class `retype`)
-         advanced the slot to 0.39.0, released as `v0.39.0`. 0.39.0 is tagged, so Phase 429's breaking
-         change (the evaluator propagates and checks units: `ColExpr` gains `Convert`, `EvalError` gains
-         `UnitMismatch`, `ColumnKnowledge` carries the field's metadata) advanced the slot to 0.40.0,
-         released as `v0.40.0`. 0.40.0 is tagged, so Phase 468's breaking change (a `Project`, a
-         `GroupBy`, an `Unpivot` and a `Pivot` refuse a repeated output name, class `behaviour`)
-         advanced the slot to 0.41.0,
-         released as `v0.41.0`. 0.41.0 is tagged, so Phase 572's additive change (the transform law
-         vectors pin int32 overflow on Add, Sub, Mul and integer Pow; no public surface moves) advanced
-         the slot to 0.42.0: a released number names one contract, and the vectors a host certifies
-         against are part of what this version publishes,
-         released as `v0.42.0`. 0.42.0 is tagged, so Phase 584's additive change (the transform law
-         vectors pin an unknown sort, partition or order key as UnknownColumn and an unjoinable union
-         as TypeError; no public surface moves) advanced the slot to 0.43.0,
-         released as `v0.43.0`. 0.43.0 is tagged, so Phase 626's additive change (the opt-in
-         `Fuaran.Compute.Syntax` authoring helpers in Fuaran.Compute.DataFrame) advanced the slot to
-         0.44.0, released as `v0.44.0`. 0.44.0 is tagged, so Phase 630's breaking change (the pinned
-         elementary functions leave Fuaran.Compute.LinearAlgebra for a package of their own,
-         Fuaran.Compute.Elementary) advanced the slot to 0.45.0; Phase 632's change of the same
-         class (regression leaves Fuaran.Compute.LinearAlgebra for Fuaran.Compute.Regression) rode it, as
-         did Phase 621's and Phase 633's additions (the pinned generator; Fuaran.Compute.Solvers) and
-         Phase 618's breaking change (Fuaran.Compute.Distributions is cut, and a Predict interval's
-         bounds move from the t table's quantile to the pinned function's), released as `v0.45.0`.
-         0.45.0 is tagged, so Phase 724's breaking change (the substrate at Core 0.45.0: the
-         pipeline-query registry's declarations are a `QueryRegistry<unit>`, and the pipeline-query codec
-         writes only a declaration the substrate's gate admits) advanced the slot to 0.46.0, released as
-         `v0.46.0`. 0.46.0 is tagged, so Phase 725's addition (the pinned sine, cosine and arc tangents
-         of Fuaran.Compute.Elementary) advanced the slot to 0.47.0, released as `v0.47.0`. 0.47.0 is
-         tagged, so Phase 734's change (the release record leaves STABILITY.md for a directory per version
-         under docs/releases/, a file per change; no package surface moves) advanced the slot to 0.48.0,
-         a DRAFT: docs/releases/0.48.0/README.md heads it. 0.50.1 is tagged, so Phase 617's breaking
-         change (the weighted aggregates: Agg gains Weight, at Core 0.47.0) advanced the slot to 0.51.0,
-         released as `v0.51.0`; 0.52.0 followed, released as `v0.52.0`. 0.52.0 is tagged, so Phase 895's
-         additive change (the evaluator computes over Core 0.48.0's 64-bit integer; the wire baselines
-         gain its documents, no public surface moves) advanced the slot to 0.53.0, a DRAFT:
-         docs/releases/0.53.0/README.md heads it. -->
+    <!-- What each version changed, and the class it was cut as, is the release record:
+         docs/releases/<version>/, a file per change, indexed by docs/releases/README.md. -->
     <Version>0.53.0</Version>
     <Authors>Andrew J. Willshire</Authors>
     <Company>Diametrical Ltd</Company>
