@@ -2,12 +2,13 @@
 /// test from Phase 257).
 ///
 /// The substrate's test refuses an UPWARD reference: no spine assembly may reach the compute layer.
-/// This one holds the other half of the same line. The three packages this repository produces stand
-/// on exactly four substrate packages — `Fuaran.Core.Column` and `Fuaran.Core.Wire` (the table and
-/// the canonical JSON the dataframe is built over), `Fuaran.Core.OpStream` (which records columnar
-/// edits) and `Fuaran.Core.Conformance` (the kit the dataframe families extend) — and they take each
-/// by PACKAGE, never by project. A fifth substrate reference, or a reference to anything that is not a public package, is a design
-/// question for a seam, not a line to add to a project file.
+/// This one holds the other half of the same line. The five packages this repository produces stand
+/// on four substrate packages — `Fuaran.Core.Column` and `Fuaran.Core.Wire` (the table and the
+/// canonical JSON the dataframe is built over), `Fuaran.Core.OpStream` (which records columnar edits)
+/// and `Fuaran.Core.Conformance` (the kit the dataframe families extend) — and on the two kernels
+/// below those, `Fuaran.Core.Unit` and `Fuaran.Core.Text`, and they take each by PACKAGE, never by
+/// project. A further substrate reference, or a reference to anything that is not a public package,
+/// is a design question for a seam, not a line to add to a project file.
 ///
 /// Phase 281 is the one such question answered so far: the registered pipeline query pairs the
 /// substrate's `Query` declaration with a pipeline, so `Fuaran.Compute.PipelineQuery` (and
@@ -17,10 +18,18 @@
 /// the skeleton ops, so `Fuaran.Compute.PipelineTree` alone takes `Fuaran.Core.Tree` and
 /// `Fuaran.Core.Ops`.
 ///
+/// Phase 806 (D806.1) drew a second line. The pinned mathematics (`Fuaran.Compute.Solvers`,
+/// `.Elementary`, `.Distributions`, `.LinearAlgebra`, `.Regression`) and the geometric algebra
+/// (`Fuaran.Compute.GeometricAlgebra`, `.GeometricAlgebraOps`) left this repository for two of their
+/// own, under the same ids. The dataframe takes Regression and Distributions BY PACKAGE (`mathFor`),
+/// and no project, project reference or source anywhere in this tree may produce one of the seven
+/// again (`returned`): a second producer of one id is two packages that claim one name.
+///
 /// Two readings, because each misses what the other sees:
 ///
 ///   * the PROJECT FILES — every project under `src/`: its `PackageReference`s must name only
-///     FSharp.Core and the four, and its `ProjectReference`s only the other compute projects;
+///     FSharp.Core, the substrate it is allowed and the mathematics it is allowed, and its
+///     `ProjectReference`s only the other compute projects;
 ///   * the BUILT ASSEMBLIES — each compute dll's assembly-reference table, read from its metadata
 ///     (without loading it). The compiler writes a reference there for every assembly a compiled
 ///     construct actually uses, so an `open` that resolved against an assembly arriving TRANSITIVELY
@@ -32,62 +41,46 @@ open System
 open System.IO
 open System.Reflection.Metadata
 open System.Reflection.PortableExecutable
+open System.Text.RegularExpressions
 open System.Xml.Linq
 open Expecto
 
-/// The assemblies this repository produces: the three above, and (Phase 281) the registered
-/// pipeline query.
+/// The assemblies this repository produces: the dataframe and the four packages over it.
 let compute: Set<string> =
     set
         [ "Fuaran.Compute.DataFrame"
           "Fuaran.Compute.ColumnOps"
           "Fuaran.Compute.Conformance"
+          // Phase 281: the registered pipeline query.
           "Fuaran.Compute.PipelineQuery"
-          // Phase 590: the dense-matrix library, below Regression; it takes Column, and (Phase 591, its
-          // codec) Wire.
-          "Fuaran.Compute.LinearAlgebra"
-          // Phase 630: the scalar pinned mathematics, below LinearAlgebra; it takes FSharp.Core alone.
-          "Fuaran.Compute.Elementary"
-          // Phase 632: regression modelling, above LinearAlgebra and Elementary and below DataFrame; it
-          // takes Column and (its accumulator codec) Wire.
-          "Fuaran.Compute.Regression"
-          // Phase 633: the pinned solvers, below everything; they take FSharp.Core alone.
-          "Fuaran.Compute.Solvers"
-          // Phase 618: the pinned distributions, above Elementary and the solvers and below DataFrame;
-          // they take FSharp.Core and those two alone.
-          "Fuaran.Compute.Distributions"
           // Phase 603: a pipeline as a Core tree, above DataFrame; it takes Tree and Ops (`allowedFor`).
-          "Fuaran.Compute.PipelineTree"
-          // Phase 727: the conformal geometric algebra, beside the graph and not in it; it takes
-          // FSharp.Core alone (`below`).
-          "Fuaran.Compute.GeometricAlgebra"
-          // Phase 731: the geometric op algebra, above the algebra; it takes the op-stream and the wire,
-          // and is the only geometric package that takes the op-stream.
-          "Fuaran.Compute.GeometricAlgebraOps" ]
+          "Fuaran.Compute.PipelineTree" ]
 
-/// The packages at the bottom of the graph (DECISIONS.md D77 item 10): each takes FSharp.Core and
-/// nothing else — no substrate package, and no package of this repository, so anything in Compute can
-/// call it from below.
-let bottom: Set<string> = set [ "Fuaran.Compute.Solvers" ]
+/// The pinned mathematics, produced since Phase 806 by its own repository on its own version line
+/// (D806.1), and pinned here by the one `FuaranComputeMathVersion` property.
+let math: Set<string> =
+    set
+        [ "Fuaran.Compute.Solvers"
+          "Fuaran.Compute.Elementary"
+          "Fuaran.Compute.Distributions"
+          "Fuaran.Compute.LinearAlgebra"
+          "Fuaran.Compute.Regression" ]
 
-/// The packages held to a stated set of this repository's own below them, and to nothing of the
-/// substrate (DECISIONS.md D79 item 1): the distributions take Elementary and the solvers, so that
-/// every package above (regression, the dataframe) can read a distribution without a cycle. The
-/// geometric algebra (DECISIONS.md D85 item 9) takes Elementary since Phase 729, for the pinned sine,
-/// cosine and arc tangent its versors are built from, and with it the solvers, Elementary's own
-/// reference: it never takes a `Fuaran.Core.*` package, LinearAlgebra, the dataframe or its own op
-/// package.
-let below: Map<string, Set<string>> =
-    Map.ofList
-        [ "Fuaran.Compute.Distributions", set [ "Fuaran.Compute.Elementary"; "Fuaran.Compute.Solvers" ]
-          "Fuaran.Compute.GeometricAlgebra", set [ "Fuaran.Compute.Elementary"; "Fuaran.Compute.Solvers" ] ]
+/// The geometric algebra, produced since Phase 806 by its own repository (D806.1). Nothing in the
+/// dataframe strand reads it, so no project here takes it, by package or otherwise.
+let geometry: Set<string> =
+    set [ "Fuaran.Compute.GeometricAlgebra"; "Fuaran.Compute.GeometricAlgebraOps" ]
+
+/// The seven ids this repository produced until Phase 806 and produces no longer.
+let moved: Set<string> = Set.union math geometry
 
 /// The substrate packages the compute strand stands on — and nothing above them. `Fuaran.Core.Unit`
-/// is BELOW the four, not above: since Core `1.0.0` a schema field carries a unit of measure, so
-/// `Fuaran.Core.Column` stands on it and every assembly that reads a `Field` references it
-/// transitively (Phase 423). No project names it; the assembly rule admits it for that reason.
-/// `Fuaran.Core.Text` is below them too: since Core `0.40.0` it is the kernel `Wire` and `OpStream`
-/// stand on (hashing, digests, the string escape), so an assembly that uses either references it.
+/// is BELOW the four, not above: a schema field carries a unit of measure, so `Fuaran.Core.Column`
+/// stands on it and every assembly that reads a `Field` references it (Phase 423), and since Phase 429
+/// the dataframe also names it by package, for the unit algebra its evaluator checks and composes
+/// column units through. `Fuaran.Core.Text` is below them
+/// too: since Core `0.40.0` it is the kernel `Wire` and `OpStream` stand on (hashing, digests, the
+/// string escape), so an assembly that uses either references it.
 let allowedSubstrate: Set<string> =
     set
         [ "Fuaran.Core.Column"
@@ -120,6 +113,17 @@ let private allowedSubstrateOf (project: string) : Set<string> =
     | Some extra -> Set.union allowedSubstrate extra
     | None -> allowedSubstrate
 
+/// The mathematics a project names BY PACKAGE (Phase 806): the dataframe's `Fit` folds over
+/// Regression (which brings LinearAlgebra, Elementary and the solvers with it), and a `Predict`
+/// interval reads its quantile from Distributions. No other project names one; any of them may USE a
+/// type those bring (the assembly rule admits the five), because the dataframe's own surface carries
+/// them.
+let mathFor: Map<string, Set<string>> =
+    Map.ofList [ "Fuaran.Compute.DataFrame", set [ "Fuaran.Compute.Regression"; "Fuaran.Compute.Distributions" ] ]
+
+let private mathOf (project: string) : Set<string> =
+    Map.tryFind project mathFor |> Option.defaultValue Set.empty
+
 /// The only non-substrate package a shipped project may take.
 let allowedOther: Set<string> = set [ "FSharp.Core" ]
 
@@ -132,71 +136,76 @@ let allowedOther: Set<string> = set [ "FSharp.Core" ]
 let violations (projects: Map<string, string list * string list>) : (string * string) list =
     [ for KeyValue(name, (packages, projectRefs)) in projects do
           for p in packages do
-              if not (Set.contains p (allowedSubstrateOf name) || Set.contains p allowedOther) then
+              if
+                  not (
+                      Set.contains p (allowedSubstrateOf name)
+                      || Set.contains p allowedOther
+                      || Set.contains p (mathOf name)
+                  )
+              then
                   yield name, "package " + p
 
           for r in projectRefs do
               if not (Set.contains r compute) then
                   yield name, "project " + r ]
 
-/// What a bottom package takes beyond FSharp.Core: any other package, any project of this repository.
-/// `(project, offending reference)` pairs, for the packages of `bottom` only.
-let bottomViolations (projects: Map<string, string list * string list>) : (string * string) list =
-    [ for KeyValue(name, (packages, projectRefs)) in projects do
-          if Set.contains name bottom then
-              for p in packages do
-                  if p <> "FSharp.Core" then
-                      yield name, "package " + p
-
-              for r in projectRefs do
-                  yield name, "project " + r ]
-
-/// A built bottom assembly's references into the Fuaran family: every one is a violation.
-let bottomAssemblyViolations (refs: Map<string, string list>) : (string * string) list =
-    [ for KeyValue(name, rs) in refs do
-          if Set.contains name bottom then
-              for r in rs do
-                  if r.StartsWith("Fuaran.", StringComparison.Ordinal) then
-                      yield name, r ]
-
-/// What a package of `below` takes beyond FSharp.Core and its stated set: any other package, any
-/// other project. `(project, offending reference)` pairs.
-let belowViolations (projects: Map<string, string list * string list>) : (string * string) list =
-    [ for KeyValue(name, (packages, projectRefs)) in projects do
-          match Map.tryFind name below with
-          | None -> ()
-          | Some allowed ->
-              for p in packages do
-                  if p <> "FSharp.Core" then
-                      yield name, "package " + p
-
-              for r in projectRefs do
-                  if not (Set.contains r allowed) then
-                      yield name, "project " + r ]
-
-/// A built assembly of `below`: its references into the Fuaran family outside its stated set.
-let belowAssemblyViolations (refs: Map<string, string list>) : (string * string) list =
-    [ for KeyValue(name, rs) in refs do
-          match Map.tryFind name below with
-          | None -> ()
-          | Some allowed ->
-              for r in rs do
-                  if
-                      r.StartsWith("Fuaran.", StringComparison.Ordinal)
-                      && not (Set.contains r allowed)
-                  then
-                      yield name, r ]
-
 /// A built assembly's references into the Fuaran family that break the line: any `Fuaran.*`
-/// assembly that is neither one of this repository's nor one the assembly is allowed.
+/// assembly that is neither one of this repository's, nor the pinned mathematics, nor one the
+/// assembly is allowed. The geometric algebra is never admitted.
 let assemblyViolations (refs: Map<string, string list>) : (string * string) list =
     [ for KeyValue(name, rs) in refs do
           for r in rs do
               if
                   r.StartsWith("Fuaran.", StringComparison.Ordinal)
-                  && not (Set.contains r compute || Set.contains r (allowedSubstrateOf name))
+                  && not (
+                      Set.contains r compute
+                      || Set.contains r math
+                      || Set.contains r (allowedSubstrateOf name)
+                  )
               then
                   yield name, r ]
+
+/// One project file anywhere in the tree, as the return rule reads it: where it is, the assembly
+/// and package it would produce (each defaulting to the file name, as the SDK does), and the file
+/// names of the projects it references.
+type ProjectFacts =
+    { Path: string
+      Produces: Set<string>
+      ProjectRefs: string list }
+
+/// A declaration of a moved package's namespace or module at the head of a source file.
+let private movedDeclaration: Regex =
+    let ids = moved |> Seq.map Regex.Escape |> String.concat "|"
+    Regex(@"^\s*(?:namespace|module)\s+(?:rec\s+)?(" + ids + @")(?:\.|\s|$)", RegexOptions.Multiline)
+
+/// The ways one of the seven can return as a project of this repository (Phase 806, D806.1):
+/// a project that would produce it (its file name, `AssemblyName` or `PackageId`); a project
+/// reference to one; a source that declares its namespace or module. A `PackageReference` to one is
+/// how it is CONSUMED and is not a return; the project rule above says which project may.
+/// `(where, what)` pairs.
+let returned (projects: ProjectFacts list) (sources: (string * string) list) : (string * string) list =
+    [ for p in projects do
+          for id in Set.intersect p.Produces moved do
+              yield p.Path, "produces " + id
+
+          for r in p.ProjectRefs do
+              if Set.contains r moved then
+                  yield p.Path, "project reference to " + r
+
+      for path, text in sources do
+          for m in movedDeclaration.Matches text do
+              yield path, "declares " + m.Groups[1].Value ]
+
+/// Central pins of the seven that break the line: a geometric id pinned at all (nothing here reads
+/// the geometry), or a mathematics id pinned on anything but the one `FuaranComputeMathVersion`
+/// property (this repository's own `<Version>` names packages it produces, which these are not).
+/// `(id, version)` pairs, from `Directory.Packages.props`.
+let pinViolations (pins: (string * string) list) : (string * string) list =
+    [ for id, version in pins do
+          if Set.contains id geometry then
+              yield id, version
+          elif Set.contains id math && version <> "$(FuaranComputeMathVersion)" then
+              yield id, version ]
 
 // ---------------------------------------------------------------------------
 //  reading the tree
@@ -236,6 +245,62 @@ let private projectReferences () : Map<string, string list * string list> =
         projectFileOf name |> Option.map (fun p -> name, referencesOf p))
     |> Map.ofArray
 
+/// The directories the return rule does not walk: build output, package restores (Fable copies a
+/// package's sources into `fable_modules`, so a consumed package's own declarations sit there), and
+/// any dot directory (`.git`, `.fable`, `.config`).
+let private skipped (dir: string) =
+    let name = Path.GetFileName dir
+
+    name.StartsWith(".", StringComparison.Ordinal)
+    || List.contains name [ "bin"; "obj"; "node_modules"; "fable_modules" ]
+
+/// Every file under the repository root with one of the extensions, outside the skipped directories,
+/// as (path relative to the root, full path).
+let private filesUnderRoot (extensions: string list) : (string * string) list =
+    let root = Snapshots.repoFile ""
+
+    let rec walk (dir: string) =
+        seq {
+            for f in Directory.GetFiles dir do
+                if List.contains (Path.GetExtension f) extensions then
+                    yield Path.GetRelativePath(root, f).Replace('\\', '/'), f
+
+            for d in Directory.GetDirectories dir do
+                if not (skipped d) then
+                    yield! walk d
+        }
+
+    walk root |> Seq.toList
+
+/// What a project file would produce and what it references, for the return rule: its file name,
+/// and its `AssemblyName` and `PackageId` where it sets them (read as XML, so a COMMENT is not read).
+let private factsOf (relPath: string) (projectFile: string) : ProjectFacts =
+    let elements = XDocument.Load(projectFile).Descendants() |> Seq.toList
+
+    let values (local: string) =
+        elements
+        |> List.filter (fun e -> e.Name.LocalName = local)
+        |> List.map (fun e -> e.Value.Trim())
+
+    { Path = relPath
+      Produces =
+        set (
+            Path.GetFileNameWithoutExtension projectFile :: values "AssemblyName"
+            @ values "PackageId"
+        )
+      ProjectRefs = snd (referencesOf projectFile) }
+
+/// The central pins `Directory.Packages.props` declares, as (id, version as written).
+let private centralPins () : (string * string) list =
+    XDocument.Load(Snapshots.repoFile "Directory.Packages.props").Descendants()
+    |> Seq.filter (fun e -> e.Name.LocalName = "PackageVersion")
+    |> Seq.choose (fun e ->
+        match e.Attribute(XName.Get "Include"), e.Attribute(XName.Get "Version") with
+        | null, _
+        | _, null -> None
+        | i, v -> Some(i.Value, v.Value))
+    |> Seq.toList
+
 /// The assembly-reference table of a built dll, read from the metadata so nothing is loaded.
 let internal referencedAssemblies (dllPath: string) : string list =
     use stream = File.OpenRead dllPath
@@ -244,7 +309,7 @@ let internal referencedAssemblies (dllPath: string) : string list =
 
     [ for h in md.AssemblyReferences -> md.GetString((md.GetAssemblyReference h).Name) ]
 
-/// The built dll for a compute assembly: the copy beside this suite (the suite references all three),
+/// The built dll for a compute assembly: the copy beside this suite (the suite references all five),
 /// otherwise the project's own build output (`PublicSurfaceTests.assemblyFor`, the surface gate's own
 /// locator).
 let private builtAssembly (name: string) : Result<string, string> =
@@ -319,6 +384,40 @@ let tests =
                   [ "Fuaran.Compute.DataFrame", "package Fuaran.Core.Query" ]
                   "the dataframe layer taking Query is a violation"
 
+          // Phase 806 (D806.1): the mathematics is taken by package, by the project that needs it.
+          testCase "the project rule admits the dataframe's mathematics by package and nothing else of the seven"
+          <| fun _ ->
+              let dataFrame =
+                  Map.ofList
+                      [ "Fuaran.Compute.DataFrame",
+                        ([ "FSharp.Core"
+                           "Fuaran.Core.Column"
+                           "Fuaran.Compute.Regression"
+                           "Fuaran.Compute.Distributions" ],
+                         []) ]
+
+              Expect.isEmpty (violations dataFrame) "the dataframe takes Regression and Distributions by package"
+
+              Expect.equal
+                  (violations (
+                      dataFrame
+                      |> Map.add
+                          "Fuaran.Compute.ColumnOps"
+                          ([ "Fuaran.Compute.Regression" ], [ "Fuaran.Compute.DataFrame" ])
+                  ))
+                  [ "Fuaran.Compute.ColumnOps", "package Fuaran.Compute.Regression" ]
+                  "a project the table does not name may not take the mathematics"
+
+              Expect.equal
+                  (violations (Map.ofList [ "Fuaran.Compute.DataFrame", ([ "Fuaran.Compute.GeometricAlgebra" ], []) ]))
+                  [ "Fuaran.Compute.DataFrame", "package Fuaran.Compute.GeometricAlgebra" ]
+                  "the geometry is no project's"
+
+              Expect.equal
+                  (violations (Map.ofList [ "Fuaran.Compute.DataFrame", ([], [ "Fuaran.Compute.Regression" ]) ]))
+                  [ "Fuaran.Compute.DataFrame", "project Fuaran.Compute.Regression" ]
+                  "the mathematics taken by PROJECT is a violation — it has no project here"
+
           testCase "the assembly rule goes red on a transitive substrate assembly and stays quiet on the rest"
           <| fun _ ->
               let refs =
@@ -328,12 +427,20 @@ let tests =
                           "FSharp.Core"
                           "Fuaran.Core.Conformance"
                           "Fuaran.Compute.DataFrame"
+                          "Fuaran.Compute.LinearAlgebra"
                           "Fuaran.Core.Tree" ] ]
 
               Expect.equal
                   (assemblyViolations refs)
                   [ "Fuaran.Compute.Conformance", "Fuaran.Core.Tree" ]
                   "an assembly the kit brings transitively is a violation once compiled code uses it"
+
+              Expect.equal
+                  (assemblyViolations (
+                      Map.ofList [ "Fuaran.Compute.DataFrame", [ "Fuaran.Compute.GeometricAlgebraOps" ] ]
+                  ))
+                  [ "Fuaran.Compute.DataFrame", "Fuaran.Compute.GeometricAlgebraOps" ]
+                  "a built assembly reading the geometry is a violation"
 
           testCase "every project under src/ takes the substrate by package, and only the four"
           <| fun _ ->
@@ -349,14 +456,19 @@ let tests =
               Expect.isEmpty
                   found
                   (sprintf
-                      "project(s) under src/ reference outside the line: %s. The compute strand stands on Column, Wire, OpStream and Conformance, taken by package; anything more is a seam to design, not a reference to add."
+                      "project(s) under src/ reference outside the line: %s. The compute strand stands on Column, Wire, OpStream and Conformance, taken by package, and the dataframe on the pinned mathematics, taken by package; anything more is a seam to design, not a reference to add."
                       (render found))
 
               // Not vacuous: the reader does find the packages a project names.
               let dataFramePackages = projects["Fuaran.Compute.DataFrame"] |> fst
               Expect.contains dataFramePackages "Fuaran.Core.Column" "DataFrame's package references name Column"
 
-          testCase "no built compute assembly references a substrate assembly above the four"
+              Expect.equal
+                  (dataFramePackages |> List.filter (fun p -> Set.contains p moved) |> Set.ofList)
+                  mathFor["Fuaran.Compute.DataFrame"]
+                  "DataFrame takes exactly Regression and Distributions of the seven, by package"
+
+          testCase "no built compute assembly references a substrate assembly above the four, or the geometry"
           <| fun _ ->
               let refs =
                   [ for name in compute ->
@@ -370,327 +482,129 @@ let tests =
               Expect.isEmpty
                   found
                   (sprintf
-                      "built compute assembly(ies) reference a substrate assembly outside the four: %s. The compiler writes a reference for every assembly a compiled construct uses, so a type that arrived transitively through the kit lands here even though no project file names it."
+                      "built compute assembly(ies) reference a Fuaran assembly outside the line: %s. The compiler writes a reference for every assembly a compiled construct uses, so a type that arrived transitively through the kit lands here even though no project file names it."
                       (render found))
 
-              // Not vacuous: each reads the substrate it is built over.
+              // Not vacuous: each reads the substrate it is built over, and the dataframe the mathematics.
               for name, below in
                   [ "Fuaran.Compute.DataFrame", "Fuaran.Core.Column"
+                    "Fuaran.Compute.DataFrame", "Fuaran.Compute.Regression"
+                    "Fuaran.Compute.DataFrame", "Fuaran.Compute.Distributions"
                     "Fuaran.Compute.ColumnOps", "Fuaran.Core.OpStream"
-                    "Fuaran.Compute.GeometricAlgebraOps", "Fuaran.Core.OpStream"
                     "Fuaran.Compute.Conformance", "Fuaran.Core.Conformance"
                     "Fuaran.Compute.PipelineQuery", "Fuaran.Core.Query" ] do
                   Expect.contains refs[name] below (sprintf "%s references %s" name below)
 
-          // Phase 633 (DECISIONS.md D77 item 10): the solvers sit below every Compute package, so that
-          // the special functions' inverses and the distributions' quantiles can call them. A reference
-          // from them into Compute would close a cycle the first time one of those is written.
-          testCase "the bottom rule goes red on a Compute project, a substrate package and a Fuaran assembly"
+          // Phase 806 (D806.1): the seven left for repositories of their own, under the same ids. A second
+          // producer of one of them, here, would be two packages claiming one name on the registry.
+          testCase
+              "the return rule goes red on a project, a project reference and a source that bring one of the seven back"
           <| fun _ ->
+              let project path produces refs =
+                  { Path = path
+                    Produces = set produces
+                    ProjectRefs = refs }
+
               let clean =
-                  Map.ofList
-                      [ "Fuaran.Compute.Solvers", ([ "FSharp.Core" ], [])
-                        "Fuaran.Compute.Elementary", ([ "FSharp.Core" ], [ "Fuaran.Compute.Solvers" ]) ]
+                  [ project
+                        "src/Fuaran.Compute.DataFrame/Fuaran.Compute.DataFrame.fsproj"
+                        [ "Fuaran.Compute.DataFrame" ]
+                        [] ]
 
-              Expect.isEmpty (bottomViolations clean) "a bottom package on FSharp.Core alone breaks nothing"
+              let declares (id: string) = "namespace " + id
 
-              Expect.equal
-                  (bottomViolations (
-                      clean
-                      |> Map.add "Fuaran.Compute.Solvers" ([ "FSharp.Core" ], [ "Fuaran.Compute.Elementary" ])
-                  ))
-                  [ "Fuaran.Compute.Solvers", "project Fuaran.Compute.Elementary" ]
-                  "a Compute project under the solvers is a violation"
+              Expect.isEmpty
+                  (returned clean [ "src/A.fs", "namespace Fuaran.Compute\nopen Fuaran.Compute.Regression\n" ])
+                  "a project of the strand and a source that OPENS a moved namespace bring nothing back"
 
               Expect.equal
-                  (bottomViolations (
-                      clean
-                      |> Map.add "Fuaran.Compute.Solvers" ([ "FSharp.Core"; "Fuaran.Core.Column" ], [])
-                  ))
-                  [ "Fuaran.Compute.Solvers", "package Fuaran.Core.Column" ]
-                  "a substrate package under the solvers is a violation"
+                  (returned
+                      (project
+                          "src/Fuaran.Compute.Solvers/Fuaran.Compute.Solvers.fsproj"
+                          [ "Fuaran.Compute.Solvers" ]
+                          []
+                       :: clean)
+                      [])
+                  [ "src/Fuaran.Compute.Solvers/Fuaran.Compute.Solvers.fsproj", "produces Fuaran.Compute.Solvers" ]
+                  "a project named for one is red"
 
               Expect.equal
-                  (bottomAssemblyViolations (
-                      Map.ofList
-                          [ "Fuaran.Compute.Solvers", [ "FSharp.Core"; "Fuaran.Compute.Elementary" ]
-                            "Fuaran.Compute.Elementary", [ "FSharp.Core"; "Fuaran.Compute.Solvers" ] ]
-                  ))
-                  [ "Fuaran.Compute.Solvers", "Fuaran.Compute.Elementary" ]
-                  "a Fuaran assembly referenced by the solvers is a violation; a reference TO them is not"
+                  (returned [ project "tests/Kit/Kit.fsproj" [ "Kit"; "Fuaran.Compute.GeometricAlgebra" ] [] ] [])
+                  [ "tests/Kit/Kit.fsproj", "produces Fuaran.Compute.GeometricAlgebra" ]
+                  "a project anywhere in the tree whose PackageId or AssemblyName is one is red"
 
-          testCase "the solvers reference nothing of Compute and nothing of the substrate, by project and by assembly"
+              Expect.equal
+                  (returned [ project "benchmarks/B/B.fsproj" [ "B" ] [ "Fuaran.Compute.LinearAlgebra" ] ] [])
+                  [ "benchmarks/B/B.fsproj", "project reference to Fuaran.Compute.LinearAlgebra" ]
+                  "a project reference to one is red"
+
+              Expect.equal
+                  (returned clean [ "src/E.fs", "// copied\n" + declares "Fuaran.Compute.Elementary" + "\n" ])
+                  [ "src/E.fs", "declares Fuaran.Compute.Elementary" ]
+                  "a source declaring one's namespace is red"
+
+              Expect.equal
+                  (returned clean [ "src/O.fs", "module " + "Fuaran.Compute.GeometricAlgebraOps.Ops\n" ])
+                  [ "src/O.fs", "declares Fuaran.Compute.GeometricAlgebraOps" ]
+                  "a source declaring a module inside one is red"
+
+              Expect.isEmpty
+                  (returned clean [ "src/S.fs", declares "Fuaran.Compute.SolversExtra" + "\n" ])
+                  "a name that only STARTS with one is not one"
+
+          testCase "no project, project reference or source in this tree produces one of the seven"
           <| fun _ ->
-              let projects = projectReferences ()
+              let projects =
+                  filesUnderRoot [ ".fsproj"; ".csproj" ]
+                  |> List.map (fun (rel, full) -> factsOf rel full)
 
-              Expect.isTrue
-                  (Set.isSubset bottom (projects |> Map.keys |> Set.ofSeq))
-                  "every bottom package is under src/"
+              let sources =
+                  filesUnderRoot [ ".fs"; ".fsi"; ".fsx" ]
+                  |> List.map (fun (rel, full) -> rel, File.ReadAllText full)
 
-              let found = bottomViolations projects
+              let found = returned projects sources
 
               Expect.isEmpty
                   found
                   (sprintf
-                      "bottom package(s) reference beyond FSharp.Core: %s. Fuaran.Compute.Solvers is generic over its caller's functions so that everything in Compute can call it; a method that needs a Compute type takes it as a function argument instead."
+                      "the tree brings back a package it no longer produces: %s. Fuaran.Compute.Solvers, Elementary, Distributions, LinearAlgebra and Regression are produced by fuaran-compute-math, GeometricAlgebra and GeometricAlgebraOps by fuaran-compute-geometric-algebra (D806.1); take one by package, at FuaranComputeMathVersion, never as a project of this repository."
                       (render found))
 
-              let refs =
-                  [ for name in bottom ->
-                        match builtAssembly name with
-                        | Ok dll -> name, referencedAssemblies dll
-                        | Error e -> failtestf "%s" e ]
-                  |> Map.ofList
-
-              Expect.isEmpty (bottomAssemblyViolations refs) "no built bottom assembly references a Fuaran assembly"
-
-              // Not vacuous: the readers do read the solvers, and do find a reference where there is one.
-              Expect.contains
-                  (fst projects["Fuaran.Compute.Solvers"])
-                  "FSharp.Core"
-                  "the solvers' project names FSharp.Core"
-
-              Expect.contains
-                  refs["Fuaran.Compute.Solvers"]
-                  "FSharp.Core"
-                  "the solvers' assembly references FSharp.Core"
-
-              Expect.contains
-                  (snd projects["Fuaran.Compute.Elementary"])
-                  "Fuaran.Compute.Solvers"
-                  "Elementary's project references the solvers"
-
-          // Phase 618 (DECISIONS.md D79 item 1): the distributions sit on Elementary and the solvers
-          // alone, so regression's p-values and the dataframe's intervals can read them from above.
-          testCase
-              "the below rule goes red on a project outside the stated set, a substrate package and a Fuaran assembly"
-          <| fun _ ->
-              let clean =
-                  Map.ofList
-                      [ "Fuaran.Compute.Distributions",
-                        ([ "FSharp.Core" ], [ "Fuaran.Compute.Solvers"; "Fuaran.Compute.Elementary" ])
-                        "Fuaran.Compute.DataFrame", ([ "FSharp.Core" ], [ "Fuaran.Compute.Distributions" ]) ]
-
-              Expect.isEmpty (belowViolations clean) "the distributions on Elementary and the solvers break nothing"
-
-              Expect.equal
-                  (belowViolations (
-                      clean
-                      |> Map.add
-                          "Fuaran.Compute.Distributions"
-                          ([ "FSharp.Core" ], [ "Fuaran.Compute.Elementary"; "Fuaran.Compute.Regression" ])
-                  ))
-                  [ "Fuaran.Compute.Distributions", "project Fuaran.Compute.Regression" ]
-                  "a project above the distributions is a violation"
-
-              Expect.equal
-                  (belowViolations (
-                      clean
-                      |> Map.add
-                          "Fuaran.Compute.Distributions"
-                          ([ "FSharp.Core"; "Fuaran.Core.Column" ], [ "Fuaran.Compute.Elementary" ])
-                  ))
-                  [ "Fuaran.Compute.Distributions", "package Fuaran.Core.Column" ]
-                  "a substrate package under the distributions is a violation"
-
-              Expect.equal
-                  (belowAssemblyViolations (
-                      Map.ofList
-                          [ "Fuaran.Compute.Distributions",
-                            [ "FSharp.Core"; "Fuaran.Compute.Elementary"; "Fuaran.Compute.LinearAlgebra" ] ]
-                  ))
-                  [ "Fuaran.Compute.Distributions", "Fuaran.Compute.LinearAlgebra" ]
-                  "a Fuaran assembly outside the stated set is a violation"
-
-          testCase "every package of the below rule references its stated set alone, by project and by assembly"
-          <| fun _ ->
-              let projects = projectReferences ()
+              // Not vacuous: the walk reads the tree's projects and sources, and the reader finds a
+              // project's references.
+              Expect.isTrue
+                  (projects
+                   |> List.exists (fun p -> Set.contains "Fuaran.Compute.DataFrame" p.Produces))
+                  "the walk reads the dataframe's project"
 
               Expect.isTrue
-                  (below |> Map.forall (fun name _ -> Map.containsKey name projects))
-                  "every package of the below rule is under src/"
+                  (projects
+                   |> List.exists (fun p -> List.contains "Fuaran.Compute.DataFrame" p.ProjectRefs))
+                  "the walk reads project references"
 
-              let found = belowViolations projects
+              Expect.isTrue
+                  (sources
+                   |> List.exists (fun (rel, _) -> rel.StartsWith("src/", StringComparison.Ordinal)))
+                  "the walk reads the sources under src/"
 
-              let stated =
-                  [ for KeyValue(name, allowed) in below -> sprintf "%s on %s" name (String.Join(" and ", allowed)) ]
-                  |> String.concat "; "
-
-              Expect.isEmpty
-                  found
-                  (sprintf
-                      "package(s) reference beyond their stated set: %s. The below rule holds each of its packages to its stated set of this repository's own packages and to nothing of the substrate: %s (DECISIONS.md D79 item 1, D85 item 9)."
-                      (render found)
-                      stated)
-
-              let refs =
-                  [ for KeyValue(name, _) in below ->
-                        match builtAssembly name with
-                        | Ok dll -> name, referencedAssemblies dll
-                        | Error e -> failtestf "%s" e ]
-                  |> Map.ofList
-
-              Expect.isEmpty (belowAssemblyViolations refs) "no built assembly references outside its stated set"
-
-              // Not vacuous: the readers do read the package, and it does take what it is allowed.
-              Expect.equal
-                  (snd projects["Fuaran.Compute.Distributions"] |> Set.ofList)
-                  (set [ "Fuaran.Compute.Elementary"; "Fuaran.Compute.Solvers" ])
-                  "the distributions' project references are Elementary and the solvers"
-
-              Expect.contains
-                  refs["Fuaran.Compute.Distributions"]
-                  "Fuaran.Compute.Elementary"
-                  "the distributions' assembly references Elementary"
-
-              Expect.contains
-                  (snd projects["Fuaran.Compute.DataFrame"])
-                  "Fuaran.Compute.Distributions"
-                  "the dataframe's project references the distributions"
-
-          // Phase 727 (DECISIONS.md D85 item 9): the algebra package referenced FSharp.Core alone.
-          // Since Phase 729 it references Elementary beside it, for `sinCos` and `atan2`, which brings
-          // the solvers, Elementary's own reference. It never takes a substrate package, so no tree,
-          // op-stream, ops, validator, column or wire package, and never LinearAlgebra, the dataframe,
-          // the regression, the distributions or the op package.
-          testCase "the geometric algebra references Elementary and the solvers alone, by project and by assembly"
+          testCase "the seven are pinned on the mathematics property alone, and the geometry not at all"
           <| fun _ ->
-              let algebra = "Fuaran.Compute.GeometricAlgebra"
-              let projects = projectReferences ()
-
-              Expect.equal
-                  (Map.tryFind algebra below)
-                  (Some(set [ "Fuaran.Compute.Elementary"; "Fuaran.Compute.Solvers" ]))
-                  "the algebra is held to Elementary and the solvers below it"
-
-              Expect.equal
-                  (Map.tryFind algebra projects)
-                  (Some([ "FSharp.Core" ], [ "Fuaran.Compute.Elementary" ]))
-                  "the algebra's project names FSharp.Core and Elementary, and nothing else"
-
-              let refs =
-                  match builtAssembly algebra with
-                  | Ok dll -> referencedAssemblies dll
-                  | Error e -> failtestf "%s" e
-
-              Expect.contains refs "FSharp.Core" "the algebra's assembly references FSharp.Core"
-
-              Expect.contains refs "Fuaran.Compute.Elementary" "the algebra's assembly references Elementary"
+              let pins = centralPins ()
 
               Expect.isEmpty
-                  (belowAssemblyViolations (Map.ofList [ algebra, refs ]))
-                  "the algebra's assembly references no Fuaran assembly but Elementary and the solvers"
+                  (pinViolations pins)
+                  "Directory.Packages.props pins a moved id on another version, or pins the geometry"
 
-              // The rule reads the algebra: each reference the record rules out is a violation.
-              let withProject (packages: string list) (projectRefs: string list) =
-                  belowViolations (Map.ofList [ algebra, (packages, projectRefs) ])
-
-              Expect.isEmpty (withProject [ "FSharp.Core" ] []) "FSharp.Core alone breaks nothing"
-
-              Expect.isEmpty
-                  (withProject [ "FSharp.Core" ] [ "Fuaran.Compute.Elementary"; "Fuaran.Compute.Solvers" ])
-                  "Elementary and the solvers break nothing"
-
-              for package in
-                  [ "Fuaran.Core.Column"
-                    "Fuaran.Core.Wire"
-                    "Fuaran.Core.OpStream"
-                    "Fuaran.Core.Tree" ] do
-                  Expect.equal
-                      (withProject [ "FSharp.Core"; package ] [])
-                      [ algebra, "package " + package ]
-                      "a substrate package under the algebra is a violation"
-
-              for project in
-                  [ "Fuaran.Compute.LinearAlgebra"
-                    "Fuaran.Compute.DataFrame"
-                    "Fuaran.Compute.GeometricAlgebraOps"
-                    "Fuaran.Compute.Regression"
-                    "Fuaran.Compute.Distributions" ] do
-                  Expect.equal
-                      (withProject [ "FSharp.Core" ] [ project ])
-                      [ algebra, "project " + project ]
-                      "a Compute project under the algebra is a violation"
+              Expect.isTrue
+                  (pins
+                   |> List.exists (fun (id, v) -> id = "Fuaran.Compute.Regression" && v = "$(FuaranComputeMathVersion)"))
+                  "the reader finds the dataframe's Regression pin"
 
               Expect.equal
-                  (belowAssemblyViolations (Map.ofList [ algebra, [ "FSharp.Core"; "Fuaran.Core.Column" ] ]))
-                  [ algebra, "Fuaran.Core.Column" ]
-                  "a Fuaran assembly referenced by the algebra is a violation"
-
-          // Phase 731 (DECISIONS.md D85 item 9, D90): the op package references the algebra, the
-          // op-stream, the wire and FSharp.Core, and it is the only geometric package that references the
-          // op-stream — by project file and by built assembly. The algebra's own rule is the case above.
-          testCase
-              "the geometric op package takes the algebra, the op-stream and the wire, and only it takes the op-stream"
-          <| fun _ ->
-              let ops = "Fuaran.Compute.GeometricAlgebraOps"
-              let algebra = "Fuaran.Compute.GeometricAlgebra"
-              let projects = projectReferences ()
-
-              Expect.equal
-                  (Map.tryFind ops projects
-                   |> Option.map (fun (packages, refs) -> List.sort packages, refs))
-                  (Some([ "FSharp.Core"; "Fuaran.Core.OpStream"; "Fuaran.Core.Wire" ], [ algebra ]))
-                  "the op package's project names the algebra, the op-stream, the wire and FSharp.Core"
-
-              Expect.isEmpty (violations (Map.ofList [ ops, projects[ops] ])) "the project rule admits it"
-
-              let geometric =
-                  projects
-                  |> Map.filter (fun name _ -> name.StartsWith "Fuaran.Compute.Geometric")
-
-              Expect.equal (Map.count geometric) 2 "two geometric packages: the algebra and the op package"
-
-              Expect.equal
-                  (geometric
-                   |> Map.filter (fun _ (packages, _) -> List.contains "Fuaran.Core.OpStream" packages)
-                   |> Map.toList
-                   |> List.map fst)
-                  [ ops ]
-                  "by project, only the op package takes the op-stream"
-
-              let refs name =
-                  match builtAssembly name with
-                  | Ok dll -> referencedAssemblies dll
-                  | Error e -> failtestf "%s" e
-
-              let opsRefs = refs ops
-
-              // EXACT, not "at least": the built assembly references these and nothing else. The four the
-              // project names; `Fuaran.Core.Text`, the kernel the wire and the op-stream stand on, which the
-              // compiler writes because a type the codec and the witness use is defined there; and
-              // `System.Runtime` and `netstandard`, the framework and FSharp.Core's own target, which every
-              // assembly here references.
-              let expected =
-                  set
-                      [ "FSharp.Core"
-                        algebra
-                        "Fuaran.Core.OpStream"
-                        "Fuaran.Core.Text"
-                        "Fuaran.Core.Wire"
-                        "System.Runtime"
-                        "netstandard" ]
-
-              let mismatch (actual: string list) =
-                  let found = Set.ofList actual
-
-                  Set.toList (Set.difference found expected)
-                  @ Set.toList (Set.difference expected found)
-
-              Expect.isEmpty (mismatch opsRefs) "the op package's assembly references exactly the stated set"
-
-              // The rule reads the assembly: one more reference, or one fewer, is a mismatch.
-              Expect.equal (mismatch ("Fuaran.Core.Column" :: opsRefs)) [ "Fuaran.Core.Column" ] "one more is red"
-
-              Expect.equal
-                  (mismatch (opsRefs |> List.filter (fun r -> r <> "Fuaran.Core.Wire")))
-                  [ "Fuaran.Core.Wire" ]
-                  "one fewer is red"
-
-              Expect.isEmpty (assemblyViolations (Map.ofList [ ops, opsRefs ])) "the assembly rule admits it"
-
-              Expect.isFalse
-                  (List.contains "Fuaran.Core.OpStream" (refs algebra))
-                  "by assembly, the algebra does not take the op-stream"
-
-              Expect.isFalse (List.contains ops (refs algebra)) "by assembly, the algebra does not take the op package" ]
+                  (pinViolations
+                      [ "Fuaran.Compute.Regression", "$(FuaranComputeMathVersion)"
+                        "Fuaran.Compute.Distributions", "0.54.0"
+                        "Fuaran.Compute.GeometricAlgebra", "$(FuaranComputeMathVersion)" ])
+                  [ "Fuaran.Compute.Distributions", "0.54.0"
+                    "Fuaran.Compute.GeometricAlgebra", "$(FuaranComputeMathVersion)" ]
+                  "a literal version and a geometry pin are each named" ]

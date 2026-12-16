@@ -4,6 +4,9 @@
          repository at one version, so one number is the only honest way to name them. Raise it in
          one edit, and only to a version the public registry serves. -->
     <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
+    <!-- Phase 806 (D806.1): ONE property for the pinned mathematics, produced by its own repository
+         (fuaran-compute-math) on its own version line. Raise it to a version the public registry serves. -->
+    <FuaranComputeMathVersion>0.55.0</FuaranComputeMathVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="FSharp.Core" Version="10.1.300" />
@@ -23,6 +26,13 @@
          takes these two (the composition suite in tests/ reads them too). -->
     <PackageVersion Include="Fuaran.Core.Ops" Version="$(FuaranCoreVersion)" />
     <PackageVersion Include="Fuaran.Core.Tree" Version="$(FuaranCoreVersion)" />
+    <!-- Phase 806: the pinned mathematics, by package. The dataframe's Fit and Predict take Regression and
+         Distributions (which bring LinearAlgebra, Elementary and the solvers with them); the node
+         benchmark harness also takes LinearAlgebra, whose kernels it times. No project of this
+         repository produces any of the five, and the boundary test refuses one that would. -->
+    <PackageVersion Include="Fuaran.Compute.Regression" Version="$(FuaranComputeMathVersion)" />
+    <PackageVersion Include="Fuaran.Compute.Distributions" Version="$(FuaranComputeMathVersion)" />
+    <PackageVersion Include="Fuaran.Compute.LinearAlgebra" Version="$(FuaranComputeMathVersion)" />
     <!-- TEST-ONLY. -->
     <!-- The composition suite's substrate (tests/ only): Propagation over a tree edited by Ops. -->
     <PackageVersion Include="Fuaran.Core.Propagation" Version="$(FuaranCoreVersion)" />

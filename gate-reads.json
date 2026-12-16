@@ -18,8 +18,7 @@
   "notRead": [],
   "builds": [
     "Fuaran.Core.Compute.slnx",
-    "tests/Fuaran.Core.Compute.Tests/Node/PooledLawNode.fsproj",
-    "tests/Fuaran.Core.Compute.Tests/LinearAlgebraNode/LinearAlgebraNode.fsproj"
+    "tests/Fuaran.Core.Compute.Tests/Node/PooledLawNode.fsproj"
   ],
   "notBuilt": [
     {

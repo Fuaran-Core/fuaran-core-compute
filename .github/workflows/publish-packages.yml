@@ -1,8 +1,6 @@
 name: publish-packages
 
-# Released distribution channel for this repository's twelve packages (Fuaran.Compute.Solvers,
-# Fuaran.Compute.Elementary, Fuaran.Compute.Distributions, Fuaran.Compute.GeometricAlgebra,
-# Fuaran.Compute.GeometricAlgebraOps, Fuaran.Compute.LinearAlgebra, Fuaran.Compute.Regression, Fuaran.Compute.DataFrame,
+# Released distribution channel for this repository's five packages (Fuaran.Compute.DataFrame,
 # Fuaran.Compute.ColumnOps, Fuaran.Compute.PipelineQuery, Fuaran.Compute.PipelineTree,
 # Fuaran.Compute.Conformance):
 # nuget.org — the public, no-auth-restore channel. Bump <Version> in Directory.Build.props, commit,
@@ -18,12 +16,10 @@ name: publish-packages
 # Fuaran.Core.DataFrame, Fuaran.Core.Column.Ops and Fuaran.Core.DataFrame.Conformance; nothing here
 # packs those ids any more, and they are not republished. A nuget.org Trusted Publishing policy is
 # scoped to package ids, and the policy for this repository names the `Fuaran.Compute.*` pattern, so
-# an id first packed later is covered without a registration of its own: Fuaran.Compute.LinearAlgebra
-# (Phase 590) first shipped at 0.43.0, and Fuaran.Compute.Elementary (Phase 630),
-# Fuaran.Compute.Regression (Phase 632), Fuaran.Compute.Solvers (Phase 633),
-# Fuaran.Compute.Distributions (Phase 618) and Fuaran.Compute.PipelineTree (Phase 603) first ship at
-# 0.45.0, and Fuaran.Compute.GeometricAlgebra (Phase 727) and Fuaran.Compute.GeometricAlgebraOps (Phase 731) at
-# 0.47.0, under the same policy. A failed
+# an id first packed later is covered without a registration of its own: Fuaran.Compute.PipelineTree
+# (Phase 603) first shipped at 0.45.0 under the same policy. The pinned mathematics and the geometric
+# algebra, packed here from 0.43.0 to 0.53.0, are published from 0.55.0 by repositories of their own
+# (Phase 806), and this workflow pushes none of those ids any more. A failed
 # NuGet/login (or a push refused for an id) on a tag is a policy that no longer names the pattern, not
 # an authentication fault.
 #

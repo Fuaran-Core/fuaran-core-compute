@@ -81,12 +81,12 @@ let tests =
           }
 
           test "a leaf package change selects its suite and contract checks without forcing the full lane" {
-              let gaPath = "src/" + "Fuaran.Compute.GeometricAlgebraOps" + "/Ops.fs"
-              use doc = runSelector [ gaPath ]
+              let treePath = "src/" + "Fuaran.Compute.PipelineTree" + "/PipelineTree.fs"
+              use doc = runSelector [ treePath ]
               let hasForced, _ = doc.RootElement.TryGetProperty "forced"
-              Expect.isFalse hasForced "GeometricAlgebraOps stays under the blast-radius ceiling"
+              Expect.isFalse hasForced "PipelineTree stays under the blast-radius ceiling"
               let units = selectedUnitNames doc
-              Expect.contains units "Geometric algebra ops" "selects Geometric algebra ops"
+              Expect.contains units "Phase 603 - pipeline tree" "selects the pipeline tree's suite"
               Expect.contains units "Public surface" "selects Public surface"
               Expect.contains units "Wire surface" "selects Wire surface"
               Expect.isFalse (List.contains "Scaling" units) "skips Scaling / clock leg on an unrelated leaf package"

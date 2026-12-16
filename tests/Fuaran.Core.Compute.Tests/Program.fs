@@ -145,31 +145,6 @@ let main argv =
             printfn "Wrote %s" path
 
         0
-    // The clock leg (Phase 282): the cases whose claim is about TIME, alone in this process, run
-    // after the main suite by verify.ps1:
-    //   dotnet run --project tests/Fuaran.Core.Compute.Tests --no-build -- --clock-leg
-    // Further arguments go to Expecto. The leg fails on fewer cases run than the inventory holds, so
-    // a filter that matches nothing — or matches some — cannot pass it vacuously.
-    // The lines the special functions' reference script reads (Phase 631), one per vector that carries
-    // a reference:
-    //   dotnet run --project tests/Fuaran.Core.Compute.Tests -- --special-reference-cases > cases.txt
-    //   python tests/Fuaran.Core.Compute.Tests/SpecialReference/special_reference.py references < cases.txt
-    // whose output is what `SpecialVectors.references` holds.
-    | "--special-reference-cases" :: _ ->
-        for line in SpecialVectors.referenceCases () do
-            printfn "%s" line
-
-        0
-    // The lines the distributions' reference script reads (Phase 618), one per vector that carries a
-    // reference:
-    //   dotnet run --project tests/Fuaran.Core.Compute.Tests -- --distributions-reference-cases > cases.txt
-    //   python tests/Fuaran.Core.Compute.Tests/DistributionsReference/distributions_reference.py references < cases.txt
-    // whose output is what `DistributionsVectors.references` holds.
-    | "--distributions-reference-cases" :: _ ->
-        for line in DistributionsVectors.referenceCases () do
-            printfn "%s" line
-
-        0
     // Phase 604 - write the pipeline wire specification's corpus (`wire-fixtures/` and its manifest)
     // into a checkout of the specification, from the wire-surface harness's documents:
     //   dotnet run --project tests/Fuaran.Core.Compute.Tests -- --emit-pipeline-corpus <specification root>
@@ -180,6 +155,11 @@ let main argv =
             printfn "Wrote wire-fixtures/%s" rel
 
         0
+    // The clock leg (Phase 282): the cases whose claim is about TIME, alone in this process, run
+    // after the main suite by verify.ps1:
+    //   dotnet run --project tests/Fuaran.Core.Compute.Tests --no-build -- --clock-leg
+    // Further arguments go to Expecto. The leg fails on fewer cases run than the inventory holds, so
+    // a filter that matches nothing — or matches some — cannot pass it vacuously.
     | "--clock-leg" :: rest -> ClockLeg.run rest
     // The calibration probe (Phase 285): the saturation guard's workload, `n` readings, quiet or
     // under load — the measurement k in ScalingTests.Calibration is justified from:

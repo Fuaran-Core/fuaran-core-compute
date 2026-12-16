@@ -429,89 +429,13 @@ let internal roots: WireRoot list =
       )
       derived<Transform list> "Fuaran.Compute.DataFrame" "pipeline" DataFrameCodec.encodePipeline
       derived<TableDelta> "Fuaran.Compute.DataFrame" "tableDelta" DeltaCodec.encode
-      derived<ColumnOp> "Fuaran.Compute.ColumnOps" "columnOp" ColumnOps.encode
-      // Phase 591 — the dense-matrix library's codec. `Matrix` is opaque, so its documents are written by
-      // hand: every member, and the float spellings a bit-pattern codec must keep (a negative zero, a
-      // subnormal, the infinities, a NaN).
-      Specimens(
-          "Fuaran.Compute.LinearAlgebra",
-          "linearAlgebra",
-          fun () ->
-              let matrix =
-                  Fuaran.Compute.LinearAlgebra.Matrix.init 2 3 (fun i j ->
-                      match i, j with
-                      | 0, 0 -> 1.5
-                      | 1, 0 -> -0.0
-                      | 0, 1 -> Double.Epsilon
-                      | 1, 1 -> Double.PositiveInfinity
-                      | 0, 2 -> Double.NegativeInfinity
-                      | _ -> nan)
-
-              [ "linearAlgebra / matrix", Fuaran.Compute.LinearAlgebra.LinAlgWire.encodeMatrix matrix
-                "linearAlgebra / matrix (empty)",
-                Fuaran.Compute.LinearAlgebra.LinAlgWire.encodeMatrix (
-                    Fuaran.Compute.LinearAlgebra.Matrix.init 0 0 (fun _ _ -> 0.0)
-                ) ]
-      )
-      // Phase 591 — the least-squares accumulator's codec, Fuaran.Compute.Regression's since Phase 632
-      // (the same specimens, the same bytes). `QRAccumulator` is opaque, so its documents are written by
-      // hand.
-      Specimens(
-          "Fuaran.Compute.Regression",
-          "regression",
-          fun () ->
-              let rows =
-                  Fuaran.Compute.LinearAlgebra.Matrix.init 3 2 (fun i j ->
-                      float (i + 1) * (if j = 0 then 1.0 else -0.5))
-
-              let acc =
-                  Fuaran.Compute.Regression.QRAccumulator.empty 2
-                  |> Fuaran.Compute.Regression.QRAccumulator.addRows
-                      rows
-                      (Vector.ofList [ 1.0; 0.0; 2.0 ])
-                      (Vector.ofList [ 1.0; 0.0; 4.0 ])
-                  |> Result.defaultWith (failwithf "the accumulator specimen was refused: %A")
-
-              [ "regression / qrAccumulator", Fuaran.Compute.Regression.RegressionWire.encodeAccumulator acc
-                "regression / qrAccumulator (empty)",
-                Fuaran.Compute.Regression.RegressionWire.encodeAccumulator (
-                    Fuaran.Compute.Regression.QRAccumulator.empty 0
-                ) ]
-      )
-      // Phase 731 — the geometric op algebra's codec (DECISIONS.md D90): every op, every form, and the
-      // float spellings a bit-pattern codec must keep (the two zeros, a subnormal, the largest double,
-      // the infinities, a NaN), as the law vectors' authored `encode` cases write them. Every member is
-      // a parameter; no coefficient travels (D85 item 10).
-      Specimens(
-          "Fuaran.Compute.GeometricAlgebraOps",
-          "geometricOp",
-          fun () ->
-              [ for c in GeometricAlgebraOpsVectors.authored do
-                    match c.Op, c.Input with
-                    | "GeometricOps.encode", [ _, GeometricAlgebraOpsVectors.OneOp op ] ->
-                        yield
-                            "geometricOp / " + c.Id.Substring("encode-".Length),
-                            Fuaran.Compute.GeometricAlgebraOps.GeometricOps.encode GeometricAlgebraOpsVectors.naming op
-                    | _ -> () ]
-      ) ]
+      derived<ColumnOp> "Fuaran.Compute.ColumnOps" "columnOp" ColumnOps.encode ]
 
 /// Packable packages that emit no wire document of their own, each with the reason. A package
 /// here that stops being packable, or that gains a root above, fails the roster test.
 let internal notWire: (string * string) list =
     [ "Fuaran.Compute.Conformance",
-      "the law families over the dataframe layer; the transform law corpus is pinned by its own emission test (`--emit-laws`)"
-      // Phase 630: scalar functions over floats; nothing it publishes is encoded.
-      "Fuaran.Compute.Elementary",
-      "scalar functions of a float; no type it publishes travels on a wire, and its law vectors are pinned by their own emission test (`--emit-laws`)"
-      // Phase 633: solvers over the caller's functions; nothing it publishes is encoded.
-      "Fuaran.Compute.Solvers",
-      "solvers over a caller's functions; a stopping rule and an answer are values of one process, no type it publishes travels on a wire, and its law vectors are pinned by their own emission test (`--emit-laws`)"
-      // Phase 618: distribution functions over floats; nothing it publishes is encoded.
-      "Fuaran.Compute.Distributions",
-      "scalar functions of floats; no type it publishes travels on a wire, and its law vectors are pinned by their own emission test (`--emit-laws`)"
-      // Phase 727: a multivector and its products; no coefficient is encoded (DECISIONS.md D85 item 10).
-      "Fuaran.Compute.GeometricAlgebra",
-      "a multivector and its products; a coefficient codec is ruled out, so no type it publishes travels on a wire, and its law vectors are pinned by their own emission test (`--emit-laws`)" ]
+      "the law families over the dataframe layer; the transform law corpus is pinned by its own emission test (`--emit-laws`)" ]
 
 /// Build every document of one root: `(name, emitted bytes)`, plus the construction logs for the
 /// per-case documents so the suite can prove each reached its case.

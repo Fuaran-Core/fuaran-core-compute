@@ -122,8 +122,7 @@ $forcingRules = @(
     'tests/Fuaran.Core.Compute.Tests/ChildProcess.fs',
     'tests/Fuaran.Core.Compute.Tests/OwnedConformance.fs',
     'tests/Fuaran.Core.Compute.Tests/SiblingCorpus.fs',
-    'tests/Fuaran.Core.Compute.Tests/Node/**',
-    'tests/Fuaran.Core.Compute.Tests/LinearAlgebraNode/**'
+    'tests/Fuaran.Core.Compute.Tests/Node/**'
 )
 
 $em = [string][char]0x2014
@@ -144,13 +143,6 @@ $packageContractLists = @(
 
 # Direct test-file ownership per src/ package; transitive dependents are unioned dynamically from .fsproj edges.
 $packageTestFiles = @{
-    'Fuaran.Compute.Solvers'             = @('SolversTests.fs', 'GlmSolversTests.fs', 'LawVectorTests.fs')
-    'Fuaran.Compute.Elementary'          = @('ElementaryTests.fs', 'SpecialTests.fs', 'LawVectorTests.fs')
-    'Fuaran.Compute.Distributions'       = @('DistributionsTests.fs', 'PredictTests.fs', 'LawVectorTests.fs')
-    'Fuaran.Compute.LinearAlgebra'       = @('LinearAlgebraTests.fs', 'LawVectorTests.fs')
-    'Fuaran.Compute.Regression'          = @('RegressionTests.fs', 'FitTests.fs', 'FitFamiliesTests.fs', 'FitGeneralTests.fs', 'PredictTests.fs', 'GlmSolversTests.fs', 'LawVectorTests.fs')
-    'Fuaran.Compute.GeometricAlgebra'    = @('GeometricAlgebraTests.fs', 'ConformalTests.fs', 'VersorTests.fs', 'SpecialisedProductTests.fs', 'LawVectorTests.fs')
-    'Fuaran.Compute.GeometricAlgebraOps' = @('GeometricAlgebraOpsTests.fs', 'LawVectorTests.fs')
     'Fuaran.Compute.DataFrame'           = @(
         'DataFrameTests.fs', 'SyntaxTests.fs', 'ConcurrentPipelinesTests.fs', 'MorselHandOffTests.fs',
         'PooledLawTests.fs', 'DeltaTests.fs', 'IncrementalTests.fs', 'IncrementalCorpusTests.fs',
@@ -178,14 +170,6 @@ $helperTestFiles = @{
     'PipelineTreeVectors.fs'       = @('PipelineTreeTests.fs', 'PooledLawTests.fs', 'LawVectorTests.fs')
     'PooledLaw.fs'                 = @('PooledLawTests.fs')
     'DecimalVectorLaw.fs'          = @('DecimalVectorTests.fs', 'LawVectorTests.fs')
-    'ElementaryVectors.fs'         = @('ElementaryTests.fs', 'SpecialTests.fs', 'LinearAlgebraTests.fs', 'LawVectorTests.fs')
-    'SpecialVectors.fs'            = @('SpecialTests.fs', 'LinearAlgebraTests.fs', 'LawVectorTests.fs')
-    'LinearAlgebraVectors.fs'      = @('LinearAlgebraTests.fs', 'RegressionTests.fs', 'LawVectorTests.fs')
-    'SolversVectors.fs'            = @('SolversTests.fs', 'LinearAlgebraTests.fs', 'LawVectorTests.fs')
-    'RegressionVectors.fs'         = @('RegressionTests.fs', 'LinearAlgebraTests.fs', 'LawVectorTests.fs')
-    'DistributionsVectors.fs'      = @('DistributionsTests.fs', 'LinearAlgebraTests.fs', 'LawVectorTests.fs')
-    'GeometricAlgebraVectors.fs'   = @('GeometricAlgebraTests.fs', 'GeometricAlgebraOpsTests.fs', 'LinearAlgebraTests.fs', 'LawVectorTests.fs')
-    'GeometricAlgebraOpsVectors.fs'= @('GeometricAlgebraOpsTests.fs', 'LinearAlgebraTests.fs', 'LawVectorTests.fs')
     'LawVectorExport.fs'           = @('LawVectorTests.fs', 'ConformanceFamiliesTests.fs', 'SampleAdequacyTests.fs')
     'PipelineSpecCorpus.fs'        = @('PipelineSpecTests.fs', 'WireSurfaceTests.fs')
 }

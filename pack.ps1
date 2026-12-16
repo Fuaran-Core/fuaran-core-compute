@@ -1,9 +1,8 @@
-# Pack the twelve packages this repository produces into a local folder feed:
-# Fuaran.Compute.Solvers, Fuaran.Compute.Elementary, Fuaran.Compute.Distributions,
-# Fuaran.Compute.GeometricAlgebra, Fuaran.Compute.GeometricAlgebraOps, Fuaran.Compute.LinearAlgebra,
-# Fuaran.Compute.Regression, Fuaran.Compute.DataFrame, Fuaran.Compute.ColumnOps,
-# Fuaran.Compute.PipelineQuery, Fuaran.Compute.PipelineTree and Fuaran.Compute.Conformance, at the
-# standing <Version> in Directory.Build.props, in dependency order.
+# Pack the five packages this repository produces into a local folder feed:
+# Fuaran.Compute.DataFrame, Fuaran.Compute.ColumnOps, Fuaran.Compute.PipelineQuery,
+# Fuaran.Compute.PipelineTree and Fuaran.Compute.Conformance, at the standing <Version> in
+# Directory.Build.props, in dependency order. (The pinned mathematics and the geometric algebra are
+# produced by repositories of their own since Phase 806, and the dataframe restores them by package.)
 #
 #   pwsh ./pack.ps1                 pack into ../../local-nuget-feed (the development loop's feed)
 #   pwsh ./pack.ps1 -Feed <path>    pack elsewhere
@@ -24,13 +23,6 @@ if (-not (Test-Path $Feed)) { New-Item -ItemType Directory -Force $Feed | Out-Nu
 $Feed = (Resolve-Path $Feed).Path
 
 $projects = @(
-    'src/Fuaran.Compute.Solvers/Fuaran.Compute.Solvers.fsproj'
-    'src/Fuaran.Compute.Elementary/Fuaran.Compute.Elementary.fsproj'
-    'src/Fuaran.Compute.Distributions/Fuaran.Compute.Distributions.fsproj'
-    'src/Fuaran.Compute.GeometricAlgebra/Fuaran.Compute.GeometricAlgebra.fsproj'
-    'src/Fuaran.Compute.GeometricAlgebraOps/Fuaran.Compute.GeometricAlgebraOps.fsproj'
-    'src/Fuaran.Compute.LinearAlgebra/Fuaran.Compute.LinearAlgebra.fsproj'
-    'src/Fuaran.Compute.Regression/Fuaran.Compute.Regression.fsproj'
     'src/Fuaran.Compute.DataFrame/Fuaran.Compute.DataFrame.fsproj'
     'src/Fuaran.Compute.ColumnOps/Fuaran.Compute.ColumnOps.fsproj'
     'src/Fuaran.Compute.PipelineQuery/Fuaran.Compute.PipelineQuery.fsproj'
