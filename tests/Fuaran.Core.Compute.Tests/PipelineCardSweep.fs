@@ -6,10 +6,10 @@ module Fuaran.Compute.Tests.PipelineCardSweep
 // PipelineCardTests checks that each refusal a card names can occur. This file checks the other
 // direction: it drives every member over a wide pool (a value of every column type, the extremes of
 // each, every expression class that can refuse, unbound and wrongly bound slots, two units, sources
-// that cannot be resolved) and fails on any refusal a card does not name, and on any exception not on
-// a short allow-list (two entries, D623.1's findings: `abs` of the least int32, and kmeans
-// standardising a feature whose running total leaves the float range). Each probe is charged
-// to the cards whose member it exercises:
+// that cannot be resolved; then seeded random fits under every admitted family and link at magnitudes
+// from the least subnormal to the largest float, and seeded random tables of colliding names through
+// every relational step) and fails on any refusal a card does not name, and on any exception at all.
+// Each probe is charged to the cards whose member it exercises:
 //
 //   * a step's card names every refusal of what it carries: its expressions, its slots, its
 //     aggregates and its window functions;
@@ -1106,6 +1106,242 @@ let private tableProbes () : Probe seq =
 
 // ── the sweep ──────────────────────────────────────────────────────────────────────────────────────
 
+// ── seeded random inputs, by class ─────────────────────────────────────────────────────────────────
+
+/// Fits under every admitted family and link (a fixed theta: an estimated one is unbounded work over
+/// large counts, D623.1), over seven rows whose predictor and response are drawn at magnitudes from the
+/// least subnormal to the largest float in both directions, with and without weights, offsets and an
+/// intercept, under every output and either standard error. A predict refits a third of them.
+let private randomFitProbes () : Probe list =
+    let rng = Random 6234
+    let pick (xs: 'a[]) = xs[rng.Next xs.Length]
+
+    let magnitudes =
+        [| 1.0
+           10.0
+           1e3
+           1e-3
+           1e6
+           1e98
+           1e-101
+           1e100
+           1e-100
+           1e154
+           1e-154
+           1e300
+           1e-300
+           1.7e308
+           5e-324 |]
+
+    let families =
+        [ FitFamily.Gaussian
+          FitFamily.Poisson
+          FitFamily.Gamma
+          FitFamily.QuasiPoisson
+          FitFamily.Binomial
+          FitFamily.QuasiBinomial
+          FitFamily.InverseGaussian
+          FitFamily.Tweedie 1.5
+          FitFamily.Tweedie 3.0
+          FitFamily.Tweedie -1.0
+          FitFamily.Tweedie 0.0
+          FitFamily.NegativeBinomial(Some 1.0)
+          FitFamily.NegativeBinomial(Some 1e-300)
+          FitFamily.NegativeBinomial(Some 1e300) ]
+
+    [ for family in families do
+          for link in nullary<FitLink> () do
+              for _ in 1..30 do
+                  let n = rng.Next(1, 8)
+                  let ym, xm = pick magnitudes, pick magnitudes
+                  let kind = rng.Next 8
+
+                  let y () =
+                      let v =
+                          match kind with
+                          | 0 -> Math.Floor(rng.NextDouble() * 10.0 * ym)
+                          | 1 -> rng.NextDouble() * ym
+                          | 2 -> if rng.Next 2 = 0 then 0.0 else 1.0
+                          | 3 -> (rng.NextDouble() - 0.5) * ym
+                          | 4 -> rng.NextDouble()
+                          | 5 -> 0.0
+                          | 6 -> ym
+                          | _ -> pick [| 0.0; 1.0; ym; 1.0 / ym; 5e-324; Double.MaxValue |]
+
+                      if Double.IsFinite v then v else Double.MaxValue
+
+                  let table =
+                      tableOf
+                          [ "x", FloatType, [ for _ in 1..n -> Float((rng.NextDouble() - 0.5) * xm) ]
+                            "y", FloatType, [ for _ in 1..n -> Float(y ()) ]
+                            "w", FloatType, [ for _ in 1..n -> Float(pick [| 1.0; 1.0; 2.0; 0.0; 1e300; 1e-300 |]) ] ]
+
+                  let spec =
+                      { fitSpec family link with
+                          Intercept = rng.Next 4 > 0
+                          Weights = if rng.Next 4 = 0 then Some "w" else None
+                          Offset = if rng.Next 6 = 0 then Some(Col "x") else None
+                          Control =
+                              { MaxIter = Slot.Lit(pick [| 1; 25; 100 |])
+                                Tol = Slot.Lit 1e-8 }
+                          Output = pick (Array.ofList (nullary<FitOutput> ()))
+                          StdErrors = pick [| FitStdErrors.Classical; FitStdErrors.HC3 |] }
+
+                  let what = sprintf "a random fit %A under %A over %A" family link table
+
+                  yield
+                      { Cards = [ step "fit"; familyId family; linkId link ]
+                        What = what
+                        Steps = [ Fit spec ]
+                        Input = table }
+
+                  if rng.Next 3 = 0 then
+                      yield
+                          { Cards = [ step "predict" ]
+                            What = "a predict of " + what
+                            Steps =
+                              [ Predict
+                                    { Fit = spec
+                                      Model = PredictModel.Training(Embedded table)
+                                      Scale = pick (Array.ofList (nullary<PredictScale> ()))
+                                      Interval =
+                                        if rng.Next 2 = 0 then
+                                            Some
+                                                { Kind = pick (Array.ofList (nullary<IntervalKind> ()))
+                                                  Level = Slot.Lit(pick [| 0.9; 0.0; 1.0; 1.0 - 1e-16 |]) }
+                                        else
+                                            None } ]
+                            Input = table } ]
+
+/// Random tables, one to three columns drawn from six names that collide with what the steps write
+/// (`variable`, `value`, `a_right`), every column type with its extremes and nulls, zero to four rows,
+/// through every relational step with names, keys and aggregates drawn from the same six.
+let private randomRelationalProbes () : Probe list =
+    let rng = Random 6235
+    let pick (xs: 'a[]) = xs[rng.Next xs.Length]
+
+    let columnTypes: (ColumnType * Cell[])[] =
+        [| IntType, [| Int 1; Int 2; Null; Int Int32.MaxValue; Int Int32.MinValue |]
+           Int64Type, [| Int64 1L; Int64 Int64.MaxValue; Null |]
+           FloatType, [| Float 1.0; Float nan; Float infinity; Float 1e308; Null; Float -0.0 |]
+           StringType, [| Str "a"; Str ""; Null; Str "variable"; Str "b" |]
+           BoolType, [| Bool true; Null |]
+           DateType, [| Date "2020-01-01"; Null |]
+           DecimalType, [| Decimal "1.5"; Decimal "99999999999999999999999999999"; Null |]
+           TimestampType TimeUnit.Seconds, [| Timestamp "2020-03-01T10:00:00Z"; Null |] |]
+
+    let names = [| "a"; "b"; "c"; "variable"; "value"; "a_right" |]
+    let name () = pick names
+    let aggs = Array.ofList (nullary<AggFn> ())
+    let windowFns = Array.ofList windowFns
+
+    let randomTable () =
+        let k = rng.Next(1, 4)
+        let chosen = names |> Array.sortBy (fun _ -> rng.Next()) |> Array.take k
+        let rows = rng.Next(0, 5)
+
+        tableOf
+            [ for n in chosen ->
+                  let t, values = pick columnTypes
+                  n, t, [ for _ in 1..rows -> pick values ] ]
+
+    let some (t: Table) =
+        t.Schema |> List.map _.Name |> List.filter (fun _ -> rng.Next 2 = 0)
+
+    let agg () =
+        { Name = name ()
+          Fn = pick aggs
+          Of = name ()
+          Weight = if rng.Next 2 = 0 then Some(name ()) else None }
+
+    [ for _ in 1..20000 do
+          let t, u = randomTable (), randomTable ()
+
+          let card, transform =
+              match rng.Next 15 with
+              | 0 ->
+                  "join",
+                  Join(
+                      Embedded u,
+                      [ for _ in 1 .. rng.Next 3 -> name (), name () ],
+                      pick (Array.ofList (nullary<JoinKind> ()))
+                  )
+              | 1 -> "union", Union(Embedded u)
+              | 2 -> "intersect", Intersect(Embedded u)
+              | 3 -> "except", Except(Embedded u)
+              | 4 -> "unpivot", Unpivot(some t, some t)
+              | 5 -> "distinct", Distinct
+              | 6 -> "project", Project [ for _ in 1 .. rng.Next 4 -> name (), name () ]
+              | 7 ->
+                  "pivot",
+                  Pivot
+                      { Index = some t
+                        On = name ()
+                        Values = name ()
+                        Agg = pick aggs }
+              | 8 -> "group-by", GroupBy(some t, [ for _ in 1 .. rng.Next 3 -> agg () ])
+              | 9 ->
+                  "limit",
+                  Limit(
+                      Slot.Lit(pick [| 0; -1; Int32.MaxValue; Int32.MinValue |]),
+                      Slot.Lit(pick [| 0; -1; Int32.MaxValue; Int32.MinValue |])
+                  )
+              | 10 ->
+                  "sort", Sort [ for _ in 1 .. rng.Next 3 -> Slot.Lit(name ()), pick [| SortDir.Asc; SortDir.Desc |] ]
+              | 11 ->
+                  "window",
+                  Window
+                      { PartitionBy = some t
+                        OrderBy = [ for c in some t -> c, SortDir.Asc ]
+                        Fn = pick windowFns
+                        Of = name ()
+                        As = name () }
+              | 12 -> "derive", Derive(name (), Col(name ()))
+              | 13 -> "filter", Filter(Binary(Eq, Col(name ()), Col(name ())))
+              | _ ->
+                  "bootstrap",
+                  Bootstrap
+                      { GroupBy = some t
+                        Cluster = if rng.Next 2 = 0 then Some(name ()) else None
+                        Replicates = Slot.Lit(pick [| 0; 2 |])
+                        Seed = Slot.Lit 1L
+                        Aggregates = [ for _ in 1 .. rng.Next 3 -> agg () ]
+                        Level = pick [| None; Some 0.9; Some 1.0 |]
+                        Output = pick (Array.ofList (nullary<BootstrapOutput> ())) }
+
+          yield
+              { Cards = [ step card ]
+                What = sprintf "a random %s: %A over %A" card transform (t.Schema |> List.map (fun f -> f.Name, f.Type))
+                Steps = [ transform ]
+                Input = t } ]
+
+/// The classes a seeded probe of the cards found (review of fuaran-core#623), each pinned once so
+/// the reach does not rest on a draw.
+let private foundProbes () : Probe list =
+    let fit family link (ys: float list) (xs: float list) =
+        { Cards = [ step "fit"; familyId family; linkId link ]
+          What = sprintf "fit %A under %A over %A, %A" family link ys xs
+          Steps = [ Fit(fitSpec family link) ]
+          Input = tableOf [ "x", FloatType, xs |> List.map Float; "y", FloatType, ys |> List.map Float ] }
+
+    [ fit FitFamily.Poisson FitLink.Log [ 0.0; 0.0; 0.0 ] [ 1e98; 5e98; 1e99 ]
+      fit FitFamily.QuasiPoisson FitLink.Log [ 0.0; 0.0; 0.0 ] [ 1e98; 5e98; 1e99 ]
+      fit FitFamily.QuasiPoisson FitLink.Sqrt [ 1.0; 5e-324; Double.MaxValue ] [ 1.0; 2.0; 3.0 ]
+      fit FitFamily.InverseGaussian FitLink.Identity [ 5e-324; 5e-324; 5e-324 ] [ 1e-101; 2e-101; 3e-101 ]
+      { Cards = [ step "pivot" ]
+        What = "an on value that names an index column"
+        Steps =
+          [ Pivot
+                { Index = [ "k" ]
+                  On = "g"
+                  Values = "v"
+                  Agg = AggFn.Sum } ]
+        Input =
+          tableOf
+              [ "k", StringType, [ Str "p"; Str "q" ]
+                "g", StringType, [ Str "k"; Str "z" ]
+                "v", IntType, [ Int 1; Int 2 ] ] } ]
+
 let private probes () : Probe list =
     [ yield! scalarProbes ()
       yield! expressionProbes ()
@@ -1115,10 +1351,13 @@ let private probes () : Probe list =
       yield! windowProbes ()
       yield! fitProbes ()
       yield! kmeansProbes ()
-      yield! tableProbes () ]
+      yield! tableProbes ()
+      yield! randomFitProbes ()
+      yield! randomRelationalProbes ()
+      yield! foundProbes () ]
 
 /// How long the whole sweep may take: a probe still running then never answers, which is a finding.
-let private bound = TimeSpan.FromMinutes 2.0
+let private bound = TimeSpan.FromMinutes 5.0
 
 /// Every probe and its outcome, run once, in parallel (the evaluator is a pure function).
 let private outcomes: Lazy<(Probe * Outcome) list> =

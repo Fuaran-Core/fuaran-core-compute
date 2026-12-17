@@ -269,7 +269,9 @@ module internal PipelineTexts =
                 "values", "The column the aggregate reads." ]
           |> refuses
               [ aggError "The aggregate is a weighted one, or reads a column of a type it does not take."
-                overflow "A cell's aggregate leaves its range, as the aggregate's own card states." ]
+                overflow "A cell's aggregate leaves its range, as the aggregate's own card states."
+                typeError
+                    "An index column is named twice, or a value of the pivot column, as text, names an index column: an output would be named twice." ]
           |> gives "One row per index value, then one column per value of the pivot column, in ascending order." []
           |> reads
               [ "A row whose pivot value is null contributes to no column."
@@ -516,7 +518,9 @@ module internal PipelineTexts =
               [ "cluster", "The cluster, numbered from one in the order clusters were seeded."
                 "withinSS", "The within-cluster sum of squares." ]
           |> reads
-              [ "A cluster number is a label: it states no order of size or position." ]
+              [ "A cluster number is a label: it states no order of size or position."
+                "Standardising and clustering run in float arithmetic. Where either leaves the float range (a total, a distance or a centre past the largest float, or a squared difference below the least normal one with the values below one half), it is run again over the values multiplied by one power of two that brings the largest into [1/2, 1), which moves no comparison and no draw; the centres are scaled back exactly and the sums of squares by the factor's square."
+                "A within-cluster sum of squares truly past the float range answers infinity; the assignment and the centres beside it are still answered." ]
               [ "The clusters replay exactly from the same seed and data." ]
               [ "That a cluster number means the same thing under another seed." ]
           |> shows table
@@ -524,8 +528,6 @@ module internal PipelineTexts =
               "transform-181-kmeans-plane-assignments"
               "Cluster assignments"
               "Each row is labelled with its cluster."
-          |> warns
-              [ "Standardising reads each feature's mean and sample standard deviation in float arithmetic, and is not refused past the float range. Where the running total, or a value's deviation from the mean, leaves the range (9e307, 9e307, 1, 2, where 8e307, 8e307, 1, 2 answers), the evaluator raises an exception instead of a refusal. Where only a squared deviation does (1e200, 1e200, 1, 2), the standard deviation is infinite and every standardised value of that feature is zero, so the feature separates no rows. Scale such a feature first." ]
 
           card
               "Transform.bootstrap"
@@ -822,10 +824,10 @@ module internal PipelineTexts =
           |> reads
               [ "Only present values are averaged; a window of nulls answers null."
                 "Over a column that is not a number every row answers null."
-                "The window's values are added first, left to right, and the total divided by their count: where that total leaves the float range the mean answers infinity though the mean is in range (1.7e308 three times answers infinity, not 1.7e308)." ]
+                "The window's values are added left to right and the total divided by their count. Where that total leaves the float range while every value is finite, the values are added at a quarter and the mean scaled back by four, which keeps the same roundings: 1.7e308 three times answers 1.6999999999999997e308, the last bit total-over-count keeps for that value, and 1.7e308, 1.7e308, -1.7e308 answers 1.7e308 / 3."
+                "A window holding an infinity or NaN answers as its total does." ]
               []
-              [ "That the window is wider than three rows."
-                "That a mean of values in the float range is in the float range." ]
+              [ "That the window is wider than three rows." ]
           |> example "window-rollingmean" "Moving average" "Each row averages itself and the two before."
 
           windowFn
@@ -914,30 +916,26 @@ module internal PipelineTexts =
           |> refuses
               [ typeError "The argument is not a number."
                 "ArityError", "The function is not applied to one argument.", "Pass one number."
-                overflow "The least int64 has no int64 absolute value." ]
+                overflow "The least int32 or the least int64 has no absolute value in its type." ]
           |> reads
               [ nullIn
-                "The least int32 is not refused: the evaluator raises an exception instead of a refusal." ]
+                "An integer keeps its type; cast the least int32 to int64, or the least int64 to decimal, first." ]
               []
               []
-          |> warns
-              [ "The least int32 (-2147483648) has no int32 absolute value, and the evaluator raises an exception for it rather than refusing it by name; cast to int64 or float first." ]
           |> example "apply-abs" "Absolute value" "Negative values lose their sign."
 
           scalar
               "round"
-              "Rounds to a whole number, halves away from zero: a float is read as floor(x + 0.5), or ceil(x - 0.5) below zero."
+              "Rounds to the nearest whole number, halves away from zero."
               "What is the number rounded?"
               "One number."
           |> reads
               [ nullIn
                 "Halves round away from zero. An int64 and a decimal round exactly."
-                "A float is rounded as floor(x + 0.5), or ceil(x - 0.5) below zero, in float arithmetic, which answers the nearest whole number for every float but two kinds: the largest float below one half, 0.49999999999999994, answers 1 (its negative answers -1), and an odd whole float whose magnitude lies between 2^52 and 2^53 answers the next whole number away from zero (4503599627370497 answers 4503599627370498)." ]
+                "A float's fraction is read exactly, x - floor(x) (or ceil(x) - x below zero), and compared with one half, so every float answers its nearest whole number: 0.49999999999999994 answers 0 and 4503599627370497 answers itself."
+                "Zero and minus zero answer zero; a negative value above minus one half answers minus zero. NaN and the infinities answer themselves." ]
               []
-              [ "That halves round to even."
-                "That every float answers its nearest whole number." ]
-          |> warns
-              [ "Two kinds of float are rounded one away from their nearest whole number: plus or minus 0.49999999999999994, and the odd whole floats between 2^52 and 2^53 in magnitude." ]
+              [ "That halves round to even." ]
           |> example "apply-round" "Round" "Each value is rounded to a whole number."
 
           scalar
@@ -1135,12 +1133,7 @@ module internal PipelineTexts =
     /// A fitted mean or linear predictor past the float range.
     let private fitOverflow =
         overflow
-            "A fitted mean or linear predictor leaves the float range, as under a separation or responses near the range's top."
-
-    let private alsoRefuses (xs: (string * string * string) list) =
-        update (fun a ->
-            { a with
-                Refusals = a.Refusals @ (xs |> List.map (fun (n, s, r) -> Author.refusal n s r)) })
+            "A fitted mean, a linear predictor or a coefficient leaves the float range: under a separation, or over responses or predictors near either end of the range (counts of zero over predictors near 1e99 under the log link, responses of 5e-324 over predictors near 1e-101 under the identity link)."
 
     let private family (token: string) (summary: string) (args: (string * string) list) =
         card (sprintf "FitFamily.%s" token) summary "Which distribution does the response follow?" args
@@ -1148,13 +1141,13 @@ module internal PipelineTexts =
             [ "UnsupportedFit", "The family is fitted under a link it does not admit.", "Choose an admitted link."
               "FitError",
               "A fit under the family does not converge, a response lies outside the family's domain, or the family's parameter is outside its range.",
-              "Fit a response the family reads, or correct its parameter." ]
+              "Fit a response the family reads, or correct its parameter."
+              fitOverflow ]
         |> gives "A fit step's tables, under this family." []
         |> shows table
 
     let private families: CardText list =
         [ family "gaussian" "The normal family: constant variance; under the identity link, ordinary least squares." []
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-118-fit-grouped-summary" "A gaussian fit" "Ordinary least squares per group."
           family
               "poisson"
@@ -1162,14 +1155,12 @@ module internal PipelineTexts =
               []
           |> example "transform-131-fit-poisson-summary" "A Poisson fit" "A count response under the log link."
           family "gamma" "The gamma family for positive responses: the variance grows with the square of the mean." []
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-170-fit-gamma-inverse" "A gamma fit" "A positive response under the inverse link."
           family
               "tweedie"
               "The Tweedie family of a power: the variance grows with the mean to that power."
               [ "power",
                 "The variance power: at or below zero, or at or above one; a power strictly between zero and one, or not finite, is refused." ]
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-151-fit-tweedie" "A Tweedie fit" "A Tweedie response under the log link."
           family
               "quasiPoisson"
@@ -1177,13 +1168,11 @@ module internal PipelineTexts =
               []
           |> example "transform-150-fit-quasipoisson-summary" "A quasi-Poisson fit" "Counts with estimated dispersion."
           family "binomial" "The binomial family for proportions between zero and one, the dispersion fixed at one." []
-          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-167-fit-binomial-proportion"
               "A binomial fit"
               "A proportion response under the logit link."
           family "quasiBinomial" "The quasi-binomial family: the binomial's shape, the dispersion estimated." []
-          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-166-fit-quasibinomial-summary"
               "A quasi-binomial fit"
@@ -1192,7 +1181,6 @@ module internal PipelineTexts =
               "inverseGaussian"
               "The inverse Gaussian family for positive responses: the variance grows with the cube of the mean."
               []
-          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-171-fit-inverse-gaussian-summary"
               "An inverse Gaussian fit"
@@ -1202,7 +1190,6 @@ module internal PipelineTexts =
               "The negative binomial family for overdispersed counts: the variance is the mean plus its square over theta."
               [ "theta",
                 "A fixed theta, strictly positive (zero is refused); omitted, theta is estimated with the coefficients." ]
-          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-174-fit-negbin-summary"
               "A negative binomial fit"
@@ -1218,7 +1205,8 @@ module internal PipelineTexts =
               "Choose a family that admits the link."
               "FitError",
               "A fit under the link does not converge, or a fitted mean leaves what the link and family admit.",
-              "Fit a response the pair reads, or raise the iteration bound." ]
+              "Fit a response the pair reads, or raise the iteration bound."
+              fitOverflow ]
         |> gives "A fit step's tables, under this link." []
         |> shows table
 
@@ -1226,25 +1214,19 @@ module internal PipelineTexts =
         [ link "identity" "The mean is the linear predictor."
           |> example "transform-118-fit-grouped-summary" "The identity link" "A gaussian fit under the identity link."
           link "log" "The log of the mean is the linear predictor."
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-131-fit-poisson-summary" "The log link" "A Poisson fit under the log link."
           link "logit" "The log-odds of the mean is the linear predictor."
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-167-fit-binomial-proportion" "The logit link" "A binomial fit under the logit link."
           link "probit" "The standard normal quantile of the mean is the linear predictor."
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-164-fit-probit-summary" "The probit link" "A binomial fit under the probit link."
           link "cloglog" "The complementary log-log of the mean is the linear predictor."
-          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-165-fit-cloglog-fitted"
               "The cloglog link"
               "A binomial fit under the complementary log-log link."
           link "inverse" "The reciprocal of the mean is the linear predictor."
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-170-fit-gamma-inverse" "The inverse link" "A gamma fit under the inverse link."
           link "inverseSquare" "The reciprocal of the squared mean is the linear predictor."
-          |> alsoRefuses [ fitOverflow ]
           |> example "transform-171-fit-inverse-gaussian-summary" "The inverse-square link" "An inverse Gaussian fit."
           link "sqrt" "The square root of the mean is the linear predictor."
           |> example
