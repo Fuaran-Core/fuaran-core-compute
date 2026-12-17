@@ -1027,9 +1027,18 @@ module DataFrame =
                 | Null -> Error(TypeError "cannot cast to int64")
 
     /// Round half away from zero — host-independent (not `Math.Round`'s banker's rounding, which
-    /// diverges between .NET and JS). Pinned so the three evaluators agree.
+    /// diverges between .NET and JS). Pinned so the three evaluators agree. The fraction is read
+    /// EXACTLY, `x - floor x` (or `ceil x - x` below zero), and compared with one half (fuaran-core#623):
+    /// `floor (x + 0.5)` rounded the sum first, so 0.49999999999999994 answered 1 and an odd whole float
+    /// between 2^52 and 2^53 answered the next one up. Every other float answers the bits it did, signed
+    /// zeros included: `+ 0.0` keeps `-0.0`'s answer `+0.0`, and `-0.2` still answers `-0.0`.
     let private roundHalfAway (x: float) : float =
-        if x >= 0.0 then floor (x + 0.5) else ceil (x - 0.5)
+        if x >= 0.0 then
+            let f = floor x
+            if x - f >= 0.5 then f + 1.0 else f + 0.0
+        else
+            let c = ceil x
+            if c - x >= 0.5 then c - 1.0 else c
 
     /// THE rounding primitive over cells (Phase 277): `Rounded`'s, and through it the decimal arm of
     /// `Round` / `Floor` / `Ceil`, which are its scale-0 specialisations — one implementation. The
@@ -1263,7 +1272,9 @@ module DataFrame =
         | Abs ->
             unary (fun c ->
                 match c with
-                | Int i -> Ok(Int(abs i))
+                // fuaran-core#623: the magnitude of the least int32 is past the range, refused by name
+                // as an int64's is (`abs` of it threw on .NET and answered 2^31 under Fable).
+                | Int i -> checkedInt "abs" (abs (int64 i))
                 | Float f -> Ok(Float(abs f))
                 | Decimal s -> decimalResult "abs" (DecimalArith.abs s)
                 // Phase 895: exact; the magnitude of the least 64-bit integer is past the range.
@@ -2924,7 +2935,8 @@ module DataFrame =
                     let arity n = List.length args = n
 
                     match fn with
-                    // `abs Int32.MinValue` throws; a float's and a decimal's absolute values are total.
+                    // `abs` of the least int32 is refused (an `OverflowError`); a float's and a decimal's
+                    // absolute values are total.
                     | Abs ->
                         arity 1
                         && (match List.head ts with
@@ -9238,6 +9250,18 @@ module DataFrame =
                 | RollingMean
                 | RollingSum ->
                     let decimalSum = sourceIsDecimal && spec.Fn = RollingSum
+
+                    // Whether every present value of the window `first .. last` is finite.
+                    let rollingFinite (first: int) (last: int) =
+                        let mutable all = true
+
+                        for j in first..last do
+                            match windowNumAt perm[j] with
+                            | ValueSome x when System.Double.IsNaN x || System.Double.IsInfinity x -> all <- false
+                            | _ -> ()
+
+                        all
+
                     let int64Sum = sourceIsInt64 && spec.Fn = RollingSum
 
                     for k in 0 .. len - 1 do
@@ -9285,7 +9309,26 @@ module DataFrame =
                                 | ValueNone -> ()
 
                             if count > 0 then
-                                floats[i] <- if spec.Fn = RollingSum then sum else sum / float count
+                                floats[i] <-
+                                    if spec.Fn = RollingSum then
+                                        sum
+                                    // fuaran-core#623: a mean whose window total left the range while
+                                    // every value is finite is summed again at a quarter (exact for
+                                    // a normal value, and three quarters of the largest float cannot
+                                    // leave the range), divided, and scaled back by four. Every window
+                                    // whose total stayed in range answers the bits it did.
+                                    elif System.Double.IsInfinity sum && rollingFinite first last then
+                                        let mutable quarter = 0.0
+
+                                        for j in first..last do
+                                            match windowNumAt perm[j] with
+                                            | ValueSome x -> quarter <- quarter + x * 0.25
+                                            | ValueNone -> ()
+
+                                        quarter / float count * 4.0
+                                    else
+                                        sum / float count
+
                                 Raw.put present i true
                 // Phase 101 — running max/min over present values; nulls carry the prior value
                 // forward, so a leading run of nulls is `Null` (never a seeded 0).
@@ -11921,6 +11964,107 @@ module DataFrame =
 
         s
 
+    // ---- k-means at a common power of two (fuaran-core#623) ----------------------------------------
+    //
+    // A run whose arithmetic leaves the float range (a squared distance, a total or a centre past the
+    // largest float, or a squared difference below the least normal one) is run again over its rows
+    // multiplied by one power of two, chosen to bring the largest magnitude into [1/2, 1). Multiplying
+    // by a power of two is exact wherever both forms stay normal, so it moves no comparison, no draw
+    // and no centre; the centres are scaled back exactly and the sums of squares by the square of the
+    // factor. A run that never left the range is not run again and answers the bits it did.
+
+    /// `2^k` for `k` in `-1074 .. 1023`, at index `k + 1074`: built by exact doubling and halving, so
+    /// every host holds the same table, the subnormal powers included.
+    let private powersOfTwo: float[] =
+        let t = Array.zeroCreate 2098
+        t[1074] <- 1.0
+
+        for k in 1..1023 do
+            t[1074 + k] <- t[1073 + k] * 2.0
+
+        for k in 1..1074 do
+            t[1074 - k] <- t[1075 - k] * 0.5
+
+        t
+
+    let private twoTo (k: int) : float = powersOfTwo[k + 1074]
+
+    /// `y * 2^k` for any `k`: products by powers of two in the table, each but the last exact
+    /// (musl's `scalbn` route), so the answer rounds once.
+    let private scaleByTwo (y: float) (k: int) : float =
+        let mutable y = y
+        let mutable k = k
+
+        if k > 1023 then
+            y <- y * twoTo 1023
+            k <- k - 1023
+
+            if k > 1023 then
+                y <- y * twoTo 1023
+                k <- k - 1023
+
+                if k > 1023 then
+                    k <- 1023
+        elif k < -1022 then
+            y <- y * twoTo -969
+            k <- k + 969
+
+            if k < -1022 then
+                y <- y * twoTo -969
+                k <- k + 969
+
+                if k < -1022 then
+                    k <- -1022
+
+        y * twoTo k
+
+    /// The power of two that brings `m`, positive and finite, into [1/2, 1): minus one more than the
+    /// largest `e` with `2^e <= m`, found by binary search over the table.
+    let private scaleFor (m: float) : int =
+        let mutable lo = -1074
+        let mutable hi = 1023
+
+        while lo < hi do
+            let mid = (lo + hi + 1) / 2
+
+            if twoTo mid <= m then lo <- mid else hi <- mid - 1
+
+        -lo - 1
+
+    /// A difference whose square is below the least normal float, `2^-1022`.
+    let private squareUnderflows (t: float) : bool = t <> 0.0 && abs t < twoTo -511
+
+    /// The largest magnitude of the `n` values of `x`, zero where all are zero.
+    let private largestMagnitude (x: float[]) : float =
+        let mutable m = 0.0
+
+        for v in x do
+            if abs v > m then
+                m <- abs v
+
+        m
+
+    /// Where a run left the range: `[| past the largest float; below the least normal one |]`.
+    type private RangeNote = bool[]
+
+    /// `squaredDistance`, noting a total past the range in `note[0]` and a squared difference below
+    /// the least normal float in `note[1]`.
+    let private squaredDistanceNoting (note: RangeNote) (a: float[]) (i: int) (b: float[]) (j: int) (p: int) : float =
+        let mutable s = 0.0
+
+        for d in 0 .. p - 1 do
+            let t = a[i * p + d] - b[j * p + d]
+
+            if squareUnderflows t then
+                note[1] <- true
+
+            s <- s + t * t
+
+        if System.Double.IsInfinity s || System.Double.IsNaN s then
+            note[0] <- true
+
+        s
+
     /// One seeding of k-means run to its end.
     type private KMeansRun =
         {
@@ -11944,7 +12088,17 @@ module DataFrame =
     /// the clusters that keep another row (a tie to the lowest row), in cluster order; a pass that
     /// leaves every row where the last pass left it has converged; otherwise each centre becomes its
     /// rows' mean, summed in row order.
-    let private kmeansOnce (x: float[]) (n: int) (p: int) (k: int) (maxIterations: int) (rng: Rng.Stream) : KMeansRun =
+    let private kmeansOnce
+        (note: RangeNote)
+        (x: float[])
+        (n: int)
+        (p: int)
+        (k: int)
+        (maxIterations: int)
+        (rng: Rng.Stream)
+        : KMeansRun =
+        let squaredDistance = squaredDistanceNoting note
+
         let centres: float[] = Array.zeroCreate (k * p)
         let seeded: bool[] = Array.zeroCreate n
         let nearest = Array.create n System.Double.PositiveInfinity
@@ -11967,6 +12121,9 @@ module DataFrame =
                     nearest[i] <- d
 
                 total <- total + nearest[i]
+
+            if System.Double.IsInfinity total then
+                note[0] <- true
 
             let mutable pick = -1
 
@@ -12066,6 +12223,13 @@ module DataFrame =
                     for d in 0 .. p - 1 do
                         centres[c * p + d] <- centres[c * p + d] / size
 
+                        let v = centres[c * p + d]
+
+                        if System.Double.IsInfinity v || System.Double.IsNaN v then
+                            note[0] <- true
+                        elif v <> 0.0 && abs v < twoTo -1022 then
+                            note[1] <- true
+
                 if iterations >= maxIterations then
                     running <- false
 
@@ -12079,6 +12243,9 @@ module DataFrame =
 
         for c in 0 .. k - 1 do
             total <- total + within[c]
+
+        if System.Double.IsInfinity total then
+            note[0] <- true
 
         { Assign = assign
           Centres = centres
@@ -12123,6 +12290,66 @@ module DataFrame =
                     total <- total + (b - a) / m
 
         total / float n
+
+    /// Standardise feature `d` of the `m` rows of `x` (row-major, `p` each) in place: its mean and its
+    /// sample standard deviation, each value less the mean over the deviation, zero where the deviation
+    /// is zero. Where that arithmetic leaves the float range (a total, a difference from the mean or a
+    /// sum of squares past the largest float, or a squared difference below the least normal one with
+    /// the values below one half), it is done again over the values multiplied by the power of two
+    /// that brings the largest into [1/2, 1): a standardised value does not move under a common scale
+    /// (fuaran-core#623). Every feature that stayed in range answers the bits it did.
+    let private standardiseFeature (x: float[]) (m: int) (p: int) (d: int) : unit =
+        let standardised (scale: int) =
+            let v t =
+                if scale = 0 then
+                    x[t * p + d]
+                else
+                    scaleByTwo x[t * p + d] scale
+
+            let mutable sum = 0.0
+
+            for t in 0 .. m - 1 do
+                sum <- sum + v t
+
+            let mean = sum / float m
+            let mutable ss = 0.0
+            let mutable under = false
+
+            for t in 0 .. m - 1 do
+                let c = v t - mean
+
+                if squareUnderflows c then
+                    under <- true
+
+                ss <- ss + c * c
+
+            let sd = sqrt (ss / float (m - 1))
+            let past = not (finite sum && finite ss)
+            let z = Array.init m (fun t -> if sd > 0.0 then (v t - mean) / sd else 0.0)
+            z, past, under
+
+        let z, past, under = standardised 0
+
+        let z =
+            if past || under then
+                let mutable largest = 0.0
+
+                for t in 0 .. m - 1 do
+                    if abs x[t * p + d] > largest then
+                        largest <- abs x[t * p + d]
+
+                let up = scaleFor largest
+
+                if past || up > 0 then
+                    let z, _, _ = standardised up
+                    z
+                else
+                    z
+            else
+                z
+
+        for t in 0 .. m - 1 do
+            x[t * p + d] <- z[t]
 
     /// `KMeans` over the frame (Phase 621, D76). The checks run in this order, each refusal naming what
     /// it refuses: `k`, the restarts, the pass bound, the seed, the features, the group keys, the
@@ -12254,33 +12481,40 @@ module DataFrame =
 
                                 if spec.Standardise then
                                     for d in 0 .. p - 1 do
-                                        let mutable sum = 0.0
+                                        standardiseFeature x m p d
 
-                                        for t in 0 .. m - 1 do
-                                            sum <- sum + x[t * p + d]
+                                // The seedings from the group's one stream, the lowest total kept, a tie
+                                // to the earliest; noting where the arithmetic left the float range.
+                                let seedings (x: float[]) (note: RangeNote) =
+                                    let rng = Rng.ofSeed seed g
+                                    let mutable best = kmeansOnce note x m p k spec.MaxIterations rng
 
-                                        let mean = sum / float m
-                                        let mutable ss = 0.0
+                                    for _ in 2 .. spec.Restarts do
+                                        let run = kmeansOnce note x m p k spec.MaxIterations rng
 
-                                        for t in 0 .. m - 1 do
-                                            let c = x[t * p + d] - mean
-                                            ss <- ss + c * c
+                                        if run.Total < best.Total then
+                                            best <- run
 
-                                        let sd = sqrt (ss / float (m - 1))
+                                    best
 
-                                        for t in 0 .. m - 1 do
-                                            x[t * p + d] <- if sd > 0.0 then (x[t * p + d] - mean) / sd else 0.0
+                                let note: RangeNote = [| false; false |]
+                                let best = seedings x note
+                                let largest = largestMagnitude x
+                                let up = if largest > 0.0 then scaleFor largest else 0
 
-                                let rng = Rng.ofSeed seed g
-                                let mutable best = kmeansOnce x m p k spec.MaxIterations rng
+                                // fuaran-core#623: past the range, or below it where the scale is up,
+                                // the run again at a common power of two, its answers scaled back.
+                                if note[0] || (note[1] && up > 0) then
+                                    let y = x |> Array.map (fun v -> scaleByTwo v up)
+                                    let run = seedings y [| false; false |]
 
-                                for _ in 2 .. spec.Restarts do
-                                    let run = kmeansOnce x m p k spec.MaxIterations rng
-
-                                    if run.Total < best.Total then
-                                        best <- run
-
-                                x, best)
+                                    y,
+                                    { run with
+                                        Centres = run.Centres |> Array.map (fun v -> scaleByTwo v -up)
+                                        Within = run.Within |> Array.map (fun v -> scaleByTwo v (-2 * up))
+                                        Total = scaleByTwo run.Total (-2 * up) }
+                                else
+                                    x, best)
 
                         let keyCols = keyFields f spec.GroupBy
                         let columns = kmeansColumns spec

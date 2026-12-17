@@ -37,8 +37,7 @@ type private Probe =
     { Cards: string list
       What: string
       Steps: Transform list
-      Input: Table
-      Tags: string list }
+      Input: Table }
 
 type private Outcome =
     | Answered
@@ -216,16 +215,6 @@ let private fewCells: Cell list =
 
 let private oneRow = tableOf [ "u", IntType, [ Int 0 ] ]
 
-/// Whether a probe applies `abs` to the least int32: the one exception on the allow-list.
-let private absOfLeast (f: ScalarFn) (args: Cell list) =
-    f = ScalarFn.Abs && List.contains (Int Int32.MinValue) args
-
-let private leastTag = "abs-least-int32"
-
-/// The second exception the evaluator raises: kmeans standardising a feature whose running total
-/// leaves the float range (D623.1's finding).
-let private standardiseTag = "kmeans-standardised-total-past-range"
-
 // ── the scalar functions ───────────────────────────────────────────────────────────────────────────
 
 let private scalarProbes () : Probe seq =
@@ -233,8 +222,7 @@ let private scalarProbes () : Probe seq =
         { Cards = [ scalarId f; step "derive" ]
           What = sprintf "%A over %A" f args
           Steps = [ Derive("z", ApplyFn(f, args |> List.map Lit)) ]
-          Input = oneRow
-          Tags = if absOfLeast f args then [ leastTag ] else [] }
+          Input = oneRow }
 
     // Columns of each type, two of them in two units, read by column rather than as literals.
     let united =
@@ -292,8 +280,7 @@ let private scalarProbes () : Probe seq =
                         { Cards = [ scalarId f; step "derive" ]
                           What = sprintf "%A over columns %A" f args
                           Steps = [ Derive("z", ApplyFn(f, args)) ]
-                          Input = united
-                          Tags = if f = ScalarFn.Abs then [ leastTag ] else [] }
+                          Input = united }
     }
 
 // ── the expressions a step carries ─────────────────────────────────────────────────────────────────
@@ -315,55 +302,51 @@ let private rounding (scale: Slot<int>) =
     { Scale = scale
       Mode = RoundingMode.HalfEven }
 
-/// Every expression class that can refuse, each with whether it applies `abs` to the least int32.
-let private refusingExprs: (string * ColExpr * bool) list =
-    [ "an int32 total past the range", Binary(Add, Lit(Int Int32.MaxValue), Lit(Int 1)), false
-      "an int64 product past the range", Binary(Mul, Lit(Int64 Int64.MaxValue), Lit(Int64 2L)), false
-      "a string added to a number", Binary(Add, Col "s", Lit(Int 1)), false
-      "a division by zero", Binary(Div, Col "o", Lit(Int 0)), false
-      "a remainder by zero", Binary(Mod, Col "o", Lit(Int 0)), false
-      "a decimal divided by zero", Binary(Div, Col "m", Lit(Decimal "0")), false
-      "a function with no argument", ApplyFn(Abs, []), false
-      "a function of a string", ApplyFn(Sqrt, [ Col "s" ]), false
-      "the clock's day", Now NowGrain.Date, false
-      "the clock's instant", Now NowGrain.Timestamp, false
-      "an unbound parameter", Param "nope", false
-      "a parameter bound to a string, added", Binary(Add, Param "pStr", Lit(Int 1)), false
-      "a call to no definition", Call("nope", []), false
-      "an argument outside a definition", Arg "q", false
-      "an unbound list", InParam(Col "x", "nope"), false
-      "a list bound to a number", InParam(Col "x", "pInt"), false
-      "one knot", Interpolate(Col "x", [ 1.0, 1.0 ], InterpKind.Linear, InterpOutside.Clamp), false
-      "knots out of order", Interpolate(Col "x", [ 2.0, 1.0; 1.0, 2.0 ], InterpKind.Linear, InterpOutside.Clamp), false
-      "a knot that is not finite",
-      Interpolate(Col "x", [ 1.0, nan; 2.0, 2.0 ], InterpKind.Linear, InterpOutside.Clamp),
-      false
-      "an unbound curve", InterpolateParam(Col "x", "nope", InterpKind.Linear, InterpOutside.Clamp), false
-      "a curve bound to a number", InterpolateParam(Col "x", "pInt", InterpKind.Linear, InterpOutside.Clamp), false
-      "a curve over a string",
-      Interpolate(Col "s", [ 1.0, 1.0; 2.0, 2.0 ], InterpKind.Linear, InterpOutside.Clamp),
-      false
-      "a cast of an unreadable string", Cast(IntType, Lit(Str "xx")), false
-      "a cast past the int32 range", Cast(IntType, Lit(Float 1e300)), false
-      "a cast of a decimal past the float range", Cast(FloatType, Lit(Decimal("1" + String('0', 400)))), false
-      "an unbound rounding scale", Rounded(Col "x", rounding (Slot.Param "nope")), false
-      "a rounding scale bound to a string", Rounded(Col "x", rounding (Slot.Param "pStr")), false
-      "a huge rounding scale", Rounded(Col "x", rounding (Slot.Lit 1000000)), false
-      "a negative rounding scale", Rounded(Col "m", rounding (Slot.Lit -5)), false
-      "a quotient by zero", Quotient(Col "m", Lit(Decimal "0"), rounding (Slot.Lit 2)), false
-      "a quotient of strings", Quotient(Col "s", Col "s", rounding (Slot.Lit 2)), false
-      "two units added", Binary(Add, Col "len", Col "dur"), false
-      "a conversion across dimensions", Convert(Col "len", unitOf "s"), false
-      "a conversion of a column with no unit", Convert(Col "x", unitOf "m"), false
-      "abs of the least int32", ApplyFn(Abs, [ Lit(Int Int32.MinValue) ]), true
-      "abs of the least int64", ApplyFn(Abs, [ Lit(Int64 Int64.MinValue) ]), false
-      "pow past the int32 range", ApplyFn(Pow, [ Lit(Int 2); Lit(Int 31) ]), false
-      "the week before the first day", ApplyFn(DateTrunc, [ Lit(Str "week"); Lit(Date "0000-01-01") ]), false
-      "not of a number", Not(Lit(Int 1)), false
-      "coalesce of two types", Coalesce [ Lit(Int 1); Lit(Str "a") ], false
-      "a case of two types", Case([ Lit(Bool true), Lit(Int 1) ], Lit(Str "a")), false
-      "a list of another type", InList(Col "x", [ Lit(Str "a") ]), false
-      "a contains over numbers", Binary(Contains, Col "x", Lit(Int 1)), false ]
+/// Every expression class that can refuse.
+let private refusingExprs: (string * ColExpr) list =
+    [ "an int32 total past the range", Binary(Add, Lit(Int Int32.MaxValue), Lit(Int 1))
+      "an int64 product past the range", Binary(Mul, Lit(Int64 Int64.MaxValue), Lit(Int64 2L))
+      "a string added to a number", Binary(Add, Col "s", Lit(Int 1))
+      "a division by zero", Binary(Div, Col "o", Lit(Int 0))
+      "a remainder by zero", Binary(Mod, Col "o", Lit(Int 0))
+      "a decimal divided by zero", Binary(Div, Col "m", Lit(Decimal "0"))
+      "a function with no argument", ApplyFn(Abs, [])
+      "a function of a string", ApplyFn(Sqrt, [ Col "s" ])
+      "the clock's day", Now NowGrain.Date
+      "the clock's instant", Now NowGrain.Timestamp
+      "an unbound parameter", Param "nope"
+      "a parameter bound to a string, added", Binary(Add, Param "pStr", Lit(Int 1))
+      "a call to no definition", Call("nope", [])
+      "an argument outside a definition", Arg "q"
+      "an unbound list", InParam(Col "x", "nope")
+      "a list bound to a number", InParam(Col "x", "pInt")
+      "one knot", Interpolate(Col "x", [ 1.0, 1.0 ], InterpKind.Linear, InterpOutside.Clamp)
+      "knots out of order", Interpolate(Col "x", [ 2.0, 1.0; 1.0, 2.0 ], InterpKind.Linear, InterpOutside.Clamp)
+      "a knot that is not finite", Interpolate(Col "x", [ 1.0, nan; 2.0, 2.0 ], InterpKind.Linear, InterpOutside.Clamp)
+      "an unbound curve", InterpolateParam(Col "x", "nope", InterpKind.Linear, InterpOutside.Clamp)
+      "a curve bound to a number", InterpolateParam(Col "x", "pInt", InterpKind.Linear, InterpOutside.Clamp)
+      "a curve over a string", Interpolate(Col "s", [ 1.0, 1.0; 2.0, 2.0 ], InterpKind.Linear, InterpOutside.Clamp)
+      "a cast of an unreadable string", Cast(IntType, Lit(Str "xx"))
+      "a cast past the int32 range", Cast(IntType, Lit(Float 1e300))
+      "a cast of a decimal past the float range", Cast(FloatType, Lit(Decimal("1" + String('0', 400))))
+      "an unbound rounding scale", Rounded(Col "x", rounding (Slot.Param "nope"))
+      "a rounding scale bound to a string", Rounded(Col "x", rounding (Slot.Param "pStr"))
+      "a huge rounding scale", Rounded(Col "x", rounding (Slot.Lit 1000000))
+      "a negative rounding scale", Rounded(Col "m", rounding (Slot.Lit -5))
+      "a quotient by zero", Quotient(Col "m", Lit(Decimal "0"), rounding (Slot.Lit 2))
+      "a quotient of strings", Quotient(Col "s", Col "s", rounding (Slot.Lit 2))
+      "two units added", Binary(Add, Col "len", Col "dur")
+      "a conversion across dimensions", Convert(Col "len", unitOf "s")
+      "a conversion of a column with no unit", Convert(Col "x", unitOf "m")
+      "abs of the least int32", ApplyFn(Abs, [ Lit(Int Int32.MinValue) ])
+      "abs of the least int64", ApplyFn(Abs, [ Lit(Int64 Int64.MinValue) ])
+      "pow past the int32 range", ApplyFn(Pow, [ Lit(Int 2); Lit(Int 31) ])
+      "the week before the first day", ApplyFn(DateTrunc, [ Lit(Str "week"); Lit(Date "0000-01-01") ])
+      "not of a number", Not(Lit(Int 1))
+      "coalesce of two types", Coalesce [ Lit(Int 1); Lit(Str "a") ]
+      "a case of two types", Case([ Lit(Bool true), Lit(Int 1) ], Lit(Str "a"))
+      "a list of another type", InList(Col "x", [ Lit(Str "a") ])
+      "a contains over numbers", Binary(Contains, Col "x", Lit(Int 1)) ]
 
 let private fitSpec (family: FitFamily) (link: FitLink) : FitSpec =
     { Response = "y"
@@ -412,15 +395,12 @@ let private predictOf (fit: FitSpec) =
 
 let private expressionProbes () : Probe seq =
     seq {
-        for what, e, least in refusingExprs do
-            let tags = if least then [ leastTag ] else []
-
+        for what, e in refusingExprs do
             let probe cards steps =
                 { Cards = cards
                   What = what
                   Steps = steps
-                  Input = exprTable
-                  Tags = tags }
+                  Input = exprTable }
 
             yield probe [ step "filter" ] [ Filter e ]
             yield probe [ step "filter" ] [ Filter(Binary(Gt, e, Lit(Int 0))) ]
@@ -471,8 +451,7 @@ let private defineProbes () : Probe seq =
         { Cards = [ step "define" ]
           What = what
           Steps = steps
-          Input = exprTable
-          Tags = [] }
+          Input = exprTable }
 
     let def name ps body =
         Define
@@ -576,8 +555,7 @@ let private slotProbes () : Probe seq =
         { Cards = [ step card ]
           What = what
           Steps = steps
-          Input = exprTable
-          Tags = [] }
+          Input = exprTable }
 
     seq {
         for n in intSlots do
@@ -737,8 +715,7 @@ let private aggregateProbes () : Probe seq =
                                 [ step card ]
                           What = sprintf "%A of %s weighted by %A" f c w
                           Steps = steps
-                          Input = aggTable
-                          Tags = [] }
+                          Input = aggTable }
 
                     yield probe "group-by" [ GroupBy([], [ a ]) ]
                     yield probe "group-by" [ GroupBy([ "g" ], [ a ]) ]
@@ -774,8 +751,7 @@ let private aggregateProbes () : Probe seq =
             { Cards = [ step card ]
               What = what
               Steps = steps
-              Input = aggTable
-              Tags = [] }
+              Input = aggTable }
 
         yield own "group-by" "two outputs of one name" [ GroupBy([ "g" ], [ mean; mean ]) ]
         yield own "group-by" "an output named as a key" [ GroupBy([ "g" ], [ { mean with Name = "g" } ]) ]
@@ -834,8 +810,7 @@ let private windowProbes () : Probe seq =
                                         Fn = f
                                         Of = c
                                         As = "r" } ]
-                              Input = aggTable
-                              Tags = [] }
+                              Input = aggTable }
 
         yield
             { Cards = [ step "window" ]
@@ -847,8 +822,7 @@ let private windowProbes () : Probe seq =
                         Fn = WindowFn.RowNumber
                         Of = "o"
                         As = "o" } ]
-              Input = aggTable
-              Tags = [] }
+              Input = aggTable }
     }
 
 // ── the fits ───────────────────────────────────────────────────────────────────────────────────────
@@ -908,16 +882,14 @@ let private fitProbes () : Probe seq =
                                 [ Fit
                                       { fitSpec family link with
                                           Response = response } ]
-                              Input = fitTable
-                              Tags = [] }
+                              Input = fitTable }
 
         // What the fit and predict steps refuse of their own.
         let own card what steps =
             { Cards = [ step card ]
               What = what
               Steps = steps
-              Input = exprTable
-              Tags = [] }
+              Input = exprTable }
 
         for output in nullary<FitOutput> () do
             for errors in nullary<FitStdErrors> () do
@@ -1006,8 +978,7 @@ let private kmeansProbes () : Probe seq =
         { Cards = [ step "kmeans" ]
           What = what
           Steps = [ KMeans spec ]
-          Input = input
-          Tags = [] }
+          Input = input }
 
     seq {
         for c in valueColumns do
@@ -1019,13 +990,12 @@ let private kmeansProbes () : Probe seq =
                     aggTable
 
             yield
-                { probe
-                      (sprintf "kmeans over %s, standardised" c)
-                      { kmeansSpec with
-                          Features = [ "a", Col c ]
-                          Standardise = true }
-                      aggTable with
-                    Tags = if c = "f" then [ standardiseTag ] else [] }
+                probe
+                    (sprintf "kmeans over %s, standardised" c)
+                    { kmeansSpec with
+                        Features = [ "a", Col c ]
+                        Standardise = true }
+                    aggTable
 
         yield probe "kmeans with no feature" { kmeansSpec with Features = [] } exprTable
 
@@ -1100,8 +1070,7 @@ let private tableProbes () : Probe seq =
         { Cards = [ step card ]
           What = what
           Steps = steps
-          Input = exprTable
-          Tags = [] }
+          Input = exprTable }
 
     seq {
         for source in sources do
@@ -1166,21 +1135,15 @@ let private outcomes: Lazy<(Probe * Outcome) list> =
                else
                    ps[i], Threw(TimeoutException "no answer within the sweep's bound") ])
 
-/// The exceptions the evaluator may raise instead of refusing, each admitted only on a probe carrying
-/// its tag.
-let private allowList: (string * Type) list =
-    [ leastTag, typeof<OverflowException>
-      standardiseTag, typeof<IndexOutOfRangeException> ]
-
 let private refusalsOf (id: string) : Set<string> =
     match PipelineCards.card id with
     | Some c -> c.Signature.Refusals |> List.map _.Name |> set
     | None -> Set.empty
 
-/// Each card's refusals the sweep reached, and each (card, refusal) the evaluator answered that the
-/// card does not name, with the first probe that answered it. `UnknownColumn` is the format's own
-/// refusal, answered before a call; no card names it.
-let private sweep (named: string -> Set<string>) (allowed: (string * Type) list) =
+/// Each card's refusals the outcomes reached, and each (card, refusal) answered that the card does not
+/// name, with the first probe that answered it. `UnknownColumn` is the format's own refusal, answered
+/// before a call; no card names it. An exception is never admitted: the evaluator refuses by name.
+let private sweepOver (results: (Probe * Outcome) seq) (named: string -> Set<string>) =
     let reached = Dictionary<string, HashSet<string>>()
     let unnamed = Dictionary<string * string, string>()
 
@@ -1189,7 +1152,7 @@ let private sweep (named: string -> Set<string>) (allowed: (string * Type) list)
         | true, s -> s.Add name |> ignore
         | false, _ -> reached[card] <- HashSet [ name ]
 
-    for p, outcome in outcomes.Value do
+    for p, outcome in results do
         for card in p.Cards do
             if not (reached.ContainsKey card) then
                 reached[card] <- HashSet()
@@ -1204,13 +1167,8 @@ let private sweep (named: string -> Set<string>) (allowed: (string * Type) list)
                 if not ((named card).Contains name) then
                     unnamed.TryAdd((card, name), p.What) |> ignore
         | Threw e ->
-            let admitted =
-                allowed
-                |> List.exists (fun (tag, t) -> List.contains tag p.Tags && t.IsInstanceOfType e)
-
-            if not admitted then
-                for card in p.Cards do
-                    unnamed.TryAdd((card, "throws " + e.GetType().Name), p.What) |> ignore
+            for card in p.Cards do
+                unnamed.TryAdd((card, "throws " + e.GetType().Name), p.What) |> ignore
 
     let reachedOf card =
         match reached.TryGetValue card with
@@ -1223,9 +1181,12 @@ let private sweep (named: string -> Set<string>) (allowed: (string * Type) list)
     |> Seq.sort
     |> List.ofSeq
 
+/// The sweep over every probe's outcome.
+let private sweep (named: string -> Set<string>) = sweepOver outcomes.Value named
+
 /// Each card the sweep does not reach, and each refusal a card names that the sweep never answers.
 let private unreached (named: string -> Set<string>) =
-    let reachedOf, _ = sweep named allowList
+    let reachedOf, _ = sweep named
 
     [ for id in cardIds do
           match reachedOf id with
@@ -1238,9 +1199,9 @@ let private unreached (named: string -> Set<string>) =
 let private refusalTests =
     testList
         "every refusal the evaluator answers is one its card names"
-        [ testCase "over the sweep, every refusal is named and no exception is raised but the allowed one"
+        [ testCase "over the sweep, every refusal is named and no exception is raised"
           <| fun () ->
-              let _, unnamed = sweep refusalsOf allowList
+              let _, unnamed = sweep refusalsOf
               Expect.isEmpty unnamed (String.concat "\n" unnamed)
 
           testCase "every card is reached, and every refusal a card names is one the sweep answers"
@@ -1256,29 +1217,36 @@ let private refusalTests =
                   else
                       refusalsOf id
 
-              let _, unnamed =
-                  sweep (without "compute.transform.derive" "UnpinnedClock") allowList
+              let _, unnamed = sweep (without "compute.transform.derive" "UnpinnedClock")
 
               Expect.exists
                   unnamed
                   (fun s -> s.StartsWith "compute.transform.derive answers UnpinnedClock")
                   "derive's clock refusal, left out, is found"
 
-              let _, unnamed = sweep (without "compute.scalar-fn.abs" "OverflowError") allowList
+              let _, unnamed = sweep (without "compute.scalar-fn.abs" "OverflowError")
 
               Expect.exists
                   unnamed
                   (fun s -> s.StartsWith "compute.scalar-fn.abs answers OverflowError")
                   "abs's overflow, left out, is found"
 
-          testCase "the sweep goes red on an exception off the allow-list"
+          testCase "the sweep goes red on an exception"
           <| fun () ->
-              let _, unnamed = sweep refusalsOf []
+              // The evaluator raises none over the sweep, so the case is one outcome made to throw.
+              let raised =
+                  { Cards = [ scalarId ScalarFn.Abs ]
+                    What = "an outcome made to throw"
+                    Steps = []
+                    Input = oneRow },
+                  Threw(OverflowException "made to throw")
+
+              let _, unnamed = sweepOver (Seq.append outcomes.Value [ raised ]) refusalsOf
 
               Expect.exists
                   unnamed
                   (fun s -> s.StartsWith "compute.scalar-fn.abs answers throws OverflowException")
-                  "abs of the least int32 throws, and with no allow-list that is found"
+                  "an exception is found"
 
           testCase "the reach goes red on a refusal a card names and the evaluator never answers"
           <| fun () ->
@@ -1503,17 +1471,40 @@ let private asFloat =
 let private limitTests =
     testList
         "each limit a card states holds, and only where it says"
-        [ testCase "round answers the nearest whole number for every float but the two kinds its card names"
+        [ testCase
+              "round answers the nearest whole number for every float, and the bits the old formula gave wherever it was right"
           <| fun () ->
               let half = 0.49999999999999994
               let p52 = 4503599627370496.0
+              let bits (v: float) = BitConverter.DoubleToInt64Bits v
+              // The rule before fuaran-core#623's fix: right everywhere but the two kinds below.
+              let before (x: float) =
+                  if x >= 0.0 then
+                      Math.Floor(x + 0.5)
+                  else
+                      Math.Ceiling(x - 0.5)
+
+              let wrongBefore (x: float) =
+                  abs x = half
+                  || (abs x > p52 && abs x < 2.0 * p52 && Math.Floor x = x && abs (x % 2.0) = 1.0)
 
               let edges =
                   [ half
                     -half
                     0.5
                     -0.5
-                    BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits half - 1L)
+                    0.0
+                    -0.0
+                    0.2
+                    -0.2
+                    5e-324
+                    -5e-324
+                    1.5
+                    -1.5
+                    2.5
+                    -2.5
+                    BitConverter.Int64BitsToDouble(bits half - 1L)
+                    BitConverter.Int64BitsToDouble(bits 0.5 + 1L)
                     p52 - 1.0
                     p52 - 0.5
                     p52
@@ -1525,17 +1516,22 @@ let private limitTests =
                     2.0 * p52 + 2.0
                     -(p52 + 1.0)
                     -(2.0 * p52 - 1.0)
-                    2.5
-                    -2.5
-                    1e300 ]
+                    1e300
+                    -1e300
+                    Double.MaxValue
+                    -Double.MaxValue
+                    Double.PositiveInfinity
+                    Double.NegativeInfinity ]
 
               let rng = Random 623
 
               let sample =
                   [ for _ in 1..20000 ->
-                        let scale = Math.Pow(2.0, float (rng.Next(-4, 60)))
+                        let scale = Math.Pow(2.0, float (rng.Next(-60, 60)))
                         (rng.NextDouble() - 0.5) * 2.0 * scale ]
                   @ [ for _ in 1..2000 -> p52 + float (rng.Next(0, 1 <<< 30)) ]
+                  @ [ for _ in 1..2000 -> -(p52 + float (rng.Next(0, 1 <<< 30))) ]
+                  @ [ for _ in 1..2000 -> float (rng.Next(-1000, 1000)) + 0.5 ]
 
               let xs = edges @ sample
 
@@ -1544,28 +1540,40 @@ let private limitTests =
                   | Ok cs -> cs |> List.map asFloat
                   | Error e -> failwith e
 
-              let named (x: float) =
-                  abs x = half
-                  || (abs x > p52 && abs x < 2.0 * p52 && Math.Floor x = x && abs (x % 2.0) = 1.0)
-
               for x, r in List.zip xs rounded do
-                  let nearest = Math.Round(x, MidpointRounding.AwayFromZero)
-
-                  if named x then
+                  if wrongBefore x then
                       Expect.equal
                           r
-                          (nearest + float (sign x))
-                          (sprintf "round %.17g is one away from zero, as the card names" x)
+                          (Math.Round(x, MidpointRounding.AwayFromZero))
+                          (sprintf "round %.17g is now its nearest" x)
                   else
-                      Expect.equal r nearest (sprintf "round %.17g is the nearest whole number" x)
+                      Expect.equal (bits r) (bits (before x)) (sprintf "round %.17g answers the bits it answered" x)
 
-              Expect.equal (scalarOf ScalarFn.Round [ Float half ]) (Ok(Float 1.0)) "0.49999999999999994 answers 1"
-              Expect.equal (scalarOf ScalarFn.Round [ Float -half ]) (Ok(Float -1.0)) "its negative answers -1"
+                  if Double.IsFinite x then
+                      Expect.equal
+                          r
+                          (Math.Round(x, MidpointRounding.AwayFromZero))
+                          (sprintf "round %.17g is the nearest" x)
+
+              Expect.equal (scalarOf ScalarFn.Round [ Float half ]) (Ok(Float 0.0)) "0.49999999999999994 answers 0"
+              Expect.equal (scalarOf ScalarFn.Round [ Float -half ]) (Ok(Float -0.0)) "its negative answers -0"
 
               Expect.equal
                   (scalarOf ScalarFn.Round [ Float(p52 + 1.0) ])
-                  (Ok(Float(p52 + 2.0)))
-                  "2^52 + 1 answers 2^52 + 2"
+                  (Ok(Float(p52 + 1.0)))
+                  "2^52 + 1 answers itself"
+
+              let zeroBits c =
+                  match c with
+                  | Ok(Float v) -> bits v
+                  | other -> failwithf "%A" other
+
+              Expect.equal (zeroBits (scalarOf ScalarFn.Round [ Float -0.0 ])) (bits 0.0) "-0.0 answers +0.0, as before"
+
+              Expect.equal
+                  (zeroBits (scalarOf ScalarFn.Round [ Float -0.2 ]))
+                  (bits -0.0)
+                  "-0.2 answers -0.0, as before"
 
           testCase "pow's int32 and int64 answers, and where each is refused"
           <| fun () ->
@@ -1608,7 +1616,7 @@ let private limitTests =
                   (Error "TypeError")
                   "an int64 exponent under a float"
 
-          testCase "abs of the least int64 is refused, of the next answered"
+          testCase "abs of the least int32 and the least int64 is refused, of the next answered"
           <| fun () ->
               Expect.equal (scalarOf ScalarFn.Abs [ Int64 Int64.MinValue ]) (Error "OverflowError") "the least int64"
 
@@ -1622,9 +1630,10 @@ let private limitTests =
                   (Ok(Int Int32.MaxValue))
                   "the least int32 plus one"
 
-              Expect.throwsT<OverflowException>
-                  (fun () -> scalarOf ScalarFn.Abs [ Int Int32.MinValue ] |> ignore)
-                  "the least int32 raises"
+              Expect.equal
+                  (scalarOf ScalarFn.Abs [ Int Int32.MinValue ])
+                  (Error "OverflowError")
+                  "the least int32 is refused"
 
           testCase "an int32 sum is refused where its total leaves the range, an int64 sum where its running total does"
           <| fun () ->
@@ -1755,7 +1764,8 @@ let private limitTests =
               Expect.equal (sd 1.5e-162) (Ok 0.0) "1.5e-162 is zero"
               Expect.equal (sd 1e-200) (Ok 0.0) "1e-200 and 3e-200 answer 0"
 
-          testCase "the float window totals answer infinity past the range, and a cumulative one stays there"
+          testCase
+              "the float window totals answer infinity past the range, a cumulative one stays there, and a rolling mean answers its mean"
           <| fun () ->
               let inf = Double.PositiveInfinity
               let big = 1.7e308
@@ -1775,10 +1785,36 @@ let private limitTests =
                   (Ok [ Float big; Float inf; Float inf; Float 1.0 ])
                   "a rolling total leaves the range, and a later window comes back"
 
+              // Past the range the mean is the one the formula answers a sixteenth of the way down, scaled back:
+              // the same roundings, so 1.7e308 three times is 1.7e308 to the last bit the formula keeps.
+              let sixteenth xs =
+                  windowOf WindowFn.RollingMean (floatTable (xs |> List.map (fun x -> x / 16.0)))
+                  |> Result.map (List.map (fun c -> Float(asFloat c * 16.0)))
+
               Expect.equal
                   (windowOf WindowFn.RollingMean (floatTable [ big; big; big ]))
-                  (Ok [ Float big; Float inf; Float inf ])
+                  (sixteenth [ big; big; big ])
                   "a rolling mean of 1.7e308 three times"
+
+              for c in
+                  windowOf WindowFn.RollingMean (floatTable [ big; big; big ])
+                  |> Result.defaultValue [] do
+                  Expect.isLessThanOrEqual (abs (asFloat c - big)) (big * 2.3e-16) "within one ulp of 1.7e308"
+
+              Expect.equal
+                  (windowOf WindowFn.RollingMean (floatTable [ big; big; -big ]))
+                  (Ok [ Float big; Float big; Float(big / 3.0) ])
+                  "a total that leaves the range and comes back"
+
+              Expect.equal
+                  (windowOf WindowFn.RollingMean (floatTable [ -big; -big; -big ]))
+                  (sixteenth [ -big; -big; -big ])
+                  "below the range"
+
+              Expect.equal
+                  (windowOf WindowFn.RollingMean (floatTable [ big; inf; 1.0 ]))
+                  (Ok [ Float big; Float inf; Float inf ])
+                  "a window holding infinity answers infinity, as before"
 
               Expect.equal
                   (windowOf WindowFn.RollingMean (floatTable [ 5e307; 5e307; 5e307 ]))
@@ -1789,6 +1825,50 @@ let private limitTests =
                   (windowOf WindowFn.RollingSum (floatTable [ 1e16; 1.0; 1.0; 1.0; 1.0 ]))
                   (Ok [ Float 1e16; Float 1e16; Float 1e16; Float 3.0; Float 3.0 ])
                   "each window is summed afresh"
+
+          testCase
+              "rolling-mean answers the bits it answered wherever its window's total is in range, and the mean where it is not"
+          <| fun () ->
+              let rng = Random 6232
+
+              let magnitudes =
+                  [| 1.0; 1e3; 1e-3; 1e100; 1e-300; 1e307; 8e307; 1.7e308; Double.MaxValue |]
+
+              let xs =
+                  [ for _ in 1..30000 ->
+                        let m = magnitudes[rng.Next magnitudes.Length]
+                        (rng.NextDouble() - 0.5) * 2.0 * m ]
+
+              let means =
+                  match windowOf WindowFn.RollingMean (floatTable xs) with
+                  | Ok cs -> cs |> List.map asFloat |> Array.ofList
+                  | Error e -> failwith e
+
+              let xs = Array.ofList xs
+              let mutable scaled = 0
+
+              for i in 0 .. xs.Length - 1 do
+                  let window = xs[max 0 (i - 2) .. i]
+                  let total = Array.fold (+) 0.0 window
+                  let n = float window.Length
+
+                  if Double.IsFinite total then
+                      Expect.equal
+                          (BitConverter.DoubleToInt64Bits means[i])
+                          (BitConverter.DoubleToInt64Bits(total / n))
+                          (sprintf "row %d: the bits of total / count" i)
+                  else
+                      scaled <- scaled + 1
+                      let quarter = window |> Array.fold (fun acc x -> acc + x * 0.25) 0.0
+
+                      Expect.equal
+                          means[i]
+                          (quarter / n * 4.0)
+                          (sprintf "row %d: the mean of a window past the range" i)
+
+                      Expect.isTrue (Double.IsFinite means[i]) (sprintf "row %d: finite" i)
+
+              Expect.isGreaterThan scaled 100 "the pool reaches windows past the range"
 
           testCase "an int64 window total is refused past the range"
           <| fun () ->
@@ -1810,33 +1890,85 @@ let private limitTests =
                   (Error "OverflowError")
                   "rolling past"
 
-          testCase "kmeans standardising raises past the float range, and zeroes a feature whose squares leave it"
+          testCase
+              "kmeans answers at any scale as it does at a common power of two of it, and states withinSS past the range as infinity"
           <| fun () ->
-              let km xs =
+              let km (standardise: bool) (output: KMeansOutput) (column: string) (xs: float list) =
                   answer
                       [ KMeans
                             { kmeansSpec with
                                 Features = [ "a", Col "x" ]
-                                Standardise = true
-                                Output = KMeansOutput.Assignments } ]
+                                Standardise = standardise
+                                Output = output } ]
                       (floatTable xs)
-                      "cluster"
+                      column
 
-              Expect.isOk (km [ 8e307; 8e307; 1.0; 2.0 ]) "a total of 1.6e308 answers"
+              let twoTo (k: int) = Math.Pow(2.0, float k)
+              let scaled k xs = xs |> List.map (fun x -> x * twoTo k)
 
-              Expect.throwsT<IndexOutOfRangeException>
-                  (fun () -> km [ 9e307; 9e307; 1.0; 2.0 ] |> ignore)
-                  "a total of 1.8e308 raises"
+              let same standardise (xs: float list) k what =
+                  let got = km standardise KMeansOutput.Assignments "cluster" xs
+                  Expect.isOk got (what + " answers")
+                  Expect.equal got (km standardise KMeansOutput.Assignments "cluster" (scaled k xs)) what
 
-              Expect.throwsT<IndexOutOfRangeException>
-                  (fun () -> km [ 1.7e308; -1.7e308; 1.7e308; 1.0 ] |> ignore)
-                  "a deviation past the range raises, though the total is in range"
+              // Standardised: the total past the range, a deviation past it, the squares past it, and the
+              // squares below it.
+              same true [ 9e307; 9e307; 1.0; 2.0 ] -1000 "9e307, 9e307, 1, 2 standardised"
+              same true [ 1.7e308; -1.7e308; 1.7e308; 1.0 ] -1000 "a deviation past the range"
+              same true [ 1e200; 1e200; 1.0; 2.0 ] -600 "squared deviations past the range"
+              same true [ 1e-200; 1e-200; 3e-200; 4e-200 ] 600 "squared deviations below the range"
+              same true [ 8e307; 8e307; 1.0; 2.0 ] -1000 "in range, as before"
 
-              // A constant feature standardises to zero in every row: a feature that clusters as it does
-              // reads as zero throughout.
-              let constant = km [ 3.0; 3.0; 3.0; 3.0 ]
-              Expect.equal (km [ 1e200; 1e200; 1.0; 2.0 ]) constant "squares past the range: every value reads as zero"
-              Expect.notEqual (km [ 1e100; 1e100; 1.0; 2.0 ]) constant "squares in range: the rows are told apart"
+              Expect.notEqual
+                  (km true KMeansOutput.Assignments "cluster" [ 1e200; 1e200; 1.0; 2.0 ])
+                  (km true KMeansOutput.Assignments "cluster" [ 3.0; 3.0; 3.0; 3.0 ])
+                  "a feature whose squares leave the range is no longer read as zero"
+
+              // Unstandardised: every squared distance past the range, and every one below it.
+              let big = [ 1e300; 2e300; 3e300; 4e300 ]
+              same false big -1000 "1e300 to 4e300"
+
+              Expect.equal
+                  (km false KMeansOutput.Assignments "cluster" big)
+                  (Ok [ Int 2; Int 2; Int 1; Int 1 ])
+                  "1e300 to 4e300 clusters in pairs"
+
+              same false [ 1e-300; 2e-300; 3e-300; 4e-300 ] 1000 "1e-300 to 4e-300"
+
+              Expect.isOk
+                  (km false KMeansOutput.Assignments "cluster" [ 5e-324; 1e-323; 1.0; Double.MaxValue ])
+                  "subnormal to the largest"
+
+              // A centre is the scaled run's centre, scaled back exactly.
+              let centresOf xs = km false KMeansOutput.Centres "a" xs
+
+              match centresOf big, centresOf (scaled -1000 big) with
+              | Ok cs, Ok small ->
+                  Expect.equal
+                      cs
+                      (small |> List.map (fun c -> Float(asFloat c * twoTo 1000)))
+                      "centres scale back exactly"
+              | a, b -> failtestf "kmeans centres did not answer: %A %A" a b
+
+              // withinSS truly past the range is infinity; the assignment is still the scaled run's.
+              let far = [ 0.0; 2e154; 1e300; 1e300 ]
+
+              Expect.equal
+                  (km false KMeansOutput.Summary "withinSS" far)
+                  (Ok [ Float Double.PositiveInfinity ])
+                  "withinSS past the range"
+
+              Expect.equal
+                  (km false KMeansOutput.Assignments "cluster" far)
+                  (km false KMeansOutput.Assignments "cluster" (scaled -1000 far))
+                  "its assignment"
+
+              let d = 1e154 * twoTo -600
+
+              Expect.equal
+                  (km false KMeansOutput.Summary "withinSS" (scaled -600 far))
+                  (Ok [ Float(d * d + d * d) ])
+                  "in range at a scale"
 
           testCase "over a column that is not a number, cumul-sum answers zero and the rolling functions null"
           <| fun () ->
