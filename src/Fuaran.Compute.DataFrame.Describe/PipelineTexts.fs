@@ -1,0 +1,1072 @@
+namespace Fuaran.Compute
+
+// ============================================================================
+//  The hand-written part of every pipeline card (Phase 623, docs/decisions/D0623.1.md): what each member
+//  means, when it applies, how to read what it answers, and what must not be claimed of it. Identity,
+//  exactness and the signature's types are derived (PipelineDeclarations); a member's meaning is written
+//  here in the declared order. Every behaviour a text states is held by the suite against the evaluator
+//  (`PipelineCardTests`), so a text cannot drift from the code without the gate going red.
+// ============================================================================
+
+open Fuaran.Compute.Describe
+
+/// A worked example as a text names it: the law vector it is drawn from, by id, and what it shows. The
+/// call and the answer are the vector's own (`PipelineExamples`).
+type internal ExampleText =
+    { Vector: string
+      Title: string
+      Explanation: string }
+
+/// One card's hand-written part, its examples named by vector.
+type internal CardText =
+    { Authored: Authored
+      Examples: ExampleText list }
+
+module internal PipelineTexts =
+
+    // ---- the builder ---------------------------------------------------------------------------
+
+    let private card (operation: string) (summary: string) (answers: string) (args: (string * string) list) =
+        { Authored =
+            { Author.card operation summary answers with
+                Arguments = args |> List.map (fun (n, m) -> Author.declared n m) }
+          Examples = [] }
+
+    let private update (f: Authored -> Authored) (c: CardText) = { c with Authored = f c.Authored }
+
+    let private assumes (xs: string list) =
+        update (fun a ->
+            { a with
+                Meaning = { a.Meaning with Assumes = xs } })
+
+    let private notFor (xs: string list) =
+        update (fun a ->
+            { a with
+                Applicability =
+                    { a.Applicability with
+                        DoesNotApply = xs } })
+
+    let private instead (xs: (string * string) list) =
+        update (fun a ->
+            { a with
+                Applicability =
+                    { a.Applicability with
+                        Alternatives = xs |> List.map (fun (m, w) -> Author.instead m w) } })
+
+    let private refuses (xs: (string * string * string) list) =
+        update (fun a ->
+            { a with
+                Refusals = xs |> List.map (fun (n, s, r) -> Author.refusal n s r) })
+
+    let private gives (meaning: string) (columns: (string * string) list) =
+        update (fun a ->
+            { a with
+                Outputs =
+                    { Author.result meaning columns with
+                        Warnings = a.Outputs.Warnings } })
+
+    let private warns (xs: string list) =
+        update (fun a ->
+            { a with
+                Outputs = { a.Outputs with Warnings = xs } })
+
+    let private reads (rules: string list) (say: string list) (never: string list) =
+        update (fun a ->
+            { a with
+                Interpretation = Author.reading rules say never })
+
+    let private shows (blocks: string list) =
+        update (fun a ->
+            { a with
+                Presentation = Author.shown blocks })
+
+    let private seeded (seed: string) =
+        update (fun a -> { a with Seed = Some seed })
+
+    let private example (vector: string) (title: string) (explanation: string) (c: CardText) =
+        { c with
+            Examples =
+                c.Examples
+                @ [ { Vector = vector
+                      Title = title
+                      Explanation = explanation } ] }
+
+    // ---- shared phrases ------------------------------------------------------------------------
+
+    let private typeError what =
+        "TypeError", what, "Change the step so each column it reads has a type the step admits."
+
+    let private overflow what =
+        "OverflowError", what, "Cast the column to a wider type (float, or int64) before the step."
+
+    let private unbound =
+        "UnboundParam",
+        "A slot names a parameter the evaluation binds no value to.",
+        "Bind the parameter, or write a literal."
+
+    let private unitMismatch =
+        "UnitMismatch",
+        "Two stated units that are not one unit meet where the step needs one.",
+        "Convert one column to the other's unit first."
+
+    let private aggError what =
+        "AggError",
+        what,
+        "Aggregate a column of a type the aggregate reads, and give a weighted aggregate its weight column."
+
+    let private table = [ "table" ]
+
+    // ---- the steps ---------------------------------------------------------------------------
+
+    let private transforms: CardText list =
+        [ card
+              "Transform.filter"
+              "Keeps the rows where a predicate is true."
+              "Which rows of the table satisfy a condition?"
+              [ "pred", "The condition, an expression over the row's columns." ]
+          |> refuses
+              [ typeError "The predicate applies an operator to a type it does not take."
+                unbound
+                unitMismatch ]
+          |> gives "The rows whose predicate is true, in their input order, with every column." []
+          |> reads
+              [ "A row is kept only where the predicate is true: false, null, or a value that is not a boolean drops it." ]
+              [ "The table keeps only the rows that meet the condition." ]
+              [ "That a dropped row was false: a null predicate drops a row too." ]
+          |> shows table
+          |> example "transform-0-filter" "Keep positive values" "The row whose value is not above zero is dropped."
+
+          card
+              "Transform.project"
+              "Keeps and renames columns, in the order listed."
+              "Which columns go forward, and under what names?"
+              [ "columns", "Each pair names an input column and the name it is written under, in output order." ]
+          |> refuses [ typeError "An output name is listed twice." ]
+          |> gives "Every row, with only the listed columns, renamed and in the listed order." []
+          |> reads [ "A column not listed is dropped; a column may be listed under two names." ] [] []
+          |> shows table
+          |> example "project-rename" "Rename a column" "The listed column is written under its new name."
+
+          card
+              "Transform.derive"
+              "Adds a column computed from each row, or replaces the column of that name."
+              "What is this expression's value on every row?"
+              [ "expr", "The expression computed for each row."
+                "name", "The column the value is written to; a column of that name is replaced." ]
+          |> refuses
+              [ typeError "The expression reads a column of a type its operator or function does not take."
+                overflow "An int32 operation leaves the int32 range."
+                "ArityError",
+                "A function is applied to the wrong number of arguments.",
+                "Pass the arguments the function takes."
+                unbound
+                unitMismatch
+                "FunctionError",
+                "A call names a function no define step gives, or its definition is malformed.",
+                "Define the function in the pipeline, or correct its definition."
+                "InvalidKnots",
+                "An interpolation's knots are fewer than two, do not strictly increase, or are not finite.",
+                "Give at least two finite knots in increasing order." ]
+          |> gives "Every row, with the derived column." []
+          |> reads
+              [ "The column's type is the expression's type; nulls propagate through arithmetic and functions." ]
+              [ "The {name} column is computed row by row from the expression." ]
+              []
+          |> shows table
+          |> example "apply-length" "Derive a string's length" "The new column holds each string's length."
+
+          card
+              "Transform.groupBy"
+              "One row per group of key values, with an aggregate of each group."
+              "What is each aggregate of each group?"
+              [ "aggs", "The aggregates, each naming its function, the column it reads and its output column."
+                "keys", "The key columns; no key makes the whole table one group." ]
+          |> refuses
+              [ aggError
+                    "An aggregate reads a column of a type it does not take, or a weighted aggregate has no weight."
+                overflow "An int32 sum leaves the int32 range, or a float sum leaves the float range."
+                typeError "An output column is named twice." ]
+          |> gives "One row per group: the key columns, then each aggregate's column." []
+          |> reads
+              [ "Groups are answered in the order their keys first appear in the input."
+                "A null key value forms a group of its own." ]
+              [ "Each row of the result summarises one group." ]
+              [ "That the groups are sorted: they keep first-appearance order." ]
+          |> shows table
+          |> example "groupby-sum-float" "Sum per group" "Each group's values are summed into one row."
+
+          card
+              "Transform.join"
+              "Joins another table to this one on pairs of key columns."
+              "Which rows of the two tables match on these keys?"
+              [ "how", "The join kind: inner, left, right, outer, semi or anti."
+                "on", "The key pairs: a column of this table and the column of the source it equals."
+                "source", "The other table." ]
+          |> refuses
+              [ "UnresolvedSource", "The source names a table the evaluation does not hold.", "Supply the named table."
+                "UnitMismatch",
+                "A key pair's columns state two different units.",
+                "Convert one key to the other's unit first." ]
+          |> gives
+              "The joined rows: each row of this table with each matching row of the source, in this table's order and then the source's."
+              []
+          |> reads
+              [ "A source column whose name this table already holds is written with the suffix _right, then _right_2 and so on."
+                "Keys compare by type and value: a key pair of two different types matches no row, and is not refused." ]
+              []
+              []
+          |> shows table
+          |> example
+              "join-left"
+              "Left join"
+              "Every left row is kept; an unmatched one has nulls for the source's columns."
+
+          card
+              "Transform.window"
+              "Adds a column computed over each row's partition, in an order, without collapsing rows."
+              "What is this window function's value for each row?"
+              [ "as", "The column the value is written to; it must not name an input column."
+                "fn", "The window function."
+                "n", "The bucket count of ntile, which requires it; no other function reads it."
+                "of", "The column the function reads."
+                "orderBy", "The order within a partition: columns, each ascending or descending."
+                "partitionBy", "The partition columns; none makes the whole table one partition." ]
+          |> refuses [ typeError "The output column already exists, or ntile is given fewer than one bucket." ]
+          |> gives "Every row in its input order, with the window column." []
+          |> reads
+              [ "A null partition key forms a partition of its own."
+                "The window function's own card says what it computes." ]
+              []
+              []
+          |> shows table
+          |> example "window-lag" "The previous value" "Each row reads the value of the row before it in its partition."
+
+          card
+              "Transform.pivot"
+              "Turns long rows into wide ones: one column per value of a column, holding an aggregate."
+              "What is the aggregate of each index and each value of the pivot column?"
+              [ "agg",
+                "The aggregate written into each cell; the weighted aggregates are refused, as a pivot carries no weight."
+                "index", "The columns each output row is keyed by."
+                "on", "The column whose values become the output columns."
+                "values", "The column the aggregate reads." ]
+          |> refuses [ aggError "The aggregate is a weighted one, or reads a column of a type it does not take." ]
+          |> gives "One row per index value, then one column per value of the pivot column, in ascending order." []
+          |> reads
+              [ "A row whose pivot value is null contributes to no column."
+                "Index rows keep the order their values first appear in." ]
+              []
+              []
+          |> shows table
+          |> example "pivot" "Pivot a sum" "Each pivot value becomes a column holding its sum."
+
+          card
+              "Transform.unpivot"
+              "Turns wide columns into long rows: one row per value column, with its name and value."
+              "What are these columns' values, as rows?"
+              [ "idVars", "The columns kept on every row."
+                "valueVars", "The columns melted into variable and value." ]
+          |> refuses [ typeError "The value columns have no common type." ]
+          |> gives
+              "The id columns, then variable (the melted column's name) and value."
+              [ "variable", "The name of the melted column."; "value", "Its value." ]
+          |> shows table
+          |> example "unpivot" "Unpivot two columns" "Each input row becomes one row per melted column."
+
+          card
+              "Transform.sort"
+              "Orders the rows by one or more columns."
+              "In what order do the rows come by these keys?"
+              [ "by", "The keys, each a column and a direction." ]
+          |> refuses [ unbound ]
+          |> gives "Every row, reordered." []
+          |> reads
+              [ "The order is stable: rows with equal keys keep their input order."
+                "Nulls come last in both directions; NaN orders above every number." ]
+              []
+              []
+          |> shows table
+          |> example "sort-asc-nulls-last" "Ascending sort" "Rows come in ascending order with the null last."
+
+          card "Transform.distinct" "Drops repeated rows." "Which distinct rows does the table hold?" []
+          |> gives "Each distinct row once, at the place it first appears." []
+          |> shows table
+          |> example "distinct" "Distinct rows" "A repeated row is kept once."
+
+          card
+              "Transform.limit"
+              "Keeps n rows after skipping offset rows."
+              "What are the first n rows after the offset?"
+              [ "n", "How many rows to keep, from zero."
+                "offset", "How many rows to skip first, from zero." ]
+          |> refuses [ unbound ]
+          |> gives "At most n rows, in their input order." []
+          |> reads [] [ "The table keeps at most {n} rows after skipping {offset}." ] []
+          |> shows table
+          |> example "transform-4-limit" "Keep the first rows" "The first rows are kept."
+
+          card
+              "Transform.union"
+              "Appends another table's rows."
+              "What are both tables' rows together?"
+              [ "source", "The table whose rows are appended; its columns pair with this table's by name." ]
+          |> refuses
+              [ "JoinError",
+                "The two tables' columns do not match by name.",
+                "Project both tables to the same column names."
+                typeError "A pair of columns has no common type."
+                "UnresolvedSource", "The source names a table the evaluation does not hold.", "Supply the named table."
+                unitMismatch ]
+          |> gives "This table's rows, then the source's; each column typed as both its sides admit." []
+          |> reads [ "Repeated rows are kept; compose distinct to drop them." ] [] []
+          |> shows table
+          |> example "union" "Append rows" "The source's rows follow this table's."
+
+          card
+              "Transform.intersect"
+              "Keeps the rows that also appear in another table."
+              "Which of these rows does the other table also hold?"
+              [ "source", "The table compared against." ]
+          |> refuses
+              [ "JoinError",
+                "The two tables' columns do not match by name.",
+                "Project both tables to the same column names."
+                "UnresolvedSource", "The source names a table the evaluation does not hold.", "Supply the named table."
+                unitMismatch ]
+          |> gives "Every row of this table that the source holds, as often as this table holds it, in input order." []
+          |> shows table
+          |> example "transform-32-decimal-intersect" "Rows in both" "Only the rows the source also holds are kept."
+
+          card
+              "Transform.except"
+              "Drops the rows that appear in another table."
+              "Which of these rows does the other table not hold?"
+              [ "source", "The table whose rows are removed." ]
+          |> refuses
+              [ "JoinError",
+                "The two tables' columns do not match by name.",
+                "Project both tables to the same column names."
+                "UnresolvedSource", "The source names a table the evaluation does not hold.", "Supply the named table."
+                unitMismatch ]
+          |> gives "Every row of this table that the source does not hold at all, in input order." []
+          |> shows table
+          |> example "transform-33-decimal-except" "Rows not in the other" "Every row the source holds is dropped."
+
+          card
+              "Transform.define"
+              "Names a function the rest of the pipeline may call; it changes no table."
+              "What reusable expression does this pipeline define?"
+              [ "body", "The function's expression over its parameters; it reads no column."
+                "name", "The function's name, which an invoke expression calls."
+                "params", "The parameters, each with an optional default." ]
+          |> refuses
+              [ "FunctionError",
+                "The function is defined twice, names a parameter twice, or its body reads a column.",
+                "Correct the definition."
+                "RecursiveFunction", "Functions call one another in a cycle.", "Break the cycle."
+                "ExpansionTooLarge",
+                "Expanding the calls would exceed the expansion bound.",
+                "Simplify the function or its calls."
+                "ArityError", "A call passes the wrong number of arguments.", "Pass the arguments the function takes." ]
+          |> gives "The input table, unchanged." []
+          |> reads [ "Every call is expanded inline before the pipeline runs." ] [] []
+          |> shows table
+          |> example
+              "transform-105-function-nested-defaults"
+              "A function with defaults"
+              "A defined function is called with and without its defaults."
+
+          card
+              "Transform.fit"
+              "Fits a regression of a response on predictors, per group: a linear model or a generalised linear model."
+              "How does the response depend on the predictors, and how well does the model fit?"
+              [ "control", "The iteration bound and tolerance of an iterative fit."
+                "family", "The response's distribution family."
+                "groupBy", "The group columns; one model is fitted per group."
+                "intercept", "Whether the model has an intercept."
+                "link", "The link between the linear predictor and the mean; the pair must be admitted."
+                "offset", "An expression added to the linear predictor with a fixed coefficient of one."
+                "output", "The table answered: coefficients, summary, fitted or residuals."
+                "power",
+                "The tweedie family's power, which that family requires; it lies at or below zero, or at or above one."
+                "predictors", "The predictor terms, each a name and an expression."
+                "response", "The response column."
+                "ridge", "A ridge penalty, under the gaussian family and identity link only; omitted, no penalty."
+                "stdErrors", "The standard errors: classical by default, or a sandwich variant hc0 to hc3."
+                "theta", "The negative binomial family's fixed theta, strictly positive; omitted, theta is estimated."
+                "weights", "A column of non-negative case weights." ]
+          |> refuses
+              [ "UnsupportedFit", "The family and link are not an admitted pair.", "Choose a link the family admits."
+                "FitError",
+                "The spec cannot be fitted as written, a row is refused, or an iterative fit did not converge.",
+                "Correct the spec or the data, or raise the iteration bound."
+                overflow "A fitted mean leaves its range (a separation)."
+                typeError "A predictor has a type the fit does not code." ]
+          |> gives
+              "The output table: per group, the coefficients, a one-row summary, or the input rows with a fitted or residual column."
+              [ "term", "In coefficients: the term's name."
+                "estimate", "In coefficients: the coefficient."
+                "std_error", "In coefficients: its standard error."
+                "t", "In coefficients: the estimate over its standard error."
+                "fitted", "In fitted: the fitted mean of the row."
+                "residual", "In residuals: the response minus the fitted mean." ]
+          |> reads
+              [ "Standard errors are classical unless stdErrors names a sandwich variant."
+                "One model per group; groups do not share coefficients." ]
+              []
+              [ "That standard errors are heteroskedasticity-consistent by default: the default is classical."
+                "That a coefficient is causal." ]
+          |> shows table
+          |> example "transform-118-fit-grouped-summary" "A grouped fit's summary" "One summary row per group."
+
+          card
+              "Transform.predict"
+              "Scores rows against a fitted model: the model refitted from its training rows, or read from a coefficients table."
+              "What does the model predict for each row, and how uncertain is it?"
+              [ "fit", "The fit's members, as the fit step writes them."
+                "interval",
+                "An optional interval: confidence or prediction, at a level; stated under the gaussian family only."
+                "model", "Where the model comes from: refitted from a training source, or a coefficients table."
+                "scale", "The scale of the prediction: link or response." ]
+          |> refuses
+              [ "FitError",
+                "The model cannot be refitted, or an interval is asked of a family but gaussian.",
+                "Correct the model's spec or its training rows, or drop the interval."
+                "UnresolvedSource",
+                "The model's source names a table the evaluation does not hold.",
+                "Supply the named table." ]
+          |> gives
+              "Every row, with the prediction and its standard errors, and the interval's bounds when one is asked."
+              [ "predicted", "The prediction on the chosen scale."
+                "se_fit", "The standard error of the fitted mean."
+                "se_pred", "The standard error of a new observation."
+                "lower", "The interval's lower bound, when an interval is asked."
+                "upper", "The interval's upper bound, when an interval is asked." ]
+          |> reads [ "A refitted model is the fit step's own, bit for bit." ] [] []
+          |> shows table
+          |> example
+              "transform-144-predict-coefficients"
+              "Predict from coefficients"
+              "Rows are scored from a coefficients table."
+
+          card
+              "Transform.kmeans"
+              "Clusters rows by k-means, per group, seeded and replayable."
+              "Which rows group together on these features?"
+              [ "features", "The numeric features, each a name and an expression."
+                "groupBy", "The group columns; each group is clustered alone."
+                "k", "The number of clusters, at least two."
+                "maxIterations", "The bound on assignment passes, at least one."
+                "output", "The table answered: assignments, centres or summary."
+                "restarts", "How many seedings are run; the lowest within-cluster sum of squares is answered."
+                "seed",
+                "The seed, a signed sixty-four-bit integer; the same seed, pipeline and data answer the same clusters. The pipeline writes it as decimal digits; a tool call's JSON number is exact only to two to the fifty-third."
+                "silhouette", "Whether the summary states the mean silhouette."
+                "standardise", "Whether each feature is centred and scaled within its group first." ]
+          |> seeded "seed"
+          |> refuses
+              [ "KMeansError",
+                "k is below two, a bound is below one, a feature is null or named twice, or a group has fewer rows than k.",
+                "Correct the spec, or filter the rows."
+                typeError "A feature has a type the clustering does not read." ]
+          |> gives
+              "The output table: the rows with their cluster, each cluster's centre, or one summary row per group."
+              [ "cluster", "The cluster, numbered from one in the order clusters were seeded."
+                "withinSS", "The within-cluster sum of squares." ]
+          |> reads
+              [ "A cluster number is a label: it states no order of size or position." ]
+              [ "The clusters replay exactly from the same seed and data." ]
+              [ "That a cluster number means the same thing under another seed." ]
+          |> shows table
+          |> example
+              "transform-181-kmeans-plane-assignments"
+              "Cluster assignments"
+              "Each row is labelled with its cluster."
+
+          card
+              "Transform.bootstrap"
+              "Resamples rows with replacement, per group and replicate, seeded and replayable, and aggregates each replicate."
+              "How variable are these aggregates under resampling?"
+              [ "aggregates", "The aggregates evaluated on every replicate."
+                "cluster", "A column whose values are resampled as whole clusters, in place of rows."
+                "groupBy", "The group columns; each group is resampled alone."
+                "level",
+                "The interval level of the summary; strictly between zero and one (both refused). Omitted, no interval."
+                "output", "The table answered: every replicate, or a summary."
+                "replicates", "The number of replicates, at least one."
+                "seed",
+                "The seed, a signed sixty-four-bit integer; the same seed, pipeline and data answer the same replicates. The pipeline writes it as decimal digits; a tool call's JSON number is exact only to two to the fifty-third." ]
+          |> seeded "seed"
+          |> refuses
+              [ "BootstrapError",
+                "No replicate, no aggregate, a level outside the open interval, or a null cluster value.",
+                "Correct the spec, or filter the rows."
+                typeError "An aggregate reads a column that is not int, float or decimal." ]
+          |> gives
+              "The replicates (one row per group and replicate) or the summary (one row per group and aggregate)."
+              [ "replicate", "In replicates: the replicate, numbered from one."
+                "aggregate", "In summary: the aggregate's name."
+                "estimate", "In summary: the aggregate over the group's own rows."
+                "std_error", "In summary: the population standard deviation of the replicates."
+                "lower", "In summary, with a level: the replicates' quantile at half of one minus the level."
+                "upper", "In summary, with a level: the matching upper quantile." ]
+          |> reads
+              [ "The standard error is the population standard deviation of the replicate values."
+                "Interval bounds are quantiles of the replicates (Hyndman and Fan type seven)." ]
+              [ "The resamples replay exactly from the same seed and data." ]
+              [ "That the interval is a confidence interval with exact coverage." ]
+          |> shows table
+          |> example
+              "transform-189-bootstrap-grouped-summary"
+              "A grouped summary"
+              "Each group's aggregate with its bootstrap standard error." ]
+
+    // ---- the aggregates ----------------------------------------------------------------------
+
+    let private aggArgs =
+        [ "name", "The output column the aggregate is written to."
+          "of", "The column aggregated." ]
+
+    let private weightedArgs =
+        aggArgs
+        @ [ "weight", "The column of non-negative weights read beside the values." ]
+
+    let private aggregate (fn: string) (summary: string) (answers: string) (weighted: bool) =
+        card (sprintf "AggFn.%s" fn) summary answers (if weighted then weightedArgs else aggArgs)
+        |> gives "One value per group of the step that carries the aggregate (groupBy, pivot or bootstrap)." []
+        |> shows table
+
+    let private numericOnly = aggError "The column is not int, int64, float or decimal."
+
+    let private skipsNulls =
+        "Nulls are skipped; a group whose values are all null answers null."
+
+    let private weightedReads =
+        [ "The answer is a float whatever the column's type."
+          "A row whose value is null is skipped with its weight; a group whose weights are all zero answers null."
+          "A pivot refuses it: a pivot carries no weight." ]
+
+    let private weightedRefusals =
+        refuses
+            [ aggError "The column is not numeric, a weight is negative, or the aggregate names no weight column."
+              overflow "The weighted total leaves the float range." ]
+
+    let private aggregates: CardText list =
+        [ aggregate "sum" "The total of a group's values." "What do the values add up to in each group?" false
+          |> refuses
+              [ numericOnly
+                overflow "An int32 total leaves the int32 range, or a float total leaves the float range." ]
+          |> reads
+              [ skipsNulls
+                "An int column sums to an int, a decimal column exactly to a decimal, a float column to a float; NaN propagates." ]
+              [ "{name} is the total of {of} in each group." ]
+              []
+          |> example "groupby-sum-float" "Sum a float column" "Each group's values are added."
+
+          aggregate "mean" "The arithmetic mean of a group's values." "What is the average value in each group?" false
+          |> refuses [ numericOnly ]
+          |> reads
+              [ skipsNulls; "The answer is a float; NaN propagates." ]
+              [ "{name} is the mean of {of} in each group." ]
+              []
+          |> example "groupby-mean-float" "Mean per group" "Each group's values are averaged."
+
+          aggregate "min" "The smallest of a group's values." "What is the smallest value in each group?" false
+          |> reads
+              [ skipsNulls
+                "The answer keeps the column's type; strings compare by the pinned order."
+                "NaN orders above every number, so it is the minimum only when every present value is NaN." ]
+              []
+              []
+          |> example "groupby-min-max" "Minimum and maximum" "Each group's smallest and largest value."
+
+          aggregate "max" "The largest of a group's values." "What is the largest value in each group?" false
+          |> reads
+              [ skipsNulls
+                "The answer keeps the column's type; strings compare by the pinned order."
+                "NaN orders above every number, so a group holding NaN answers NaN." ]
+              []
+              []
+          |> example "groupby-min-max" "Minimum and maximum" "Each group's smallest and largest value."
+
+          aggregate
+              "count"
+              "The number of a group's values that are not null."
+              "How many values does each group hold?"
+              false
+          |> reads
+              [ "Nulls are not counted; NaN is." ]
+              [ "{name} counts the values of {of} that are present." ]
+              [ "That it counts rows: a null is not counted." ]
+          |> example "groupby-count-nonnull" "Count present values" "Nulls are not counted."
+
+          aggregate "median" "The middle of a group's values." "What is the median value in each group?" false
+          |> refuses [ numericOnly ]
+          |> reads
+              [ skipsNulls
+                "The answer is a float; with an even count it is the mean of the two middle values." ]
+              []
+              []
+          |> example "groupby-median-stddev" "Median and standard deviation" "The median and the spread of each group."
+
+          aggregate
+              "stddev"
+              "The population standard deviation of a group's values."
+              "How spread out are the values in each group?"
+              false
+          |> refuses [ numericOnly ]
+          |> reads
+              [ skipsNulls
+                "It divides by the count, not the count less one: the population form."
+                "The answer is a float; NaN or an infinity answers NaN." ]
+              [ "{name} is the population standard deviation of {of}." ]
+              [ "That it is the sample standard deviation: it divides by the count." ]
+          |> example "groupby-median-stddev" "Median and standard deviation" "The median and the spread of each group."
+
+          aggregate "first" "The value of a group's first row." "What value does each group's first row hold?" false
+          |> reads
+              [ "The first row in input order, its value null or not; the column's type is kept." ]
+              []
+              [ "That nulls are skipped: a null first value answers null." ]
+          |> example "groupby-first-last" "First and last" "Each group's first and last values."
+
+          aggregate "last" "The value of a group's last row." "What value does each group's last row hold?" false
+          |> reads
+              [ "The last row in input order, its value null or not; the column's type is kept." ]
+              []
+              [ "That nulls are skipped: a null last value answers null." ]
+          |> example "groupby-first-last" "First and last" "Each group's first and last values."
+
+          aggregate
+              "countDistinct"
+              "The number of distinct values a group holds, nulls not counted."
+              "How many different values does each group hold?"
+              false
+          |> reads [ "Nulls are not counted; zero and negative zero are one value; NaN counts as a value." ] [] []
+          |> example "transform-23-decimal-group-agg" "Distinct values" "Each group's distinct values are counted."
+
+          aggregate
+              "weightedSum"
+              "The weighted total: each value times its weight, summed."
+              "What is the weighted total in each group?"
+              true
+          |> weightedRefusals
+          |> reads weightedReads [] []
+          |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
+
+          aggregate
+              "weightedMean"
+              "The weighted mean: the weighted total over the total weight."
+              "What is the weighted average in each group?"
+              true
+          |> weightedRefusals
+          |> reads weightedReads [ "{name} is the mean of {of} weighted by the weight column." ] []
+          |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
+
+          aggregate
+              "weightedVariance"
+              "The weighted variance about the weighted mean, over the total weight."
+              "How spread out are the values in each group, weighted?"
+              true
+          |> weightedRefusals
+          |> reads
+              (weightedReads
+               @ [ "It divides by the total weight: the population form, with no degrees-of-freedom correction." ])
+              []
+              [ "That it is an unbiased sample variance." ]
+          |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
+
+          aggregate
+              "effectiveN"
+              "Kish's effective sample size: the squared total weight over the total of squared weights."
+              "How many equally weighted observations are these weights worth?"
+              true
+          |> weightedRefusals
+          |> reads
+              (weightedReads @ [ "Only the weights of rows whose value is present are read." ])
+              []
+              [ "That it counts rows." ]
+          |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights." ]
+
+    // ---- the window functions ----------------------------------------------------------------
+
+    let private windowFn (fn: string) (summary: string) (answers: string) (args: (string * string) list) =
+        card (sprintf "WindowFn.%s" fn) summary answers args
+        |> gives "A window step's column: one value per row, over the row's partition in the step's order." []
+        |> shows table
+
+    let private windowFns: CardText list =
+        [ windowFn
+              "rowNumber"
+              "The row's position in its partition, from one."
+              "What position does each row hold in its partition?"
+              []
+          |> reads [ "Ties are numbered in input order; the column is an int." ] [] []
+          |> example "window-rownumber" "Row numbers" "Each partition's rows are numbered from one."
+
+          windowFn
+              "rank"
+              "The dense rank: ties share a rank and the next value takes the next one."
+              "What dense rank does each row hold?"
+              []
+          |> reads
+              [ "Deprecated in name only: it is denseRank, not SQL's gapped rank." ]
+              []
+              [ "That it gaps after ties as SQL's rank does." ]
+          |> instead
+              [ "compute.window-fn.dense-rank", "always: it is the same computation under its explicit name"
+                "compute.window-fn.competition-rank", "when ties should leave a gap" ]
+          |> example "window-rank" "Dense rank" "Tied rows share a rank and no rank is skipped."
+
+          windowFn "lag" "The previous row's value in the partition." "What value did the row before hold?" []
+          |> reads [ "The first row of a partition answers null." ] [] []
+          |> example "window-lag" "Previous value" "Each row reads the value before it."
+
+          windowFn "lead" "The next row's value in the partition." "What value does the row after hold?" []
+          |> reads [ "The last row of a partition answers null." ] [] []
+          |> example "window-lead" "Next value" "Each row reads the value after it."
+
+          windowFn
+              "cumulSum"
+              "The running total of the partition's values up to the row."
+              "What is the running total?"
+              []
+          |> reads [ "Nulls add nothing, so a row before any present value answers zero; NaN propagates." ] [] []
+          |> example "window-cumsum" "Running total" "Each row holds the total so far."
+
+          windowFn
+              "rollingMean"
+              "The mean over the row and the two before it."
+              "What is the three-row moving average?"
+              []
+          |> reads
+              [ "Only present values are averaged; a window of nulls answers null; the answer is a float." ]
+              []
+              [ "That the window is wider than three rows." ]
+          |> example "window-rollingmean" "Moving average" "Each row averages itself and the two before."
+
+          windowFn
+              "denseRank"
+              "The dense rank: ties share a rank and the next value takes the next one."
+              "What dense rank does each row hold?"
+              []
+          |> instead [ "compute.window-fn.competition-rank", "when ties should leave a gap" ]
+          |> example "transform-226-int64-window-order" "Dense rank" "Ties share a rank."
+
+          windowFn
+              "competitionRank"
+              "The competition rank (SQL's rank): ties share the lowest rank and the next value skips past them."
+              "What rank does each row hold, ties leaving a gap?"
+              []
+          |> instead [ "compute.window-fn.dense-rank", "when ties should leave no gap" ]
+
+          windowFn
+              "ntile"
+              "The bucket of the row when its partition is split into n buckets as evenly as possible."
+              "Which of n equal buckets does each row fall in?"
+              [ "n", "The number of buckets, at least one." ]
+          |> refuses [ typeError "Fewer than one bucket is asked." ]
+          |> reads
+              [ "The first buckets take one extra row when the rows do not divide evenly; a partition with fewer rows than buckets fills the first ones." ]
+              []
+              []
+
+          windowFn
+              "cumulMax"
+              "The running maximum of the partition's values up to the row."
+              "What is the largest value so far?"
+              []
+          |> reads
+              [ "Nulls carry the prior value forward; a leading run of nulls answers null; NaN orders above every number." ]
+              []
+              []
+          |> example "transform-225-int64-window" "Running maximum" "Each row holds the largest value so far."
+
+          windowFn
+              "cumulMin"
+              "The running minimum of the partition's values up to the row."
+              "What is the smallest value so far?"
+              []
+          |> reads [ "Nulls carry the prior value forward; a leading run of nulls answers null." ] [] []
+
+          windowFn "rollingSum" "The total over the row and the two before it." "What is the three-row moving total?" []
+          |> reads [ "Only present values are added; a window of nulls answers null; the answer is a float." ] [] []
+          |> example "transform-225-int64-window" "Moving total" "Each row adds itself and the two before." ]
+
+    // ---- the scalar functions ----------------------------------------------------------------
+
+    let private scalar (fn: string) (summary: string) (answers: string) (args: string) =
+        card (sprintf "ScalarFn.%s" fn) summary answers [ "args", args ]
+        |> refuses
+            [ typeError "An argument has a type the function does not take."
+              "ArityError",
+              "The function is applied to the wrong number of arguments.",
+              "Pass the arguments the function takes." ]
+        |> gives "An expression's value, one per row, in the derive or filter that applies it." []
+        |> shows table
+
+    let private nullIn = "A null argument answers null."
+
+    let private scalars: CardText list =
+        [ scalar "abs" "The absolute value." "How far is the number from zero?" "One number."
+          |> reads [ nullIn; "The type is kept." ] [] []
+          |> warns [ "The smallest int32 has no int32 absolute value; cast to int64 or float first." ]
+          |> example "apply-abs" "Absolute value" "Negative values lose their sign."
+
+          scalar
+              "round"
+              "Rounds to the nearest whole number, halves away from zero."
+              "What is the number rounded?"
+              "One number."
+          |> reads [ nullIn; "Halves round away from zero; the type is kept." ] [] [ "That halves round to even." ]
+          |> example "apply-round" "Round" "Each value is rounded to a whole number."
+
+          scalar
+              "floor"
+              "The largest whole number not above the value."
+              "What is the number rounded down?"
+              "One number."
+          |> reads [ nullIn; "The type is kept." ] [] []
+          |> example "apply-floor-ceil" "Floor and ceiling" "Values rounded down and up."
+
+          scalar "ceil" "The smallest whole number not below the value." "What is the number rounded up?" "One number."
+          |> reads [ nullIn; "The type is kept." ] [] []
+          |> example "apply-floor-ceil" "Floor and ceiling" "Values rounded down and up."
+
+          scalar "length" "The length of a string." "How long is the string?" "One string."
+          |> reads [ nullIn ] [] []
+          |> example "apply-length" "String length" "Each string's length."
+
+          scalar "lower" "The string in lower case." "What is the string in lower case?" "One string."
+          |> reads [ nullIn ] [] []
+          |> example "apply-lower-upper" "Lower and upper case" "Strings in either case."
+
+          scalar "upper" "The string in upper case." "What is the string in upper case?" "One string."
+          |> reads [ nullIn ] [] []
+          |> example "apply-lower-upper" "Lower and upper case" "Strings in either case."
+
+          scalar
+              "substr"
+              "A substring: from a start counted from zero, of a length."
+              "What part of the string lies here?"
+              "A string, a start counted from zero, and a length."
+          |> reads
+              [ nullIn
+                "A start below zero reads as zero; a range past the end is cut at the end." ]
+              []
+              [ "That the start counts from one." ]
+          |> example "apply-substr" "Substring" "A part of each string."
+
+          scalar
+              "datePart"
+              "A part of a date: its year, month or day."
+              "What year, month or day does the date fall in?"
+              "The part's name (year, month or day), then a date."
+          |> reads [ nullIn; "Any other part is refused." ] [] []
+          |> example "apply-datepart" "Date part" "Each date's year."
+
+          scalar
+              "concat"
+              "The arguments' text, joined."
+              "What is the text of these values together?"
+              "One or more values; a non-string is written as its text."
+          |> refuses [ "ArityError", "The function is applied to no argument.", "Pass at least one argument." ]
+          |> reads [ nullIn ] [] []
+          |> example "transform-216-int64-scalar" "Concatenate" "Values joined as text."
+
+          scalar
+              "trim"
+              "The string without leading and trailing white space."
+              "What is the string, trimmed?"
+              "One string."
+          |> reads [ nullIn ] [] []
+
+          scalar
+              "replace"
+              "The string with every occurrence of a text replaced."
+              "What is the string with this text replaced?"
+              "The string, the text to find, and its replacement."
+          |> reads [ nullIn; "An empty text to find leaves the string unchanged." ] [] []
+
+          scalar
+              "dateDiffDays"
+              "The days from the first date to the second."
+              "How many days lie between the two dates?"
+              "Two dates: the start, then the end."
+          |> reads [ nullIn; "The answer is the second date less the first, in days." ] [] []
+
+          scalar "sqrt" "The non-negative square root." "What is the square root?" "One number, not a decimal."
+          |> reads [ nullIn; "A negative argument answers null; the answer is a float." ] [] []
+          |> example
+              "transform-233-int64-sqrt-refused"
+              "A refused square root"
+              "The square root of an int64 is refused."
+
+          scalar
+              "least"
+              "The smallest of the arguments."
+              "Which argument is smallest?"
+              "One or more values of comparable types."
+          |> reads [ nullIn; "The winning value keeps its type." ] [] []
+          |> example "transform-216-int64-scalar" "Least" "The smallest argument."
+
+          scalar
+              "greatest"
+              "The largest of the arguments."
+              "Which argument is largest?"
+              "One or more values of comparable types."
+          |> refuses
+              [ typeError "The arguments have no common type."
+                "ArityError", "The function is applied to no argument.", "Pass at least one argument."
+                unitMismatch ]
+          |> reads [ nullIn; "The winning value keeps its type." ] [] []
+          |> example "transform-64-unit-greatest-refused" "A refused greatest" "Two different units are refused."
+
+          scalar
+              "indexOf"
+              "Where a text first occurs in a string, counted from zero."
+              "Where does the text first occur?"
+              "The string, then the text to find."
+          |> reads
+              [ nullIn; "Absent answers minus one; an empty text answers zero." ]
+              []
+              [ "That the position counts from one." ]
+
+          scalar "pow" "A number raised to a power." "What is the base to this power?" "The base, then the exponent."
+          |> refuses
+              [ typeError "An argument is not numeric, or is a decimal."
+                "ArityError", "The function is not applied to two arguments.", "Pass the base and the exponent."
+                overflow "An int base to a non-negative int exponent leaves the int32 range." ]
+          |> reads
+              [ nullIn
+                "An int base under a non-negative int exponent answers an int; under a negative one a float."
+                "Outside the reals (a negative base to a fractional power, zero to a negative one) answers null." ]
+              []
+              []
+          |> example "transform-75-power-float-exponent" "A fractional power" "A float exponent."
+
+          scalar "exp" "e raised to the value." "What is e to this power?" "One number, not a decimal."
+          |> reads
+              [ nullIn
+                "Overflow answers infinity and underflow zero; the answer is a float." ]
+              []
+              []
+          |> example "transform-76-power-exp" "Exponential" "e to each value."
+
+          scalar "ln" "The natural logarithm." "What is the natural logarithm?" "One number, not a decimal."
+          |> reads [ nullIn; "Zero and below answer null; the answer is a float." ] [] []
+          |> example "transform-77-power-ln-log10" "Logarithms" "Natural and base-ten logarithms."
+
+          scalar "log10" "The base-ten logarithm." "What is the base-ten logarithm?" "One number, not a decimal."
+          |> reads [ nullIn; "Zero and below answer null; the answer is a float." ] [] []
+          |> example "transform-77-power-ln-log10" "Logarithms" "Natural and base-ten logarithms."
+
+          scalar
+              "dateTrunc"
+              "The first day of the year, quarter, month, week or day that holds a date."
+              "When did this date's period begin?"
+              "The unit (year, quarter, month, week or day), then a date or an instant."
+          |> refuses
+              [ typeError "The unit is not one of the five, or the value is neither a date nor an instant."
+                "ArityError", "The function is not applied to two arguments.", "Pass the unit and the date."
+                overflow "The week of the first two days a date holds begins before them." ]
+          |> reads
+              [ nullIn
+                "A week begins on the Monday on or before the day; an instant is read as its UTC day." ]
+              []
+              [] ]
+
+    // ---- the fit families and links ----------------------------------------------------------
+
+    let private family (token: string) (summary: string) (args: (string * string) list) =
+        card (sprintf "FitFamily.%s" token) summary "Which distribution does the response follow?" args
+        |> refuses
+            [ "UnsupportedFit", "The family is fitted under a link it does not admit.", "Choose an admitted link." ]
+        |> gives "A fit step's tables, under this family." []
+        |> shows table
+
+    let private families: CardText list =
+        [ family "gaussian" "The normal family: constant variance; under the identity link, ordinary least squares." []
+          |> example "transform-118-fit-grouped-summary" "A gaussian fit" "Ordinary least squares per group."
+          family
+              "poisson"
+              "The Poisson family for counts: the variance equals the mean, the dispersion fixed at one."
+              []
+          |> example "transform-131-fit-poisson-summary" "A Poisson fit" "A count response under the log link."
+          family "gamma" "The gamma family for positive responses: the variance grows with the square of the mean." []
+          |> example "transform-170-fit-gamma-inverse" "A gamma fit" "A positive response under the inverse link."
+          family
+              "tweedie"
+              "The Tweedie family of a power: the variance grows with the mean to that power."
+              [ "power",
+                "The variance power: at or below zero, or at or above one; a power strictly between zero and one, or not finite, is refused." ]
+          |> example "transform-151-fit-tweedie" "A Tweedie fit" "A Tweedie response under the log link."
+          family
+              "quasiPoisson"
+              "The quasi-Poisson family: Poisson's mean and variance shape, the dispersion estimated."
+              []
+          |> example "transform-150-fit-quasipoisson-summary" "A quasi-Poisson fit" "Counts with estimated dispersion."
+          family "binomial" "The binomial family for proportions between zero and one, the dispersion fixed at one." []
+          |> example
+              "transform-167-fit-binomial-proportion"
+              "A binomial fit"
+              "A proportion response under the logit link."
+          family "quasiBinomial" "The quasi-binomial family: the binomial's shape, the dispersion estimated." []
+          |> example
+              "transform-166-fit-quasibinomial-summary"
+              "A quasi-binomial fit"
+              "Proportions with estimated dispersion."
+          family
+              "inverseGaussian"
+              "The inverse Gaussian family for positive responses: the variance grows with the cube of the mean."
+              []
+          |> example
+              "transform-171-fit-inverse-gaussian-summary"
+              "An inverse Gaussian fit"
+              "Under the inverse-square link."
+          family
+              "negativeBinomial"
+              "The negative binomial family for overdispersed counts: the variance is the mean plus its square over theta."
+              [ "theta",
+                "A fixed theta, strictly positive (zero is refused); omitted, theta is estimated with the coefficients." ]
+          |> example
+              "transform-174-fit-negbin-summary"
+              "A negative binomial fit"
+              "Theta estimated beside the coefficients." ]
+
+    let private link (token: string) (summary: string) =
+        card (sprintf "FitLink.%s" token) summary "How does the linear predictor map to the mean?" []
+        |> refuses
+            [ "UnsupportedFit",
+              "The link is fitted under a family that does not admit it.",
+              "Choose a family that admits the link." ]
+        |> gives "A fit step's tables, under this link." []
+        |> shows table
+
+    let private links: CardText list =
+        [ link "identity" "The mean is the linear predictor."
+          |> example "transform-118-fit-grouped-summary" "The identity link" "A gaussian fit under the identity link."
+          link "log" "The log of the mean is the linear predictor."
+          |> example "transform-131-fit-poisson-summary" "The log link" "A Poisson fit under the log link."
+          link "logit" "The log-odds of the mean is the linear predictor."
+          |> example "transform-167-fit-binomial-proportion" "The logit link" "A binomial fit under the logit link."
+          link "probit" "The standard normal quantile of the mean is the linear predictor."
+          |> example "transform-164-fit-probit-summary" "The probit link" "A binomial fit under the probit link."
+          link "cloglog" "The complementary log-log of the mean is the linear predictor."
+          |> example
+              "transform-165-fit-cloglog-fitted"
+              "The cloglog link"
+              "A binomial fit under the complementary log-log link."
+          link "inverse" "The reciprocal of the mean is the linear predictor."
+          |> example "transform-170-fit-gamma-inverse" "The inverse link" "A gamma fit under the inverse link."
+          link "inverseSquare" "The reciprocal of the squared mean is the linear predictor."
+          |> example "transform-171-fit-inverse-gaussian-summary" "The inverse-square link" "An inverse Gaussian fit."
+          link "sqrt" "The square root of the mean is the linear predictor."
+          |> example
+              "transform-169-fit-poisson-sqrt-summary"
+              "The square-root link"
+              "A Poisson fit under the square-root link." ]
+
+    /// Every card's text, in the roster's order.
+    let all: CardText list =
+        transforms @ aggregates @ windowFns @ scalars @ families @ links

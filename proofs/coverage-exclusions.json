@@ -5,7 +5,8 @@
   "reasons": {
     "facade": "The package is a surface over packages that ARE modelled and adds no semantics of its own — what a theorem here would state is its callee's theorem, restated in a second syntax. A defect in a facade is a mapping defect, which is what the certification tests it carries are for.",
     "content-free-seam": "The package is a generic seam whose content is supplied entirely by the domain — Core owns no concrete computation here to state a theorem ABOUT. What it can promise is the shape of the seam, and that is stated where a domain meets it rather than as a theorem over a model of nothing.",
-    "composition-of-modelled-parts": "The package composes parts that are modelled where they live and adds only a finite decision over their outputs — an equality of two schemas, a census of names — whose every branch a law family BUILDS each iteration. A theorem here would restate its callees' theorems plus a list comparison; what can go wrong is the wiring, which the family's built refusals pin."
+    "composition-of-modelled-parts": "The package composes parts that are modelled where they live and adds only a finite decision over their outputs — an equality of two schemas, a census of names — whose every branch a law family BUILDS each iteration. A theorem here would restate its callees' theorems plus a list comparison; what can go wrong is the wiring, which the family's built refusals pin.",
+    "description-of-modelled-parts": "The package computes nothing a pipeline answers: its output is a document that DESCRIBES members whose behaviour is modelled or law-tested where they live. A theorem here would be a theorem about prose; what can go wrong is a description drifting from the code it describes, which the suite checks claim by claim against that code."
   },
   "exclusions": [
     {
@@ -19,6 +20,12 @@
       "reason": "composition-of-modelled-parts",
       "phase": "fuaran-core#603",
       "note": "A pipeline as a substrate tree (DECISIONS.md D82). Its edit engine IS the substrate's Ops.apply under a containment grammar, its footprint Ops.footprintIn and its derivation Diff.toOpsWith, each modelled where it lives (the substrate's proofs/TreeOps.fst, Preservation.fst and TreeDiff.fst); its op-stream is the substrate's OpStream; the step a node holds is the dataframe's Transform, lowered unchanged to the evaluator `proofs/Pipeline.fst` models. What it adds is a finite decision over those outputs: the shape of a pipeline tree, and a census of the columns each step names checked against the static schema walk (certified against the evaluator by schemaWalkLaws). The suite builds every refusal of that decision and holds the census to the evaluator's UnknownColumn for every class of read, runs the substrate's witness, containment, diff, footprint and stream laws over the pipeline witness, and pins lift, lower, each op, a refused ill-typed edit and derive in conformance/laws/pipeline-tree-laws.json on .NET and under node."
+    },
+    {
+      "package": "Fuaran.Compute.DataFrame.Describe",
+      "reason": "description-of-modelled-parts",
+      "phase": "fuaran-core#623",
+      "note": "A method card for every member of the pipeline (docs/decisions/D0623.1.md). Each card's identity, members, ranges, defaults and exactness are derived from the dataframe's encoder, decoder, evaluator and static schema walk (the evaluator `proofs/Pipeline.fst` models, the walk certified by schemaWalkLaws), through Fuaran.Compute.Describe's derivation and roster law, which its own repository tests. What this package adds is a hand table classifying each member and the prose of each card. PipelineCardTests holds every claim a card makes against the evaluator, with seeded random inputs and both sides of every stated bound, holds the roster law with a go-red case each way, and moves the derivation by changing each source it reads."
     },
     {
       "package": "Fuaran.Compute.Conformance",

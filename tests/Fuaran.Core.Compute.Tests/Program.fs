@@ -144,6 +144,14 @@ let main argv =
         for path, _ in LawVectorExport.emitted dir do
             printfn "Wrote %s" path
 
+        // Phase 623: the pipeline cards' example extract and card document are this repository's own,
+        // written only when the target is its own `conformance/`.
+        if dir = OwnedConformance.root () then
+            PipelineCardExport.write ()
+
+            for path, _ in PipelineCardExport.emitted () do
+                printfn "Wrote %s" path
+
         0
     // Phase 604 - write the pipeline wire specification's corpus (`wire-fixtures/` and its manifest)
     // into a checkout of the specification, from the wire-surface harness's documents:

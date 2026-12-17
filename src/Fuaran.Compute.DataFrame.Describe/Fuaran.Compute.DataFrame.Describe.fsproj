@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.Compute.DataFrame.Describe</PackageId>
+    <Description>Fuaran.Compute.DataFrame.Describe — a method card for every member of the dataframe's pipeline (Phase 623): each Transform step, aggregate function, window function, scalar function, fit family and fit link. Each card's identity, exactness and signature are derived from this repository's own sources — the wire token and members its encoder writes, the closed name sets it encodes, and the exactness the static schema walk reaches — through Fuaran.Compute.Describe's Derive.declared, whose record, encoder, hash and roster law this package takes and does not restate. The meaning, applicability, reading rules and interpretation of each are written by hand. PipelineCards.cards lists them, PipelineCards.card finds one by id, and PipelineCards.document is the canonical method-card/v1 document. Not Fable-compiled: Fuaran.Compute.Describe reads compiled kernels by reflection.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="PipelineDeclarations.fs" />
+    <Compile Include="PipelineTexts.fs" />
+    <Compile Include="PipelineDerivation.fs" />
+    <Compile Include="PipelineCards.fs" />
+    <!-- The law vectors the cards' examples are drawn from, extracted from conformance/laws by the
+         suite's emit-laws route and held fresh by it. -->
+    <EmbeddedResource Include="PipelineExamples.json" LogicalName="Fuaran.Compute.DataFrame.Describe.PipelineExamples.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The suite holds the derivation (its sources, its findings, its go-red cases) through the internal
+         modules; no other assembly sees them. -->
+    <InternalsVisibleTo Include="Fuaran.Core.Compute.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The card record, its derivation from a declaration, its encoder and hash, and the roster law are
+         Fuaran.Compute.Describe's (D1000012.1); this package declares the pipeline's members and writes
+         their text. The members, their wire and the static walk are this repository's dataframe layer. -->
+    <PackageReference Include="Fuaran.Compute.Describe" />
+    <PackageReference Include="Fuaran.Core.Column" />
+    <PackageReference Include="Fuaran.Core.Wire" />
+    <ProjectReference Include="..\Fuaran.Compute.DataFrame\Fuaran.Compute.DataFrame.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+</Project>

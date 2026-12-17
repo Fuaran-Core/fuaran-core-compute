@@ -54,7 +54,9 @@ let compute: Set<string> =
           // Phase 281: the registered pipeline query.
           "Fuaran.Compute.PipelineQuery"
           // Phase 603: a pipeline as a Core tree, above DataFrame; it takes Tree and Ops (`allowedFor`).
-          "Fuaran.Compute.PipelineTree" ]
+          "Fuaran.Compute.PipelineTree"
+          // Phase 623: the pipeline's method cards, above DataFrame; it takes the card record (`mathFor`).
+          "Fuaran.Compute.DataFrame.Describe" ]
 
 /// The pinned mathematics, produced since Phase 806 by its own repository on its own version line
 /// (D806.1), and pinned here by the one `FuaranComputeMathVersion` property.
@@ -118,8 +120,15 @@ let private allowedSubstrateOf (project: string) : Set<string> =
 /// interval reads its quantile from Distributions. No other project names one; any of them may USE a
 /// type those bring (the assembly rule admits the five), because the dataframe's own surface carries
 /// them.
+///
+/// Phase 623 (D623.1): the pipeline's method cards take the card record, its derivation and its roster
+/// law from `Fuaran.Compute.Describe`, which the mathematics' repository produces on the same pinned
+/// line, by package; no second card record is written here. That project alone names it, and its
+/// built assembly alone may reference it (`assemblyViolations` admits a project's own `mathFor`).
 let mathFor: Map<string, Set<string>> =
-    Map.ofList [ "Fuaran.Compute.DataFrame", set [ "Fuaran.Compute.Regression"; "Fuaran.Compute.Distributions" ] ]
+    Map.ofList
+        [ "Fuaran.Compute.DataFrame", set [ "Fuaran.Compute.Regression"; "Fuaran.Compute.Distributions" ]
+          "Fuaran.Compute.DataFrame.Describe", set [ "Fuaran.Compute.Describe" ] ]
 
 let private mathOf (project: string) : Set<string> =
     Map.tryFind project mathFor |> Option.defaultValue Set.empty
@@ -160,6 +169,7 @@ let assemblyViolations (refs: Map<string, string list>) : (string * string) list
                   && not (
                       Set.contains r compute
                       || Set.contains r math
+                      || Set.contains r (mathOf name)
                       || Set.contains r (allowedSubstrateOf name)
                   )
               then

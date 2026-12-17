@@ -5,6 +5,7 @@
     <Project Path="src/Fuaran.Compute.Conformance/Fuaran.Compute.Conformance.fsproj" />
     <Project Path="src/Fuaran.Compute.PipelineQuery/Fuaran.Compute.PipelineQuery.fsproj" />
     <Project Path="src/Fuaran.Compute.PipelineTree/Fuaran.Compute.PipelineTree.fsproj" />
+    <Project Path="src/Fuaran.Compute.DataFrame.Describe/Fuaran.Compute.DataFrame.Describe.fsproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Fuaran.Core.Compute.Tests/Fuaran.Core.Compute.Tests.fsproj" />

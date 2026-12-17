@@ -435,7 +435,10 @@ let internal roots: WireRoot list =
 /// here that stops being packable, or that gains a root above, fails the roster test.
 let internal notWire: (string * string) list =
     [ "Fuaran.Compute.Conformance",
-      "the law families over the dataframe layer; the transform law corpus is pinned by its own emission test (`--emit-laws`)" ]
+      "the law families over the dataframe layer; the transform law corpus is pinned by its own emission test (`--emit-laws`)"
+      // Phase 623 (D623.1).
+      "Fuaran.Compute.DataFrame.Describe",
+      "its one document is the method-card/v1 card document, written by Fuaran.Compute.Describe's encoder, not this repository's; the emitted file is pinned by its own emission test (`--emit-laws`) and every card validates against the pinned schemas" ]
 
 /// Build every document of one root: `(name, emitted bytes)`, plus the construction logs for the
 /// per-case documents so the suite can prove each reached its case.

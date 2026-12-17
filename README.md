@@ -32,9 +32,10 @@ were renamed, and the mapping, is D4.
 | **`Fuaran.Compute.ColumnOps`** | the columnar op algebra: a `ColumnOp` union (`SetCell` / `SetColumn` / `InsertColumn` / `RemoveColumn` / `AppendRows` / `ApplyTransform`) with a total `apply` / `canApply`, a partial `invert` (undo/redo), a structural `Diff`, a wire codec and a `StreamWitness` — so table edits ride `Fuaran.Core.OpStream` — plus `deltaOf` and `changedColumns`, the bridges into incremental evaluation | `DataFrame`, `Fuaran.Core.OpStream` |
 | **`Fuaran.Compute.PipelineQuery`** | the registered pipeline query: a substrate `Query` declaration paired with the `Transform` pipeline that is its body (`PipelineQuery`), a registry on the substrate's default-deny pattern that admits a pair only when the pipeline's static output schema is closed and IS the declared result schema and its parameter reads agree with the declared parameters both ways and by type (`PipelineQueryRegistry.register` / `enumerate` / `dispatch`, reusing the substrate's `DuplicateQuery` / `NoSuchQuery` and its `Deferred` dispatch), and a canonical wire codec | `DataFrame`, `Fuaran.Core.Query` |
 | **`Fuaran.Compute.PipelineTree`** | a pipeline as a substrate tree, edited by the skeleton ops (`DECISIONS.md` D82): `PipelineTree.lift` / `lower`, a lossless round trip between a `Transform list` and a tree whose root is the pipeline and whose nodes are its steps (ids minted from each step's position and content); `PipelineTree.apply` / `applyScript`, an edit through `Ops.apply` under a containment grammar, refused with the tree unchanged when it leaves a step reading a column the static schema walk shows absent there (`PipelineEditRefusal.UnknownColumn`, naming the step); `insertAfter`, the `InsertChild` + `ReorderChildren` batch that places a step mid-pipeline; `streamWitness`, so edits ride `Fuaran.Core.OpStream` and a replay reproduces the tree; `footprint` at the base tree, under which rewrites of different steps are independent; `derive`, the op script between two versions through the substrate's `Diff`; `pipelineHash` (the lowered list's, ids excluded) beside `contentAddress` (ids included); and a canonical wire codec for the tree and its op scripts | `DataFrame`, `Fuaran.Core.Tree`, `Fuaran.Core.Ops`, `Fuaran.Core.OpStream` |
+| **`Fuaran.Compute.DataFrame.Describe`** | a method card (the published `method-card/v1` format) for every member of the pipeline: each `Transform` step, aggregate, window function, scalar function, fit family and fit link — 84 cards, ids `compute.<group>.<member>` (`compute.transform.group-by`, `compute.fit-family.tweedie`). `PipelineCards.cards` lists them, `PipelineCards.card` finds one by id, `PipelineCards.document` is the canonical document (`conformance/cards/compute-pipeline-cards.json`). Identity, exactness and signature are derived from this repository's encoder, decoder, evaluator and static schema walk; the record, the derivation, the hash and the roster law are `Fuaran.Compute.Describe`'s, and no second card record is defined here (`docs/decisions/D0623.1.md`) | `DataFrame`, `Fuaran.Compute.Describe` |
 | **`Fuaran.Compute.Conformance`** | the law families over the packages above, beside the substrate's law kit they extend: `transformLaws` (host-evaluator parity against the reference), `aggregateParityLaws`, `columnarOpLaws` / `columnarOpLawsWith`, `incrementalLaws` / `incrementalLawsWith`, `IncrementalDelta.laws` / `lawsWith` / `stateLaws`, `paramLaws`, `schemaWalkLaws`, `nowLaws`, `slotParamLaws` — in module `DataFrameConformance` — and `PipelineQueryConformance.laws` | `DataFrame`, `ColumnOps`, `PipelineQuery`, `Fuaran.Core.Conformance` |
 
-Dependency order, the order of the table and of `pack.ps1`: `DataFrame` → `ColumnOps` → `PipelineQuery` → `PipelineTree` → `Conformance`. **This table is a derived roster, not a hand-kept list**: the suite holds its rows equal
+Dependency order, the order of the table and of `pack.ps1`: `DataFrame` → `ColumnOps` → `PipelineQuery` → `PipelineTree` → `DataFrame.Describe` → `Conformance`. **This table is a derived roster, not a hand-kept list**: the suite holds its rows equal
 to the packable projects under `src/`.
 
 The pinned mathematics (`Fuaran.Compute.Solvers`, `Elementary`, `Distributions`, `LinearAlgebra`,
@@ -333,6 +334,29 @@ two edit histories has one identity; the tree's `contentAddress` includes the st
 edit is the record of a version; `PipelineTree.derive v1 v2` answers a script for two versions that
 carry none, and two lifts of unrelated lists derive the honest worst case, every step replaced.
 
+## Describing the pipeline to a reader: `Fuaran.Compute.DataFrame.Describe`
+
+A host that offers the pipeline to an agent or a form needs to say what each member means, when it
+applies and what it refuses, in a form a tool can check. `Fuaran.Compute.DataFrame.Describe` answers that
+with one method card per member, in the published `method-card/v1` format:
+
+```fsharp
+let card = PipelineCards.card "compute.transform.limit" |> Option.get
+card.Signature.Parameters   // n: integer 0..2147483647, required; offset: integer, default 0
+PipelineCards.document      // every card, canonical bytes
+```
+
+What a card states that the code decides is derived, not written: the id from the wire token, the
+members and their kinds, a member's being required or its default from what the decoder and the
+evaluator do without it, a closed set of names from the encoder, and the exactness from the static
+schema walk. The meaning, the reading rules and what must not be claimed are written by hand, and
+the suite checks each claim against the evaluator. A member a step carries as a nested record (a key
+list, an aggregate, an expression) is no argument of the card; the card says the pipeline document
+carries it. Each worked example is a law vector of `conformance/laws`, bit for bit. Eight members no
+vector covers carry none: `competitionRank`, `ntile`, `cumulMin`, `trim`, `replace`, `dateDiffDays`,
+`indexOf`, `dateTrunc`. The package is not Fable-compiled (`fable-exclusions.json`), because
+`Fuaran.Compute.Describe` reads compiled code by reflection.
+
 ## How it sits on the substrate
 
 The compute strand stands on four `Fuaran.Core` packages and on nothing above them:
@@ -402,7 +426,7 @@ Requirements: the .NET SDK pinned in [`global.json`](global.json).
 ./run.ps1            # restore tools, format, sweep, build, test
 ./verify.ps1         # format-check + publication sweep + build + tests (the gate)
 ./verify.ps1 -Proofs # ... and the F* proof leg (downloads the pinned prover once)
-./pack.ps1           # the five packages into a local folder feed
+./pack.ps1           # the six packages into a local folder feed
 ```
 
 The substrate packages restore from nuget.org; `nuget.config` also names a local folder feed so a
@@ -457,7 +481,7 @@ under `proofs/kit/` are adopted by copy from the Fuaran.Core repository and decl
 ## Releases
 
 A `v*` tag runs [`.github/workflows/publish-packages.yml`](.github/workflows/publish-packages.yml),
-which runs the gate in Release, packs every packable project under `src/` (the five in the table above)
+which runs the gate in Release, packs every packable project under `src/` (the six in the table above)
 with its snupkg of symbols, and pushes them to nuget.org under **Trusted Publishing** — an OIDC exchange, no
 API key.
 **The nuget.org trusted-publishing policy for THIS repository

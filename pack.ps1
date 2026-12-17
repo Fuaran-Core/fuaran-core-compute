@@ -1,6 +1,7 @@
-# Pack the five packages this repository produces into a local folder feed:
+# Pack the six packages this repository produces into a local folder feed:
 # Fuaran.Compute.DataFrame, Fuaran.Compute.ColumnOps, Fuaran.Compute.PipelineQuery,
-# Fuaran.Compute.PipelineTree and Fuaran.Compute.Conformance, at the standing <Version> in
+# Fuaran.Compute.PipelineTree, Fuaran.Compute.DataFrame.Describe and Fuaran.Compute.Conformance, at
+# the standing <Version> in
 # Directory.Build.props, in dependency order. (The pinned mathematics and the geometric algebra are
 # produced by repositories of their own since Phase 806, and the dataframe restores them by package.)
 #
@@ -27,6 +28,7 @@ $projects = @(
     'src/Fuaran.Compute.ColumnOps/Fuaran.Compute.ColumnOps.fsproj'
     'src/Fuaran.Compute.PipelineQuery/Fuaran.Compute.PipelineQuery.fsproj'
     'src/Fuaran.Compute.PipelineTree/Fuaran.Compute.PipelineTree.fsproj'
+    'src/Fuaran.Compute.DataFrame.Describe/Fuaran.Compute.DataFrame.Describe.fsproj'
     'src/Fuaran.Compute.Conformance/Fuaran.Compute.Conformance.fsproj'
 )
 

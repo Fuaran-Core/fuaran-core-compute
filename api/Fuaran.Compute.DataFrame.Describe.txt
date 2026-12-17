@@ -1,0 +1,10 @@
+# Fuaran.Compute.DataFrame.Describe — public contract surface (Phase 183).
+# GENERATED from the built assembly's IL metadata. Do not hand-edit: regenerate with
+#   CORE_APPROVE_API=1 dotnet run --project tests/Fuaran.Core.Compute.Tests
+# and stage the baselines you meant to move BY NAME — the switch rewrites them all.
+# One ordinal-sorted line per externally-visible type, member, record field and union case.
+# See STABILITY.md "Public-surface baselines" for what each move class means.
+method Fuaran.Compute.PipelineCards.card(System.String) : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Compute.Describe.MethodCard>
+property Fuaran.Compute.PipelineCards.cards : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Describe.MethodCard> { get }
+property Fuaran.Compute.PipelineCards.document : System.String { get }
+type Fuaran.Compute.PipelineCards (module)
