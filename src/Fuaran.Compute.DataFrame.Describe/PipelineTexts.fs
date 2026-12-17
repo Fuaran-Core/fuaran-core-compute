@@ -34,18 +34,6 @@ module internal PipelineTexts =
 
     let private update (f: Authored -> Authored) (c: CardText) = { c with Authored = f c.Authored }
 
-    let private assumes (xs: string list) =
-        update (fun a ->
-            { a with
-                Meaning = { a.Meaning with Assumes = xs } })
-
-    let private notFor (xs: string list) =
-        update (fun a ->
-            { a with
-                Applicability =
-                    { a.Applicability with
-                        DoesNotApply = xs } })
-
     let private instead (xs: (string * string) list) =
         update (fun a ->
             { a with

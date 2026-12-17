@@ -659,13 +659,6 @@ let private section (text: string) (start: string) (stop: string) =
     let j = text.IndexOf(stop, i + 1)
     text.Substring(i, j - i)
 
-let private tokensOf (cards: Describe.MethodCard list) (group: string) =
-    cards
-    |> List.choose (fun c ->
-        let prefix = "compute." + group + "."
-        if c.Identity.Id.StartsWith prefix then Some c else None)
-    |> List.length
-
 let private specTests =
     testList
         "the pipeline specification"
