@@ -126,6 +126,7 @@
     <Compile Include="MethodCardSchema.fs" />
     <Compile Include="PipelineCardExport.fs" />
     <Compile Include="PipelineCardTests.fs" />
+    <Compile Include="PipelineCardSweep.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

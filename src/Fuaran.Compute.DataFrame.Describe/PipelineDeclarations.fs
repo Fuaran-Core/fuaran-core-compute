@@ -18,7 +18,7 @@ namespace Fuaran.Compute
 //    * the exactness is the join of the marks the static schema walk reaches over a sample step;
 //    * the wire shape (the definition hash's `returns`) is each member's JSON kind, as encoded.
 //
-//  What the hand table below adds is only what the driver's signature ruling leaves to a reading:
+//  What the hand table below adds is only what a reading of the sources cannot settle (D623.1):
 //  which kind each member is (a parameter, a role, or carried by the document), its wire type as
 //  words, and its range. A member the encoder writes that the table does not classify, or one the
 //  table classifies that the encoder never writes, derives no declaration: the finding names it.
@@ -551,7 +551,7 @@ module internal PipelineDeclarations =
             |> tokens src "output" omitted
         | other -> Error(sprintf "no closed set is named `%s`" other)
 
-    // ---- the hand table: each member's kind, wire type and range (the signature ruling) ----------
+    // ---- the hand table: each member's kind, wire type and range (D623.1) ------------------------
 
     /// A member the hand table classifies; a closed set is named, its tokens derived.
     type private Row =

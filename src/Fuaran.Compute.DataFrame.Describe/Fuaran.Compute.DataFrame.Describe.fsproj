@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="PipelineDeclarations.fs" />
     <Compile Include="PipelineTexts.fs" />
+    <Compile Include="PipelineTyping.fs" />
     <Compile Include="PipelineDerivation.fs" />
     <Compile Include="PipelineCards.fs" />
     <!-- The law vectors the cards' examples are drawn from, extracted from conformance/laws by the

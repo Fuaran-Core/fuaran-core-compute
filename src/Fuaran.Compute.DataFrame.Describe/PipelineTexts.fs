@@ -104,6 +104,48 @@ module internal PipelineTexts =
 
     let private table = [ "table" ]
 
+    // The refusals of what a step carries: each is answered by the evaluator over the suite's sweep
+    // (PipelineCardSweep), which fails on a refusal a card leaves out and on one it names in vain.
+
+    let private arityError =
+        "ArityError",
+        "A function is applied to the wrong number of arguments.",
+        "Pass the arguments the function takes."
+
+    let private functionError =
+        "FunctionError",
+        "A call names a function no define step gives, or its definition is malformed.",
+        "Define the function in the pipeline, or correct its definition."
+
+    let private invalidKnots =
+        "InvalidKnots",
+        "An interpolation's knots are fewer than two, do not strictly increase, or are not finite.",
+        "Give at least two finite knots in increasing order."
+
+    let private unpinnedClock =
+        "UnpinnedClock",
+        "An expression reads the clock (now), and the evaluation pins none.",
+        "Pin a clock for the evaluation, or bind the day as a parameter."
+
+    let private unresolved what =
+        "UnresolvedSource", what, "Supply the named table."
+
+    /// Every refusal an expression a step carries can answer.
+    let private expressionRefusals =
+        [ typeError
+              "An expression applies an operator or a function to a type it does not take, or a parameter is bound to a value of another type."
+          overflow "Integer arithmetic in an expression leaves its type's range, or a function it applies overflows."
+          arityError
+          unbound
+          unitMismatch
+          functionError
+          invalidKnots
+          unpinnedClock ]
+
+    /// A slot bound to a parameter of another type.
+    let private misbound =
+        typeError "A slot is bound to a parameter whose value is of another type."
+
     // ---- the steps ---------------------------------------------------------------------------
 
     let private transforms: CardText list =
@@ -112,10 +154,7 @@ module internal PipelineTexts =
               "Keeps the rows where a predicate is true."
               "Which rows of the table satisfy a condition?"
               [ "pred", "The condition, an expression over the row's columns." ]
-          |> refuses
-              [ typeError "The predicate applies an operator to a type it does not take."
-                unbound
-                unitMismatch ]
+          |> refuses expressionRefusals
           |> gives "The rows whose predicate is true, in their input order, with every column." []
           |> reads
               [ "A row is kept only where the predicate is true: false, null, or a value that is not a boolean drops it." ]
@@ -141,20 +180,7 @@ module internal PipelineTexts =
               "What is this expression's value on every row?"
               [ "expr", "The expression computed for each row."
                 "name", "The column the value is written to; a column of that name is replaced." ]
-          |> refuses
-              [ typeError "The expression reads a column of a type its operator or function does not take."
-                overflow "An int32 operation leaves the int32 range."
-                "ArityError",
-                "A function is applied to the wrong number of arguments.",
-                "Pass the arguments the function takes."
-                unbound
-                unitMismatch
-                "FunctionError",
-                "A call names a function no define step gives, or its definition is malformed.",
-                "Define the function in the pipeline, or correct its definition."
-                "InvalidKnots",
-                "An interpolation's knots are fewer than two, do not strictly increase, or are not finite.",
-                "Give at least two finite knots in increasing order." ]
+          |> refuses expressionRefusals
           |> gives "Every row, with the derived column." []
           |> reads
               [ "The column's type is the expression's type; nulls propagate through arithmetic and functions." ]
@@ -171,9 +197,10 @@ module internal PipelineTexts =
                 "keys", "The key columns; no key makes the whole table one group." ]
           |> refuses
               [ aggError
-                    "An aggregate reads a column of a type it does not take, or a weighted aggregate has no weight."
-                overflow "An int32 sum leaves the int32 range, or a float sum leaves the float range."
-                typeError "An output column is named twice." ]
+                    "An aggregate reads a column of a type it does not take, a weighted aggregate has no weight or an invalid one, or another names a weight."
+                overflow
+                    "An aggregate's answer leaves its range: an int32 sum's total, an int64 or float sum's running total, a weighted aggregate's intermediate, or a decimal too large to read as a float."
+                typeError "An output column is named twice, or named as a key." ]
           |> gives "One row per group: the key columns, then each aggregate's column." []
           |> reads
               [ "Groups are answered in the order their keys first appear in the input."
@@ -219,7 +246,9 @@ module internal PipelineTexts =
                 "of", "The column the function reads."
                 "orderBy", "The order within a partition: columns, each ascending or descending."
                 "partitionBy", "The partition columns; none makes the whole table one partition." ]
-          |> refuses [ typeError "The output column already exists, or ntile is given fewer than one bucket." ]
+          |> refuses
+              [ typeError "The output column already exists, or ntile is given fewer than one bucket."
+                overflow "An int64 running or rolling total leaves the int64 range." ]
           |> gives "Every row in its input order, with the window column." []
           |> reads
               [ "A null partition key forms a partition of its own."
@@ -238,7 +267,9 @@ module internal PipelineTexts =
                 "index", "The columns each output row is keyed by."
                 "on", "The column whose values become the output columns."
                 "values", "The column the aggregate reads." ]
-          |> refuses [ aggError "The aggregate is a weighted one, or reads a column of a type it does not take." ]
+          |> refuses
+              [ aggError "The aggregate is a weighted one, or reads a column of a type it does not take."
+                overflow "A cell's aggregate leaves its range, as the aggregate's own card states." ]
           |> gives "One row per index value, then one column per value of the pivot column, in ascending order." []
           |> reads
               [ "A row whose pivot value is null contributes to no column."
@@ -266,7 +297,7 @@ module internal PipelineTexts =
               "Orders the rows by one or more columns."
               "In what order do the rows come by these keys?"
               [ "by", "The keys, each a column and a direction." ]
-          |> refuses [ unbound ]
+          |> refuses [ unbound; misbound ]
           |> gives "Every row, reordered." []
           |> reads
               [ "The order is stable: rows with equal keys keep their input order."
@@ -287,7 +318,7 @@ module internal PipelineTexts =
               "What are the first n rows after the offset?"
               [ "n", "How many rows to keep, from zero."
                 "offset", "How many rows to skip first, from zero." ]
-          |> refuses [ unbound ]
+          |> refuses [ unbound; misbound ]
           |> gives "At most n rows, in their input order." []
           |> reads [] [ "The table keeps at most {n} rows after skipping {offset}." ] []
           |> shows table
@@ -303,7 +334,7 @@ module internal PipelineTexts =
                 "The two tables' columns do not match by name.",
                 "Project both tables to the same column names."
                 typeError "A pair of columns has no common type."
-                "UnresolvedSource", "The source names a table the evaluation does not hold.", "Supply the named table."
+                unresolved "The source names a table the evaluation does not hold."
                 unitMismatch ]
           |> gives "This table's rows, then the source's; each column typed as both its sides admit." []
           |> reads [ "Repeated rows are kept; compose distinct to drop them." ] [] []
@@ -349,13 +380,17 @@ module internal PipelineTexts =
                 "params", "The parameters, each with an optional default." ]
           |> refuses
               [ "FunctionError",
-                "The function is defined twice, names a parameter twice, or its body reads a column.",
+                "The function is defined twice, names a parameter twice, or its body reads a column; or a call names no definition.",
                 "Correct the definition."
                 "RecursiveFunction", "Functions call one another in a cycle.", "Break the cycle."
                 "ExpansionTooLarge",
-                "Expanding the calls would exceed the expansion bound.",
+                "Expanding the calls would exceed the expansion bound of 512 expression nodes.",
                 "Simplify the function or its calls."
-                "ArityError", "A call passes the wrong number of arguments.", "Pass the arguments the function takes." ]
+                "ArityError", "A call passes the wrong number of arguments.", "Pass the arguments the function takes."
+                typeError "A body, once called, applies an operator to a type it does not take."
+                overflow "A body, once called, leaves an integer type's range."
+                unbound
+                unpinnedClock ]
           |> gives "The input table, unchanged." []
           |> reads [ "Every call is expanded inline before the pipeline runs." ] [] []
           |> shows table
@@ -383,13 +418,21 @@ module internal PipelineTexts =
                 "stdErrors", "The standard errors: classical by default, or a sandwich variant hc0 to hc3."
                 "theta", "The negative binomial family's fixed theta, strictly positive; omitted, theta is estimated."
                 "weights", "A column of non-negative case weights." ]
-          |> refuses
+          |> refuses (
               [ "UnsupportedFit", "The family and link are not an admitted pair.", "Choose a link the family admits."
                 "FitError",
                 "The spec cannot be fitted as written, a row is refused, or an iterative fit did not converge.",
                 "Correct the spec or the data, or raise the iteration bound."
-                overflow "A fitted mean leaves its range (a separation)."
-                typeError "A predictor has a type the fit does not code." ]
+                overflow "A fitted mean leaves its range (a separation), or an expression's integer arithmetic does."
+                typeError
+                    "A predictor has a type the fit does not code, an expression applies an operator to a type it does not take, or a slot is bound to a value of another type." ]
+              @ [ arityError
+                  unbound
+                  unitMismatch
+                  functionError
+                  invalidKnots
+                  unpinnedClock ]
+          )
           |> gives
               "The output table: per group, the coefficients, a one-row summary, or the input rows with a fitted or residual column."
               [ "term", "In coefficients: the term's name."
@@ -416,13 +459,16 @@ module internal PipelineTexts =
                 "An optional interval: confidence or prediction, at a level; stated under the gaussian family only."
                 "model", "Where the model comes from: refitted from a training source, or a coefficients table."
                 "scale", "The scale of the prediction: link or response." ]
-          |> refuses
+          |> refuses (
               [ "FitError",
                 "The model cannot be refitted, or an interval is asked of a family but gaussian.",
                 "Correct the model's spec or its training rows, or drop the interval."
-                "UnresolvedSource",
-                "The model's source names a table the evaluation does not hold.",
-                "Supply the named table." ]
+                unresolved "The model's source names a table the evaluation does not hold."
+                "UnsupportedFit",
+                "The model's family and link are not an admitted pair.",
+                "Choose a link the family admits." ]
+              @ expressionRefusals
+          )
           |> gives
               "Every row, with the prediction and its standard errors, and the interval's bounds when one is asked."
               [ "predicted", "The prediction on the chosen scale."
@@ -456,7 +502,15 @@ module internal PipelineTexts =
               [ "KMeansError",
                 "k is below two, a bound is below one, a feature is null or named twice, or a group has fewer rows than k.",
                 "Correct the spec, or filter the rows."
-                typeError "A feature has a type the clustering does not read." ]
+                typeError
+                    "A feature has a type the clustering does not read, an expression applies an operator to a type it does not take, or a slot is bound to a value of another type."
+                overflow "A feature's integer arithmetic leaves its type's range."
+                arityError
+                unbound
+                unitMismatch
+                functionError
+                invalidKnots
+                unpinnedClock ]
           |> gives
               "The output table: the rows with their cluster, each cluster's centre, or one summary row per group."
               [ "cluster", "The cluster, numbered from one in the order clusters were seeded."
@@ -470,6 +524,8 @@ module internal PipelineTexts =
               "transform-181-kmeans-plane-assignments"
               "Cluster assignments"
               "Each row is labelled with its cluster."
+          |> warns
+              [ "Standardising reads each feature's mean and sample standard deviation in float arithmetic, and is not refused past the float range. Where the running total, or a value's deviation from the mean, leaves the range (9e307, 9e307, 1, 2, where 8e307, 8e307, 1, 2 answers), the evaluator raises an exception instead of a refusal. Where only a squared deviation does (1e200, 1e200, 1, 2), the standard deviation is infinite and every standardised value of that feature is zero, so the feature separates no rows. Scale such a feature first." ]
 
           card
               "Transform.bootstrap"
@@ -487,9 +543,13 @@ module internal PipelineTexts =
           |> seeded "seed"
           |> refuses
               [ "BootstrapError",
-                "No replicate, no aggregate, a level outside the open interval, or a null cluster value.",
+                "No replicate, no aggregate, a level outside the open interval, a null cluster value, or a replicate whose aggregate is null or not finite.",
                 "Correct the spec, or filter the rows."
-                typeError "An aggregate reads a column that is not int, float or decimal." ]
+                typeError
+                    "An aggregate answers a type a summary does not state (only int32, float and decimal), or a slot is bound to a value of another type."
+                aggError "An aggregate reads a column of a type it does not take, or a weight it may not."
+                overflow "An aggregate's answer leaves its range, as the aggregate's own card states."
+                unbound ]
           |> gives
               "The replicates (one row per group and replicate) or the summary (one row per group and aggregate)."
               [ "replicate", "In replicates: the replicate, numbered from one."
@@ -524,7 +584,15 @@ module internal PipelineTexts =
         |> gives "One value per group of the step that carries the aggregate (groupBy, pivot or bootstrap)." []
         |> shows table
 
-    let private numericOnly = aggError "The column is not int, int64, float or decimal."
+    let private numericOnly =
+        aggError
+            "The column is not int32, int64, float or decimal, or a weight column is named: this aggregate reads none."
+
+    let private noWeight =
+        aggError "A weight column is named: this aggregate reads none."
+
+    let private pastFloat =
+        overflow "A decimal value lies past the float range, which the float answer cannot read."
 
     let private skipsNulls =
         "Nulls are skipped; a group whose values are all null answers null."
@@ -534,25 +602,29 @@ module internal PipelineTexts =
           "A row whose value is null is skipped with its weight; a group whose weights are all zero answers null."
           "A pivot refuses it: a pivot carries no weight." ]
 
-    let private weightedRefusals =
+    let private weightedRefusals (overflowWhen: string) =
         refuses
-            [ aggError "The column is not numeric, a weight is negative, or the aggregate names no weight column."
-              overflow "The weighted total leaves the float range." ]
+            [ aggError
+                  "The column is not a number; the aggregate names no weight column; or a weight is negative, not a finite number, or of a type that is not a number."
+              overflow overflowWhen ]
 
     let private aggregates: CardText list =
         [ aggregate "sum" "The total of a group's values." "What do the values add up to in each group?" false
           |> refuses
               [ numericOnly
-                overflow "An int32 total leaves the int32 range, or a float total leaves the float range." ]
+                overflow
+                    "An int32 total leaves the int32 range; or an int64 or float group's running total, added in row order, leaves its range (for a float, while every value is finite), though the total itself may be in range." ]
           |> reads
               [ skipsNulls
-                "An int column sums to an int, a decimal column exactly to a decimal, a float column to a float; NaN propagates." ]
+                "An int32 or decimal column sums exactly, and an int32 one is refused only where the total leaves the int32 range; NaN propagates."
+                "An int64 group is added in row order and refused where the running total leaves the int64 range: the largest int64, 1, -5 is refused, and the largest int64, -5, 1 answers."
+                "A float group is added in row order: 1.7e308, 1.7e308, -1.7e308 is refused, though its total is 1.7e308, and 1.7e308, -1.7e308, 1.7e308 answers 1.7e308." ]
               [ "{name} is the total of {of} in each group." ]
               []
           |> example "groupby-sum-float" "Sum a float column" "Each group's values are added."
 
           aggregate "mean" "The arithmetic mean of a group's values." "What is the average value in each group?" false
-          |> refuses [ numericOnly ]
+          |> refuses [ numericOnly; pastFloat ]
           |> reads
               [ skipsNulls; "The answer is a float; NaN propagates." ]
               [ "{name} is the mean of {of} in each group." ]
@@ -560,6 +632,7 @@ module internal PipelineTexts =
           |> example "groupby-mean-float" "Mean per group" "Each group's values are averaged."
 
           aggregate "min" "The smallest of a group's values." "What is the smallest value in each group?" false
+          |> refuses [ noWeight ]
           |> reads
               [ skipsNulls
                 "The answer keeps the column's type; strings compare by the pinned order."
@@ -569,6 +642,7 @@ module internal PipelineTexts =
           |> example "groupby-min-max" "Minimum and maximum" "Each group's smallest and largest value."
 
           aggregate "max" "The largest of a group's values." "What is the largest value in each group?" false
+          |> refuses [ noWeight ]
           |> reads
               [ skipsNulls
                 "The answer keeps the column's type; strings compare by the pinned order."
@@ -582,6 +656,7 @@ module internal PipelineTexts =
               "The number of a group's values that are not null."
               "How many values does each group hold?"
               false
+          |> refuses [ noWeight ]
           |> reads
               [ "Nulls are not counted; NaN is." ]
               [ "{name} counts the values of {of} that are present." ]
@@ -589,7 +664,7 @@ module internal PipelineTexts =
           |> example "groupby-count-nonnull" "Count present values" "Nulls are not counted."
 
           aggregate "median" "The middle of a group's values." "What is the median value in each group?" false
-          |> refuses [ numericOnly ]
+          |> refuses [ numericOnly; pastFloat ]
           |> reads
               [ skipsNulls
                 "The answer is a float; with an even count it is the mean of the two middle values." ]
@@ -602,16 +677,18 @@ module internal PipelineTexts =
               "The population standard deviation of a group's values."
               "How spread out are the values in each group?"
               false
-          |> refuses [ numericOnly ]
+          |> refuses [ numericOnly; pastFloat ]
           |> reads
               [ skipsNulls
                 "It divides by the count, not the count less one: the population form."
-                "The answer is a float; NaN or an infinity answers NaN." ]
+                "The answer is a float; NaN or an infinity answers NaN."
+                "Each deviation from the mean is squared as a float: a deviation below 2^-511 (about 1.49e-154) has a subnormal square and the answer loses precision, and one at or below about 1.57e-162 squares to zero, so 1e-200 and 3e-200 answer 0, not 1e-200." ]
               [ "{name} is the population standard deviation of {of}." ]
               [ "That it is the sample standard deviation: it divides by the count." ]
           |> example "groupby-median-stddev" "Median and standard deviation" "The median and the spread of each group."
 
           aggregate "first" "The value of a group's first row." "What value does each group's first row hold?" false
+          |> refuses [ noWeight ]
           |> reads
               [ "The first row in input order, its value null or not; the column's type is kept." ]
               []
@@ -619,6 +696,7 @@ module internal PipelineTexts =
           |> example "groupby-first-last" "First and last" "Each group's first and last values."
 
           aggregate "last" "The value of a group's last row." "What value does each group's last row hold?" false
+          |> refuses [ noWeight ]
           |> reads
               [ "The last row in input order, its value null or not; the column's type is kept." ]
               []
@@ -630,6 +708,7 @@ module internal PipelineTexts =
               "The number of distinct values a group holds, nulls not counted."
               "How many different values does each group hold?"
               false
+          |> refuses [ noWeight ]
           |> reads [ "Nulls are not counted; zero and negative zero are one value; NaN counts as a value." ] [] []
           |> example "transform-23-decimal-group-agg" "Distinct values" "Each group's distinct values are counted."
 
@@ -639,6 +718,7 @@ module internal PipelineTexts =
               "What is the weighted total in each group?"
               true
           |> weightedRefusals
+              "A product of a value and its weight, or the running total of the products, leaves the float range while every value is finite."
           |> reads weightedReads [] []
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
 
@@ -648,6 +728,7 @@ module internal PipelineTexts =
               "What is the weighted average in each group?"
               true
           |> weightedRefusals
+              "The total of the products of values and weights leaves the float range while every value is finite, though the mean may be in range: weights of 1e300 over values of 1e10 are refused."
           |> reads weightedReads [ "{name} is the mean of {of} weighted by the weight column." ] []
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
 
@@ -657,6 +738,7 @@ module internal PipelineTexts =
               "How spread out are the values in each group, weighted?"
               true
           |> weightedRefusals
+              "An intermediate of its two passes leaves the float range while every value is finite (the total of weights times values, a squared deviation from the weighted mean, a weight times it, or their total), though the variance may be in range: weights of 1e290 over deviations of 1e10 are refused, and the variance is 1e20."
           |> reads
               (weightedReads
                @ [ "It divides by the total weight: the population form, with no degrees-of-freedom correction." ])
@@ -670,8 +752,11 @@ module internal PipelineTexts =
               "How many equally weighted observations are these weights worth?"
               true
           |> weightedRefusals
+              "The square of the total weight, or the total of the squared weights, is not a finite number or is zero: a total weight above about 1.34e154 (whose square leaves the range), or weights so small every square is zero (each at or below about 1.57e-162)."
           |> reads
-              (weightedReads @ [ "Only the weights of rows whose value is present are read." ])
+              (weightedReads
+               @ [ "Only the weights of rows whose value is present are read."
+                   "The answer is the total weight squared over the total of the squared weights, each a float: below about 1.49e-154 a weight's square is subnormal and the answer loses precision (two weights of 1.6e-162 answer 1, not 2)." ])
               []
               [ "That it counts rows." ]
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights." ]
@@ -719,7 +804,14 @@ module internal PipelineTexts =
               "The running total of the partition's values up to the row."
               "What is the running total?"
               []
-          |> reads [ "Nulls add nothing, so a row before any present value answers zero; NaN propagates." ] [] []
+          |> refuses [ overflow "An int64 running total leaves the int64 range at some row." ]
+          |> reads
+              [ "Nulls add nothing, so a row before any present value answers zero; NaN propagates."
+                "Over a column that is not a number every row answers zero: no value is added."
+                "A float total is added in the partition's order and is not refused where it leaves the float range: it answers infinity, and a total that has left the range stays there (1.7e308, 1.7e308, -1.7e308 answers infinity at the third row, though the total is 1.7e308)."
+                "An int64 total is exact and refused where it leaves the int64 range." ]
+              []
+              [ "That a float total past the range is refused, as sum refuses it." ]
           |> example "window-cumsum" "Running total" "Each row holds the total so far."
 
           windowFn
@@ -728,9 +820,12 @@ module internal PipelineTexts =
               "What is the three-row moving average?"
               []
           |> reads
-              [ "Only present values are averaged; a window of nulls answers null; the answer is a float." ]
+              [ "Only present values are averaged; a window of nulls answers null."
+                "Over a column that is not a number every row answers null."
+                "The window's values are added first, left to right, and the total divided by their count: where that total leaves the float range the mean answers infinity though the mean is in range (1.7e308 three times answers infinity, not 1.7e308)." ]
               []
-              [ "That the window is wider than three rows." ]
+              [ "That the window is wider than three rows."
+                "That a mean of values in the float range is in the float range." ]
           |> example "window-rollingmean" "Moving average" "Each row averages itself and the two before."
 
           windowFn
@@ -778,7 +873,14 @@ module internal PipelineTexts =
           |> reads [ "Nulls carry the prior value forward; a leading run of nulls answers null." ] [] []
 
           windowFn "rollingSum" "The total over the row and the two before it." "What is the three-row moving total?" []
-          |> reads [ "Only present values are added; a window of nulls answers null; the answer is a float." ] [] []
+          |> refuses [ overflow "An int64 window's total leaves the int64 range." ]
+          |> reads
+              [ "Only present values are added; a window of nulls answers null."
+                "Over a column that is not a number every row answers null."
+                "Each window is added afresh, left to right: a float total past the float range answers infinity, not a refusal, and a later window that holds no such value answers its own total."
+                "An int64 total is exact and refused where it leaves the int64 range." ]
+              []
+              [ "That a float total past the range is refused, as sum refuses it." ]
           |> example "transform-225-int64-window" "Moving total" "Each row adds itself and the two before." ]
 
     // ---- the scalar functions ----------------------------------------------------------------
@@ -795,18 +897,47 @@ module internal PipelineTexts =
 
     let private nullIn = "A null argument answers null."
 
+    /// A function of a pure number given a column that states a unit.
+    let private dimensioned =
+        "UnitMismatch",
+        "An argument states a unit, and the function reads a pure number.",
+        "Divide by the unit, or convert to a column with no unit, first."
+
+    let private ofOneNumber =
+        refuses
+            [ typeError "The argument is not an int32 or a float."
+              "ArityError", "The function is not applied to one argument.", "Pass one number."
+              dimensioned ]
+
     let private scalars: CardText list =
         [ scalar "abs" "The absolute value." "How far is the number from zero?" "One number."
-          |> reads [ nullIn; "The type is kept." ] [] []
-          |> warns [ "The smallest int32 has no int32 absolute value; cast to int64 or float first." ]
+          |> refuses
+              [ typeError "The argument is not a number."
+                "ArityError", "The function is not applied to one argument.", "Pass one number."
+                overflow "The least int64 has no int64 absolute value." ]
+          |> reads
+              [ nullIn
+                "The least int32 is not refused: the evaluator raises an exception instead of a refusal." ]
+              []
+              []
+          |> warns
+              [ "The least int32 (-2147483648) has no int32 absolute value, and the evaluator raises an exception for it rather than refusing it by name; cast to int64 or float first." ]
           |> example "apply-abs" "Absolute value" "Negative values lose their sign."
 
           scalar
               "round"
-              "Rounds to the nearest whole number, halves away from zero."
+              "Rounds to a whole number, halves away from zero: a float is read as floor(x + 0.5), or ceil(x - 0.5) below zero."
               "What is the number rounded?"
               "One number."
-          |> reads [ nullIn; "Halves round away from zero; the type is kept." ] [] [ "That halves round to even." ]
+          |> reads
+              [ nullIn
+                "Halves round away from zero. An int64 and a decimal round exactly."
+                "A float is rounded as floor(x + 0.5), or ceil(x - 0.5) below zero, in float arithmetic, which answers the nearest whole number for every float but two kinds: the largest float below one half, 0.49999999999999994, answers 1 (its negative answers -1), and an odd whole float whose magnitude lies between 2^52 and 2^53 answers the next whole number away from zero (4503599627370497 answers 4503599627370498)." ]
+              []
+              [ "That halves round to even."
+                "That every float answers its nearest whole number." ]
+          |> warns
+              [ "Two kinds of float are rounded one away from their nearest whole number: plus or minus 0.49999999999999994, and the odd whole floats between 2^52 and 2^53 in magnitude." ]
           |> example "apply-round" "Round" "Each value is rounded to a whole number."
 
           scalar
@@ -814,11 +945,11 @@ module internal PipelineTexts =
               "The largest whole number not above the value."
               "What is the number rounded down?"
               "One number."
-          |> reads [ nullIn; "The type is kept." ] [] []
+          |> reads [ nullIn ] [] []
           |> example "apply-floor-ceil" "Floor and ceiling" "Values rounded down and up."
 
           scalar "ceil" "The smallest whole number not below the value." "What is the number rounded up?" "One number."
-          |> reads [ nullIn; "The type is kept." ] [] []
+          |> reads [ nullIn ] [] []
           |> example "apply-floor-ceil" "Floor and ceiling" "Values rounded down and up."
 
           scalar "length" "The length of a string." "How long is the string?" "One string."
@@ -883,7 +1014,11 @@ module internal PipelineTexts =
               "Two dates: the start, then the end."
           |> reads [ nullIn; "The answer is the second date less the first, in days." ] [] []
 
-          scalar "sqrt" "The non-negative square root." "What is the square root?" "One number, not a decimal."
+          scalar
+              "sqrt"
+              "The non-negative square root."
+              "What is the square root?"
+              "One int32 or float; an int64 or a decimal is refused."
           |> reads [ nullIn; "A negative argument answers null; the answer is a float." ] [] []
           |> example
               "transform-233-int64-sqrt-refused"
@@ -895,7 +1030,15 @@ module internal PipelineTexts =
               "The smallest of the arguments."
               "Which argument is smallest?"
               "One or more values of comparable types."
-          |> reads [ nullIn; "The winning value keeps its type." ] [] []
+          |> refuses
+              [ typeError "The arguments have no common type."
+                "ArityError", "The function is applied to no argument.", "Pass at least one argument."
+                unitMismatch ]
+          |> reads
+              [ nullIn
+                "Each row answers the winning argument's value in its own type; a column's type is the widest of the types its rows' winners have (int32 widens to int64, float or decimal, int64 to decimal)." ]
+              []
+              []
           |> example "transform-216-int64-scalar" "Least" "The smallest argument."
 
           scalar
@@ -907,7 +1050,11 @@ module internal PipelineTexts =
               [ typeError "The arguments have no common type."
                 "ArityError", "The function is applied to no argument.", "Pass at least one argument."
                 unitMismatch ]
-          |> reads [ nullIn; "The winning value keeps its type." ] [] []
+          |> reads
+              [ nullIn
+                "Each row answers the winning argument's value in its own type; a column's type is the widest of the types its rows' winners have (int32 widens to int64, float or decimal, int64 to decimal)." ]
+              []
+              []
           |> example "transform-64-unit-greatest-refused" "A refused greatest" "Two different units are refused."
 
           scalar
@@ -922,18 +1069,27 @@ module internal PipelineTexts =
 
           scalar "pow" "A number raised to a power." "What is the base to this power?" "The base, then the exponent."
           |> refuses
-              [ typeError "An argument is not numeric, or is a decimal."
+              [ typeError
+                    "An argument is not a number or is a decimal; an int64 exponent; or an int64 base under an exponent that is not an int32 at or above zero."
                 "ArityError", "The function is not applied to two arguments.", "Pass the base and the exponent."
-                overflow "An int base to a non-negative int exponent leaves the int32 range." ]
+                overflow
+                    "An int32 base under an int32 exponent at or above zero leaves the int32 range, or an int64 base under one leaves the int64 range."
+                dimensioned ]
           |> reads
               [ nullIn
-                "An int base under a non-negative int exponent answers an int; under a negative one a float."
+                "An int32 base under an int32 exponent at or above zero answers an int32, and under a negative one a float."
+                "An int64 base under an int32 exponent at or above zero answers an int64, exactly; under a negative or a float exponent it is refused, and so is an int64 exponent under any base: cast to float first."
                 "Outside the reals (a negative base to a fractional power, zero to a negative one) answers null." ]
               []
               []
           |> example "transform-75-power-float-exponent" "A fractional power" "A float exponent."
 
-          scalar "exp" "e raised to the value." "What is e to this power?" "One number, not a decimal."
+          scalar
+              "exp"
+              "e raised to the value."
+              "What is e to this power?"
+              "One int32 or float; an int64 or a decimal is refused."
+          |> ofOneNumber
           |> reads
               [ nullIn
                 "Overflow answers infinity and underflow zero; the answer is a float." ]
@@ -941,11 +1097,21 @@ module internal PipelineTexts =
               []
           |> example "transform-76-power-exp" "Exponential" "e to each value."
 
-          scalar "ln" "The natural logarithm." "What is the natural logarithm?" "One number, not a decimal."
+          scalar
+              "ln"
+              "The natural logarithm."
+              "What is the natural logarithm?"
+              "One int32 or float; an int64 or a decimal is refused."
+          |> ofOneNumber
           |> reads [ nullIn; "Zero and below answer null; the answer is a float." ] [] []
           |> example "transform-77-power-ln-log10" "Logarithms" "Natural and base-ten logarithms."
 
-          scalar "log10" "The base-ten logarithm." "What is the base-ten logarithm?" "One number, not a decimal."
+          scalar
+              "log10"
+              "The base-ten logarithm."
+              "What is the base-ten logarithm?"
+              "One int32 or float; an int64 or a decimal is refused."
+          |> ofOneNumber
           |> reads [ nullIn; "Zero and below answer null; the answer is a float." ] [] []
           |> example "transform-77-power-ln-log10" "Logarithms" "Natural and base-ten logarithms."
 
@@ -966,15 +1132,29 @@ module internal PipelineTexts =
 
     // ---- the fit families and links ----------------------------------------------------------
 
+    /// A fitted mean or linear predictor past the float range.
+    let private fitOverflow =
+        overflow
+            "A fitted mean or linear predictor leaves the float range, as under a separation or responses near the range's top."
+
+    let private alsoRefuses (xs: (string * string * string) list) =
+        update (fun a ->
+            { a with
+                Refusals = a.Refusals @ (xs |> List.map (fun (n, s, r) -> Author.refusal n s r)) })
+
     let private family (token: string) (summary: string) (args: (string * string) list) =
         card (sprintf "FitFamily.%s" token) summary "Which distribution does the response follow?" args
         |> refuses
-            [ "UnsupportedFit", "The family is fitted under a link it does not admit.", "Choose an admitted link." ]
+            [ "UnsupportedFit", "The family is fitted under a link it does not admit.", "Choose an admitted link."
+              "FitError",
+              "A fit under the family does not converge, a response lies outside the family's domain, or the family's parameter is outside its range.",
+              "Fit a response the family reads, or correct its parameter." ]
         |> gives "A fit step's tables, under this family." []
         |> shows table
 
     let private families: CardText list =
         [ family "gaussian" "The normal family: constant variance; under the identity link, ordinary least squares." []
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-118-fit-grouped-summary" "A gaussian fit" "Ordinary least squares per group."
           family
               "poisson"
@@ -982,12 +1162,14 @@ module internal PipelineTexts =
               []
           |> example "transform-131-fit-poisson-summary" "A Poisson fit" "A count response under the log link."
           family "gamma" "The gamma family for positive responses: the variance grows with the square of the mean." []
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-170-fit-gamma-inverse" "A gamma fit" "A positive response under the inverse link."
           family
               "tweedie"
               "The Tweedie family of a power: the variance grows with the mean to that power."
               [ "power",
                 "The variance power: at or below zero, or at or above one; a power strictly between zero and one, or not finite, is refused." ]
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-151-fit-tweedie" "A Tweedie fit" "A Tweedie response under the log link."
           family
               "quasiPoisson"
@@ -995,11 +1177,13 @@ module internal PipelineTexts =
               []
           |> example "transform-150-fit-quasipoisson-summary" "A quasi-Poisson fit" "Counts with estimated dispersion."
           family "binomial" "The binomial family for proportions between zero and one, the dispersion fixed at one." []
+          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-167-fit-binomial-proportion"
               "A binomial fit"
               "A proportion response under the logit link."
           family "quasiBinomial" "The quasi-binomial family: the binomial's shape, the dispersion estimated." []
+          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-166-fit-quasibinomial-summary"
               "A quasi-binomial fit"
@@ -1008,6 +1192,7 @@ module internal PipelineTexts =
               "inverseGaussian"
               "The inverse Gaussian family for positive responses: the variance grows with the cube of the mean."
               []
+          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-171-fit-inverse-gaussian-summary"
               "An inverse Gaussian fit"
@@ -1017,17 +1202,23 @@ module internal PipelineTexts =
               "The negative binomial family for overdispersed counts: the variance is the mean plus its square over theta."
               [ "theta",
                 "A fixed theta, strictly positive (zero is refused); omitted, theta is estimated with the coefficients." ]
+          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-174-fit-negbin-summary"
               "A negative binomial fit"
-              "Theta estimated beside the coefficients." ]
+              "Theta estimated beside the coefficients."
+          |> warns
+              [ "With theta estimated, every iteration adds one term per unit of each count: the work grows with the counts, and nothing bounds it. Counts near 1e6 take seconds, counts near 1e10 answered nothing within twenty seconds, and a count above 2^53 never answers, since the term's counter stops growing there. It is not refused." ] ]
 
     let private link (token: string) (summary: string) =
         card (sprintf "FitLink.%s" token) summary "How does the linear predictor map to the mean?" []
         |> refuses
             [ "UnsupportedFit",
               "The link is fitted under a family that does not admit it.",
-              "Choose a family that admits the link." ]
+              "Choose a family that admits the link."
+              "FitError",
+              "A fit under the link does not converge, or a fitted mean leaves what the link and family admit.",
+              "Fit a response the pair reads, or raise the iteration bound." ]
         |> gives "A fit step's tables, under this link." []
         |> shows table
 
@@ -1035,19 +1226,25 @@ module internal PipelineTexts =
         [ link "identity" "The mean is the linear predictor."
           |> example "transform-118-fit-grouped-summary" "The identity link" "A gaussian fit under the identity link."
           link "log" "The log of the mean is the linear predictor."
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-131-fit-poisson-summary" "The log link" "A Poisson fit under the log link."
           link "logit" "The log-odds of the mean is the linear predictor."
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-167-fit-binomial-proportion" "The logit link" "A binomial fit under the logit link."
           link "probit" "The standard normal quantile of the mean is the linear predictor."
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-164-fit-probit-summary" "The probit link" "A binomial fit under the probit link."
           link "cloglog" "The complementary log-log of the mean is the linear predictor."
+          |> alsoRefuses [ fitOverflow ]
           |> example
               "transform-165-fit-cloglog-fitted"
               "The cloglog link"
               "A binomial fit under the complementary log-log link."
           link "inverse" "The reciprocal of the mean is the linear predictor."
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-170-fit-gamma-inverse" "The inverse link" "A gamma fit under the inverse link."
           link "inverseSquare" "The reciprocal of the squared mean is the linear predictor."
+          |> alsoRefuses [ fitOverflow ]
           |> example "transform-171-fit-inverse-gaussian-summary" "The inverse-square link" "An inverse Gaussian fit."
           link "sqrt" "The square root of the mean is the linear predictor."
           |> example

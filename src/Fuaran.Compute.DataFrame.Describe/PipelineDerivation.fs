@@ -171,10 +171,15 @@ module internal PipelineDerivation =
                     (String.concat ", " ok))
         | _ -> None
 
-    /// One text resolved into the author's part of a card: its examples read from the extract, and the
-    /// derived line of a family or a link appended to where it does not apply. Every example the extract
+    /// One text resolved into the author's part of a card: its examples read from the extract, the
+    /// derived line of a family or a link appended to where it does not apply, and the derived answer
+    /// types of a function (`PipelineTyping`) appended to its reading rules. Every example the extract
     /// does not hold is a reason.
-    let internal authored (examples: Map<string, JVal * string>) (text: CardText) : Result<Authored, string list> =
+    let internal authored
+        (examples: Map<string, JVal * string>)
+        (typing: Map<string, string>)
+        (text: CardText)
+        : Result<Authored, string list> =
         let missing =
             text.Examples
             |> List.filter (fun e -> not (examples.ContainsKey e.Vector))
@@ -194,6 +199,9 @@ module internal PipelineDerivation =
                     Applicability =
                         { a.Applicability with
                             DoesNotApply = a.Applicability.DoesNotApply @ Option.toList (pairLine a.Operation) }
+                    Interpretation =
+                        { a.Interpretation with
+                            Rules = a.Interpretation.Rules @ Option.toList (typing.TryFind a.Operation) }
                     Examples =
                         text.Examples
                         |> List.map (fun e ->
@@ -208,17 +216,27 @@ module internal PipelineDerivation =
 
     /// Everything one derivation reads, so the suite can change any part and watch the cards move.
     type internal Inputs =
-        { Sources: PipelineSources
-          Cases: (PipelineGroup * Sampled<obj> list) list
-          Texts: CardText list
-          Examples: string }
+        {
+            Sources: PipelineSources
+            Cases: (PipelineGroup * Sampled<obj> list) list
+            Texts: CardText list
+            Examples: string
+            /// The answer types of every function, by operation, as `PipelineTyping` reads them.
+            Typing: Lazy<Map<string, string>>
+        }
+
+    /// The answer types of every function of this package's texts, read from the dataframe's evaluator.
+    let internal typing: Lazy<Map<string, string>> =
+        lazy
+            (PipelineTyping.lines DataFrame.evalPipeline (PipelineTexts.all |> List.map (fun t -> t.Authored.Operation)))
 
     /// This package's own inputs.
     let internal inputs () : Inputs =
         { Sources = PipelineDeclarations.sources
           Cases = PipelineDeclarations.all
           Texts = PipelineTexts.all
-          Examples = examplesText.Value }
+          Examples = examplesText.Value
+          Typing = typing }
 
     /// What one derivation answers: the census's findings, the declarations' findings, the texts'
     /// findings, and the roster law's set (the declarations published, the texts authored).
@@ -240,7 +258,7 @@ module internal PipelineDerivation =
             | Ok m -> m, []
             | Error e -> Map.empty, [ e ]
 
-        let texts = inputs.Texts |> List.map (authored examples)
+        let texts = inputs.Texts |> List.map (authored examples inputs.Typing.Value)
 
         { Census = PipelineDeclarations.census inputs.Cases
           Undeclared =

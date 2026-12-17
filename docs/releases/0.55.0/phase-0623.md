@@ -8,6 +8,10 @@
   (`compute.transform.group-by`), and `PipelineCards.document` is the canonical document.
 - **The record is Describe's.** The card record, its derivation, its hash and its roster law are
   `Fuaran.Compute.Describe`'s, taken by package at the mathematics pin. That pin rises from `0.55.0` to `0.57.0`.
+- **What a card states is the evaluator's.** Each function card's answer type, by its argument's type, is read
+  from the evaluator. Each card names every refusal the evaluator answers for its member over a wide sweep, and the
+  suite goes red on one it leaves out or names in vain. The limits a card states (round's two failing kinds of
+  float, the float window totals past the range, stddev's and effective-n's lower ends) are pinned from both sides.
 - **A committed card document.** `conformance/cards/compute-pipeline-cards.json` is written by `--emit-laws`, with
   the extract of law vectors the examples are drawn from, and held fresh by the suite. The format's schemas are pinned
   beside it at `method-card-v1/`.
