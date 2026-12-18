@@ -516,7 +516,8 @@ module internal PipelineTexts =
           |> gives
               "The output table: the rows with their cluster, each cluster's centre, or one summary row per group."
               [ "cluster", "The cluster, numbered from one in the order clusters were seeded."
-                "withinSS", "The within-cluster sum of squares." ]
+                "withinSS",
+                "The within-cluster sum of squares; infinity where it is past the float range, though the clusters and centres are answered." ]
           |> reads
               [ "A cluster number is a label: it states no order of size or position."
                 "Standardising and clustering run in float arithmetic. Where either leaves the float range (a total, a distance or a centre past the largest float, or a squared difference below the least normal one with the values below one half), it is run again over the values multiplied by one power of two that brings the largest into [1/2, 1), which moves no comparison and no draw; the centres are scaled back exactly and the sums of squares by the factor's square."
@@ -824,7 +825,7 @@ module internal PipelineTexts =
           |> reads
               [ "Only present values are averaged; a window of nulls answers null."
                 "Over a column that is not a number every row answers null."
-                "The window's values are added left to right and the total divided by their count. Where that total leaves the float range while every value is finite, the values are added at a quarter and the mean scaled back by four, which keeps the same roundings: 1.7e308 three times answers 1.6999999999999997e308, the last bit total-over-count keeps for that value, and 1.7e308, 1.7e308, -1.7e308 answers 1.7e308 / 3."
+                "The window's values are added left to right and the total divided by their count. Where that total leaves the float range while every value is finite, the values are added at a quarter and the mean scaled back by four, which rounds as the total over the count does: the answer can be one unit in the last place from the exact mean, as it can within the range. 1.7e308 three times answers 1.6999999999999997e308, one unit below 1.7e308, and 1.7e308, 1.7e308, -1.7e308 answers 1.7e308 / 3."
                 "A window holding an infinity or NaN answers as its total does." ]
               []
               [ "That the window is wider than three rows." ]

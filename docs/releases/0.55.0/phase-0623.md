@@ -27,6 +27,12 @@
   the extract of law vectors the examples are drawn from, and held fresh by the suite. The format's schemas are pinned
   beside it at `method-card-v1/`.
 
+- **No partitioned window answered wrongly.** A report that `Window` partitioned by a key answered differently
+  between calls in `0.54.0` traced to how its probe built the key column, not to the evaluator: on 64-bit ARM the
+  .NET 10 JIT's optimised code for `Int(k % 2)` inside a list expression can answer -1 for an odd `k`. A consumer on
+  `0.54.0` need not act on the evaluator's account; one that builds cells that way on ARM64 should check its own
+  data. The suite now evaluates every keyed step thousands of times in one process and requires one answer.
+
 **What a consumer does.** Nothing, unless it wants the cards: then it references the new package. No member of an
 existing package and no wire byte moves. A consumer that recorded one of the four corrected answers above records
 the new one; a consumer that caught the exception from `abs` or `kmeans` receives the named refusal or the answer. A consumer that pins the mathematics itself moves that pin to
