@@ -390,6 +390,29 @@ module TransformVectorSample =
           "int64-window-overflow-refused"
           "int64-cast-overflow-refused" ]
 
+    /// The downsampling shapes (Phase 852, `docs/decisions/D0852.1.md`), one vector each after the 64-bit
+    /// integer ones, each over its own series: `Lttb` over a monotone series, a spike and a trough narrower
+    /// than a bucket, an equal-area tie, repeated instants with fractions, gaps and withheld rows, and a
+    /// series within its threshold; `EnvelopeBin` over the spike, the instants, the gaps and withheld rows,
+    /// a date ordering with decimal values, and an ordering of one value with 64-bit integer values; and the
+    /// refusals by name.
+    let private downsampleShapeNames =
+        [ "lttb-monotone"
+          "lttb-spike"
+          "lttb-tie"
+          "lttb-instants"
+          "lttb-gaps-withheld"
+          "lttb-within-threshold"
+          "envelope-spike"
+          "envelope-instants"
+          "envelope-gaps-withheld"
+          "envelope-date-decimal"
+          "envelope-one-span"
+          "lttb-threshold-refused"
+          "envelope-buckets-refused"
+          "lttb-decreasing-refused"
+          "envelope-withheld-type-refused" ]
+
     /// Every shape after the base draws, in the order the iterations take them.
     let private drawnShapeNames =
         decimalShapeNames
@@ -408,6 +431,7 @@ module TransformVectorSample =
         @ seededShapeNames
         @ weightedShapeNames
         @ int64ShapeNames
+        @ downsampleShapeNames
 
     /// Every shape a vector is rendered for, in the order the iterations take them.
     let shapeNames = baseShapeNames @ drawnShapeNames
@@ -1784,6 +1808,193 @@ module TransformVectorSample =
                | Error e -> "error " + DataFrame.errorString e))
         |> String.concat "\n"
 
+    /// A downsampling series (Phase 852): a row id `i`, the ordering `x` of `xType`, the value `y` of `yType`
+    /// and the withheld flag `h`.
+    let private downsampleSeries
+        (xType: ColumnType)
+        (xs: Cell list)
+        (yType: ColumnType)
+        (ys: Cell list)
+        (held: Cell list)
+        : Table =
+        { Schema =
+            [ Field.create "i" IntType
+              Field.create "x" xType
+              Field.create "y" yType
+              Field.create "h" BoolType ]
+          Columns =
+            [ KitColumn.create "i" IntType [ for k in 0 .. xs.Length - 1 -> Int k ]
+              KitColumn.create "x" xType xs
+              KitColumn.create "y" yType ys
+              KitColumn.create "h" BoolType held ] }
+
+    /// A float series over the int ordering `0 .. n - 1`, `nan` marking a null value; `held` names the
+    /// withheld rows.
+    let private downsampleFloats (ys: float list) (held: int list) : Table =
+        downsampleSeries
+            IntType
+            [ for k in 0 .. ys.Length - 1 -> Int k ]
+            FloatType
+            (ys |> List.map (fun y -> if System.Double.IsNaN y then Null else Float y))
+            [ for k in 0 .. ys.Length - 1 -> Bool(List.contains k held) ]
+
+    /// Ten instants with repeats and fractions (`…01.5Z` is above `…01Z` in time and below it as text).
+    let private downsampleInstants: Table =
+        downsampleSeries
+            (TimestampType TimeUnit.Milliseconds)
+            ([ "2026-03-01T00:00:00Z"
+               "2026-03-01T00:00:00Z"
+               "2026-03-01T00:00:01Z"
+               "2026-03-01T00:00:01.5Z"
+               "2026-03-01T00:00:01.5Z"
+               "2026-03-01T00:00:03Z"
+               "2026-03-01T00:00:03Z"
+               "2026-03-01T00:00:04Z"
+               "2026-03-01T00:00:06Z"
+               "2026-03-01T00:00:06.25Z" ]
+             |> List.map Timestamp)
+            FloatType
+            ([ 1.0; 5.0; 2.0; 8.0; -3.0; 4.0; 4.0; 0.0; 7.0; 2.0 ] |> List.map Float)
+            (List.replicate 10 (Bool false))
+
+    /// Gaps (rows 3 and 4, a null value; row 9, a null ordering) and withheld rows (6 and 12).
+    let private downsampleGaps: Table =
+        let ys =
+            [ 1.0
+              3.0
+              2.0
+              nan
+              nan
+              5.0
+              9.0
+              4.0
+              6.0
+              2.5
+              2.0
+              8.0
+              1.0
+              7.0
+              3.0
+              6.5 ]
+
+        downsampleSeries
+            IntType
+            [ for k in 0 .. ys.Length - 1 -> if k = 9 then Null else Int k ]
+            FloatType
+            (ys |> List.map (fun y -> if System.Double.IsNaN y then Null else Float y))
+            [ for k in 0 .. ys.Length - 1 -> Bool(k = 6 || k = 12) ]
+
+    /// A downsampling shape's series and its pipeline (Phase 852).
+    let private downsampleSample (shape: string) : Table * Transform list =
+        let lttb n = LttbSpec.create "x" "y" n
+        let envelope n = EnvelopeBinSpec.create "x" "y" n
+
+        let spike =
+            downsampleFloats
+                [ for k in 0..19 ->
+                      if k = 7 then 100.0
+                      elif k = 13 then -50.0
+                      else 0.0 ]
+                []
+
+        match shape with
+        | "lttb-monotone" -> downsampleFloats [ for k in 0..11 -> float (k * k) ] [], [ Lttb(lttb 5) ]
+        | "lttb-spike" -> spike, [ Lttb(lttb 6) ]
+        | "lttb-tie" -> downsampleFloats [ 0.0; 1.0; -1.0; 0.0; 2.0; -2.0; 0.0 ] [], [ Lttb(lttb 4) ]
+        | "lttb-instants" -> downsampleInstants, [ Lttb(lttb 4) ]
+        | "lttb-gaps-withheld" -> downsampleGaps, [ Lttb { lttb 6 with Withheld = Some "h" } ]
+        | "lttb-within-threshold" -> downsampleFloats [ 3.0; -1.0; 4.0 ] [], [ Lttb(lttb 3) ]
+        | "envelope-spike" -> spike, [ EnvelopeBin(envelope 3) ]
+        | "envelope-instants" -> downsampleInstants, [ EnvelopeBin(envelope 2) ]
+        | "envelope-gaps-withheld" -> downsampleGaps, [ EnvelopeBin { envelope 3 with Withheld = Some "h" } ]
+        | "envelope-date-decimal" ->
+            downsampleSeries
+                DateType
+                [ for d in 1..9 -> Date(sprintf "2026-01-%02d" d) ]
+                DecimalType
+                ([ "1.5"; "0.25"; "7"; "-2"; "3.125"; "3.125"; "0"; "12.5"; "1" ]
+                 |> List.map Decimal)
+                (List.replicate 9 (Bool false)),
+            [ EnvelopeBin(envelope 2) ]
+        | "envelope-one-span" ->
+            downsampleSeries
+                IntType
+                (List.replicate 6 (Int 4))
+                Int64Type
+                ([ 9007199254740993L; -3L; 5L; 9007199254740993L; -3L; 0L ] |> List.map Int64)
+                (List.replicate 6 (Bool false)),
+            [ EnvelopeBin(envelope 5) ]
+        | "lttb-threshold-refused" -> spike, [ Lttb(lttb 2) ]
+        | "envelope-buckets-refused" -> spike, [ EnvelopeBin(envelope 0) ]
+        | "lttb-decreasing-refused" ->
+            downsampleSeries
+                IntType
+                [ Int 0; Int 5; Null; Int 4 ]
+                FloatType
+                [ Float 0.0; Float 1.0; Float 2.0; Float 3.0 ]
+                (List.replicate 4 (Bool false)),
+            [ Lttb(lttb 3) ]
+        | _ -> spike, [ EnvelopeBin { envelope 2 with Withheld = Some "y" } ]
+
+    /// A long drawn series for the node leg (Phase 852): `n` rows whose ordering steps by a quarter, a
+    /// half or not at all, with values from integer arithmetic alone (so every host builds the same
+    /// floats), a gap every 97 rows and a withheld row every 211.
+    let downsampleLong (n: int) : Table =
+        downsampleSeries
+            FloatType
+            [ for k in 0 .. n - 1 -> Float(float (k - k / 3) * 0.25) ]
+            FloatType
+            [ for k in 0 .. n - 1 ->
+                  if k % 97 = 50 then
+                      Null
+                  else
+                      Float(float ((k * 7919) % 2003 - 1001) / 8.0 + (if k % 389 = 0 then 5000.0 else 0.0)) ]
+            [ for k in 0 .. n - 1 -> Bool(k % 211 = 100) ]
+
+    /// Every downsampling shape's answer, one line each, as `seededRender` renders the seeded shapes'
+    /// (Phase 852): the node leg prints it under Fable and the suite holds it equal to this host's, line for
+    /// line. Each line also carries the pipeline's wire string and whether it decodes to the pipeline it
+    /// encodes. Two more lines carry the ids each step keeps of `downsampleLong 5000`.
+    let downsampleRender () : string =
+        let shapes =
+            downsampleShapeNames
+            |> List.map (fun shape ->
+                let table, pipeline = downsampleSample shape
+                let wire = DataFrameCodec.encodePipeline pipeline
+
+                shape
+                + " "
+                + wire
+                + (if DataFrameCodec.decodePipeline wire = Ok pipeline then
+                       " round-trips "
+                   else
+                       " DOES-NOT-ROUND-TRIP ")
+                + (match DataFrame.evalPipeline pipeline table with
+                   | Ok t -> ColumnCodec.encode (Embedded t)
+                   | Error e -> "error " + DataFrame.errorString e))
+
+        let long = downsampleLong 5000
+
+        let ids (step: Transform) =
+            match DataFrame.evalPipeline [ step; Project [ "i", "i" ] ] long with
+            | Ok t -> ColumnCodec.encode (Embedded t)
+            | Error e -> "error " + DataFrame.errorString e
+
+        shapes
+        @ [ "lttb-long "
+            + ids (
+                Lttb
+                    { LttbSpec.create "x" "y" 300 with
+                        Withheld = Some "h" }
+            )
+            "envelope-long "
+            + ids (
+                EnvelopeBin
+                    { EnvelopeBinSpec.create "x" "y" 40 with
+                        Withheld = Some "h" }
+            ) ]
+        |> String.concat "\n"
+
     /// One drawn sample. The first sixteen iterations are the base shapes above; from there each
     /// takes the next decimal shape (Phase 277) over the decimal table, with three rows or more so
     /// that a present decimal exists for each refusal to meet. Both read the same two draws, so the
@@ -1818,6 +2029,8 @@ module TransformVectorSample =
                 (weightedTable, weightedPipelineOf shape), r2
             elif shape.StartsWith "int64-" then
                 (int64Table rows offset, int64PipelineOf shape rows offset), r2
+            elif shape.StartsWith "lttb-" || shape.StartsWith "envelope-" then
+                downsampleSample shape, r2
             else
                 (decimalTable rows offset, decimalPipelineOf shape rows offset), r2
 

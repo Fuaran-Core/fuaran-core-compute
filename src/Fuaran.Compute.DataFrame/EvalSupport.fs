@@ -85,6 +85,10 @@ type EvalError =
     /// cluster column, naming the row, or a replicate whose aggregate a summary cannot state, naming
     /// the group, the replicate and the aggregate.
     | BootstrapError of detail: string
+    /// An `Lttb` or an `EnvelopeBin` refused (Phase 852, `D852.1`): a threshold below three or a bucket
+    /// count below one, decided before any row is read, or a row whose ordering value decreases or whose
+    /// ordering or series value is not finite, naming the step's input row.
+    | DownsampleError of detail: string
 
 /// Derivations over an `EvalError` (Phase 743).
 [<RequireQualifiedAccess>]
@@ -115,6 +119,7 @@ module EvalError =
         | FitError _ -> "FitError"
         | KMeansError _ -> "KMeansError"
         | BootstrapError _ -> "BootstrapError"
+        | DownsampleError _ -> "DownsampleError"
 
 /// A curve prepared once per step (Phase 596, `DECISIONS.md` D48): the knots as arrays, and for a
 /// monotone cubic the tangent at every knot under the pinned slope rule.

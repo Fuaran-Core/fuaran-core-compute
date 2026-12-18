@@ -1083,6 +1083,9 @@ let private pTransformToModel (t: Transform) : ModelPipe.transform =
     // Phase 621 (D76): the model carries no seeded step; held by `SeededStepsTests`.
     | KMeans _
     | Bootstrap _ -> failtestf "not in the model (Phase 621, D76): %A" t
+    // Phase 852 (D852.1): the downsampling steps.
+    | Lttb _
+    | EnvelopeBin _ -> failtestf "not in the model (Phase 852, D852.1): %A" t
 
 let private pTransformOfModel (t: ModelPipe.transform) : Transform =
     match t with
@@ -1154,6 +1157,8 @@ let private pErrToModel (e: EvalError) : ModelPipe.eval_error =
     // Phase 621 (D76): a seeded step's refusals; no modelled pipeline reaches one.
     | KMeansError _
     | BootstrapError _ -> failtestf "not in the model (Phase 621, D76): %A" e
+    // Phase 852 (D852.1): a downsampling's refusal; no modelled pipeline reaches one.
+    | DownsampleError _ -> failtestf "not in the model (Phase 852, D852.1): %A" e
 
 let private pErrOfModel (e: ModelPipe.eval_error) : EvalError =
     match e with
@@ -1305,6 +1310,8 @@ let private pVerbTag (t: Transform) : string =
     | Predict _ -> "Predict"
     | KMeans _ -> "KMeans"
     | Bootstrap _ -> "Bootstrap"
+    | Lttb _ -> "Lttb"
+    | EnvelopeBin _ -> "EnvelopeBin"
 
 let rec private pExprTags (e: ColExpr) : string list =
     match e with
@@ -1485,14 +1492,17 @@ let private pLawVectors () : (string * Transform list * Table * bool) list =
                 | _ -> false)
 
         // Phase 592 (D53): a fit is outside the model too, held by `FitTests`; (Phase 597, D56) a
-        // prediction, held by `PredictTests`; and (Phase 621, D76) a seeded step, by `SeededStepsTests`.
+        // prediction, held by `PredictTests`; (Phase 621, D76) a seeded step, by `SeededStepsTests`; and
+        // (Phase 852, D852.1) a downsampling, by the node leg and `DataFrameTests`' downsampling family.
         let fits (p: Transform list) =
             p
             |> List.exists (function
                 | Fit _
                 | Predict _
                 | KMeans _
-                | Bootstrap _ -> true
+                | Bootstrap _
+                | Lttb _
+                | EnvelopeBin _ -> true
                 | _ -> false)
 
         // Phase 617 (D617.1): a weighted aggregate, or an aggregate naming a weight, is outside the
@@ -1524,8 +1534,9 @@ let private pLawVectors () : (string * Transform list * Table * bool) list =
 
 /// How many law vectors `pLawVectors` leaves out (Phase 596, D48): every curve shape, every
 /// named-function shape refused at registration, (Phase 592, D53) every fit shape, (Phase 597, D56)
-/// every predict shape, (Phase 621, D76) every seeded shape, (Phase 617, D617.1) every weighted shape and (Phase
-/// 895, D895.1) every 64-bit integer shape — counted from the shape names, so a
+/// every predict shape, (Phase 621, D76) every seeded shape, (Phase 617, D617.1) every weighted shape, (Phase
+/// 895, D895.1) every 64-bit integer shape and (Phase 852, D852.1) every downsampling shape — counted from the
+/// shape names, so a
 /// vector dropped for any other reason still turns a count red.
 let private pOutOfModelVectors () : int =
     [ 0 .. LawVectorExport.iterations - 1 ]
@@ -1539,7 +1550,9 @@ let private pOutOfModelVectors () : int =
         || shape.StartsWith "kmeans-"
         || shape.StartsWith "bootstrap-"
         || shape.StartsWith "weighted-"
-        || shape.StartsWith "int64-")
+        || shape.StartsWith "int64-"
+        || shape.StartsWith "lttb-"
+        || shape.StartsWith "envelope-")
     |> List.length
 
 /// The generated sample — the vectors' own draw recipe for the table (a tie-heavy string key, an

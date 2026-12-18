@@ -7,6 +7,7 @@
 ctor Fuaran.Compute.Agg..ctor(System.String, Fuaran.Core.AggFn, System.String, Microsoft.FSharp.Core.FSharpOption`1<System.String>)
 ctor Fuaran.Compute.BootstrapSpec..ctor(Microsoft.FSharp.Collections.FSharpList`1<System.String>, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Fuaran.Compute.Slot`1<System.Int32>, Fuaran.Compute.Slot`1<System.Int64>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Agg>, Microsoft.FSharp.Core.FSharpOption`1<System.Double>, Fuaran.Compute.BootstrapOutput)
 ctor Fuaran.Compute.ColumnKnowledge..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ColumnType>, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Microsoft.FSharp.Collections.FSharpMap`2<System.String, System.String>, Fuaran.Compute.Exactness)
+ctor Fuaran.Compute.EnvelopeBinSpec..ctor(System.String, System.String, Fuaran.Compute.Slot`1<System.Int32>, Microsoft.FSharp.Core.FSharpOption`1<System.String>)
 ctor Fuaran.Compute.FitControl..ctor(Fuaran.Compute.Slot`1<System.Int32>, Fuaran.Compute.Slot`1<System.Double>)
 ctor Fuaran.Compute.FitSpec..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, Fuaran.Compute.ColExpr>>, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1<System.String>, Microsoft.FSharp.Core.FSharpOption`1<System.String>, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Compute.ColExpr>, Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Compute.Slot`1<System.Double>>, Fuaran.Compute.FitFamily, Fuaran.Compute.FitLink, Fuaran.Compute.FitControl, Fuaran.Compute.FitOutput, Fuaran.Compute.FitStdErrors)
 ctor Fuaran.Compute.FnDef..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.FnParam>, Fuaran.Compute.ColExpr)
@@ -15,6 +16,7 @@ ctor Fuaran.Compute.HostRoundedDecision..ctor(System.Int32, System.String, Syste
 ctor Fuaran.Compute.IncrementalPlan..ctor(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.StepIncrementality>, Fuaran.Compute.IncrementalStrategy)
 ctor Fuaran.Compute.IncrementalStateKey..ctor(System.String, System.String)
 ctor Fuaran.Compute.KMeansSpec..ctor(Microsoft.FSharp.Collections.FSharpList`1<System.String>, Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, Fuaran.Compute.ColExpr>>, System.Boolean, Fuaran.Compute.Slot`1<System.Int32>, System.Int32, System.Int32, Fuaran.Compute.Slot`1<System.Int64>, System.Boolean, Fuaran.Compute.KMeansOutput)
+ctor Fuaran.Compute.LttbSpec..ctor(System.String, System.String, Fuaran.Compute.Slot`1<System.Int32>, Microsoft.FSharp.Core.FSharpOption`1<System.String>)
 ctor Fuaran.Compute.PivotSpec..ctor(Microsoft.FSharp.Collections.FSharpList`1<System.String>, System.String, System.String, Fuaran.Core.AggFn)
 ctor Fuaran.Compute.PlanDeclined..ctor(Fuaran.Compute.RewriteClass, System.Int32, System.String)
 ctor Fuaran.Compute.PlanReport..ctor(Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.Transform>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.PlanRewrite>, Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.PlanDeclined>)
@@ -82,6 +84,7 @@ field Fuaran.Compute.DeltaDefect+Tags.SchemeMismatch : System.Int32 (literal)
 field Fuaran.Compute.EvalError+Tags.AggError : System.Int32 (literal)
 field Fuaran.Compute.EvalError+Tags.ArityError : System.Int32 (literal)
 field Fuaran.Compute.EvalError+Tags.BootstrapError : System.Int32 (literal)
+field Fuaran.Compute.EvalError+Tags.DownsampleError : System.Int32 (literal)
 field Fuaran.Compute.EvalError+Tags.ExpansionTooLarge : System.Int32 (literal)
 field Fuaran.Compute.EvalError+Tags.FitError : System.Int32 (literal)
 field Fuaran.Compute.EvalError+Tags.FunctionError : System.Int32 (literal)
@@ -232,6 +235,7 @@ field Fuaran.Compute.Transform+Tags.Bootstrap : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Define : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Derive : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Distinct : System.Int32 (literal)
+field Fuaran.Compute.Transform+Tags.EnvelopeBin : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Except : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Filter : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Fit : System.Int32 (literal)
@@ -240,6 +244,7 @@ field Fuaran.Compute.Transform+Tags.Intersect : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Join : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.KMeans : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Limit : System.Int32 (literal)
+field Fuaran.Compute.Transform+Tags.Lttb : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Pivot : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Predict : System.Int32 (literal)
 field Fuaran.Compute.Transform+Tags.Project : System.Int32 (literal)
@@ -354,6 +359,9 @@ method Fuaran.Compute.DeltaCodec.decode(System.String) : Microsoft.FSharp.Core.F
 method Fuaran.Compute.DeltaCodec.decodeJson(Fuaran.Core.JVal) : Microsoft.FSharp.Core.FSharpResult`2<Fuaran.Compute.TableDelta, Fuaran.Core.ColumnError>
 method Fuaran.Compute.DeltaCodec.encode(Fuaran.Compute.TableDelta) : System.String
 method Fuaran.Compute.DeltaCodec.encodeJson(Fuaran.Compute.TableDelta) : Fuaran.Core.JVal
+method Fuaran.Compute.EnvelopeBinSpecModule.create(System.String, System.String, System.Int32) : Fuaran.Compute.EnvelopeBinSpec
+method Fuaran.Compute.EnvelopeBinSpecModule.slotParams(Fuaran.Compute.EnvelopeBinSpec) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
+method Fuaran.Compute.EnvelopeBinSpecModule.substituteSlots(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Cell>, Fuaran.Compute.EnvelopeBinSpec) : Fuaran.Compute.EnvelopeBinSpec
 method Fuaran.Compute.EvalErrorModule.kind(Fuaran.Compute.EvalError) : System.String
 method Fuaran.Compute.FitSpecModule.estimationResponse(Fuaran.Compute.FitSpec) : Fuaran.Compute.ColExpr
 method Fuaran.Compute.FitSpecModule.exprs(Fuaran.Compute.FitSpec) : Microsoft.FSharp.Collections.FSharpList`1<Fuaran.Compute.ColExpr>
@@ -399,6 +407,9 @@ method Fuaran.Compute.KMeansSpecModule.exprs(Fuaran.Compute.KMeansSpec) : Micros
 method Fuaran.Compute.KMeansSpecModule.mapExprs(Microsoft.FSharp.Core.FSharpFunc`2<Fuaran.Compute.ColExpr, Fuaran.Compute.ColExpr>, Fuaran.Compute.KMeansSpec) : Fuaran.Compute.KMeansSpec
 method Fuaran.Compute.KMeansSpecModule.slotParams(Fuaran.Compute.KMeansSpec) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 method Fuaran.Compute.KMeansSpecModule.substituteSlots(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Cell>, Fuaran.Compute.KMeansSpec) : Fuaran.Compute.KMeansSpec
+method Fuaran.Compute.LttbSpecModule.create(System.String, System.String, System.Int32) : Fuaran.Compute.LttbSpec
+method Fuaran.Compute.LttbSpecModule.slotParams(Fuaran.Compute.LttbSpec) : Microsoft.FSharp.Collections.FSharpList`1<System.String>
+method Fuaran.Compute.LttbSpecModule.substituteSlots(Microsoft.FSharp.Collections.FSharpMap`2<System.String, Fuaran.Core.Cell>, Fuaran.Compute.LttbSpec) : Fuaran.Compute.LttbSpec
 method Fuaran.Compute.MorselWorker.Listen(Microsoft.FSharp.Core.FSharpFunc`2<System.Object, Microsoft.FSharp.Core.Unit>) : System.Void
 method Fuaran.Compute.MorselWorker.Post(System.Object) : System.Void
 method Fuaran.Compute.MorselWorker.Stop() : System.Void
@@ -512,6 +523,10 @@ record-field Fuaran.Compute.ColumnKnowledge.Label #3 : Microsoft.FSharp.Core.FSh
 record-field Fuaran.Compute.ColumnKnowledge.Name #0 : System.String
 record-field Fuaran.Compute.ColumnKnowledge.Type #1 : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.ColumnType>
 record-field Fuaran.Compute.ColumnKnowledge.Unit #2 : Microsoft.FSharp.Core.FSharpOption`1<Fuaran.Core.UnitOfMeasure>
+record-field Fuaran.Compute.EnvelopeBinSpec.Buckets #2 : Fuaran.Compute.Slot`1<System.Int32>
+record-field Fuaran.Compute.EnvelopeBinSpec.Withheld #3 : Microsoft.FSharp.Core.FSharpOption`1<System.String>
+record-field Fuaran.Compute.EnvelopeBinSpec.X #0 : System.String
+record-field Fuaran.Compute.EnvelopeBinSpec.Y #1 : System.String
 record-field Fuaran.Compute.FitControl.MaxIter #0 : Fuaran.Compute.Slot`1<System.Int32>
 record-field Fuaran.Compute.FitControl.Tol #1 : Fuaran.Compute.Slot`1<System.Double>
 record-field Fuaran.Compute.FitSpec.Control #9 : Fuaran.Compute.FitControl
@@ -547,6 +562,10 @@ record-field Fuaran.Compute.KMeansSpec.Restarts #4 : System.Int32
 record-field Fuaran.Compute.KMeansSpec.Seed #6 : Fuaran.Compute.Slot`1<System.Int64>
 record-field Fuaran.Compute.KMeansSpec.Silhouette #7 : System.Boolean
 record-field Fuaran.Compute.KMeansSpec.Standardise #2 : System.Boolean
+record-field Fuaran.Compute.LttbSpec.Threshold #2 : Fuaran.Compute.Slot`1<System.Int32>
+record-field Fuaran.Compute.LttbSpec.Withheld #3 : Microsoft.FSharp.Core.FSharpOption`1<System.String>
+record-field Fuaran.Compute.LttbSpec.X #0 : System.String
+record-field Fuaran.Compute.LttbSpec.Y #1 : System.String
 record-field Fuaran.Compute.PivotSpec.Agg #3 : Fuaran.Core.AggFn
 record-field Fuaran.Compute.PivotSpec.Index #0 : Microsoft.FSharp.Collections.FSharpList`1<System.String>
 record-field Fuaran.Compute.PivotSpec.On #1 : System.String
@@ -634,10 +653,13 @@ type Fuaran.Compute.DeltaDefect+MixedAddressing (type)
 type Fuaran.Compute.DeltaDefect+NegativeOrdinal (type)
 type Fuaran.Compute.DeltaDefect+SchemeMismatch (type)
 type Fuaran.Compute.DeltaDefect+Tags (type)
+type Fuaran.Compute.EnvelopeBinSpec (record)
+type Fuaran.Compute.EnvelopeBinSpecModule (module)
 type Fuaran.Compute.EvalError (union)
 type Fuaran.Compute.EvalError+AggError (type)
 type Fuaran.Compute.EvalError+ArityError (type)
 type Fuaran.Compute.EvalError+BootstrapError (type)
+type Fuaran.Compute.EvalError+DownsampleError (type)
 type Fuaran.Compute.EvalError+ExpansionTooLarge (type)
 type Fuaran.Compute.EvalError+FitError (type)
 type Fuaran.Compute.EvalError+FunctionError (type)
@@ -710,6 +732,8 @@ type Fuaran.Compute.KeyEqualityDisagreement+EqualIdsDistinctKeys (type)
 type Fuaran.Compute.KeyEqualityDisagreement+NotDeclared (type)
 type Fuaran.Compute.KeyEqualityDisagreement+Tags (type)
 type Fuaran.Compute.KeyEqualityDisagreement+UnequalHashes (type)
+type Fuaran.Compute.LttbSpec (record)
+type Fuaran.Compute.LttbSpecModule (module)
 type Fuaran.Compute.MorselWorker (interface)
 type Fuaran.Compute.NowGrain (union)
 type Fuaran.Compute.NowGrain+Tags (type)
@@ -782,6 +806,7 @@ type Fuaran.Compute.Transform (union)
 type Fuaran.Compute.Transform+Bootstrap (type)
 type Fuaran.Compute.Transform+Define (type)
 type Fuaran.Compute.Transform+Derive (type)
+type Fuaran.Compute.Transform+EnvelopeBin (type)
 type Fuaran.Compute.Transform+Except (type)
 type Fuaran.Compute.Transform+Filter (type)
 type Fuaran.Compute.Transform+Fit (type)
@@ -790,6 +815,7 @@ type Fuaran.Compute.Transform+Intersect (type)
 type Fuaran.Compute.Transform+Join (type)
 type Fuaran.Compute.Transform+KMeans (type)
 type Fuaran.Compute.Transform+Limit (type)
+type Fuaran.Compute.Transform+Lttb (type)
 type Fuaran.Compute.Transform+Pivot (type)
 type Fuaran.Compute.Transform+Predict (type)
 type Fuaran.Compute.Transform+Project (type)
@@ -860,6 +886,7 @@ union-case Fuaran.Compute.DeltaDefect.NewSchemeMismatch #7(left: System.String, 
 union-case Fuaran.Compute.EvalError.NewAggError #2(detail: System.String)
 union-case Fuaran.Compute.EvalError.NewArityError #4(fn: System.String, expected: System.Int32, got: System.Int32)
 union-case Fuaran.Compute.EvalError.NewBootstrapError #17(detail: System.String)
+union-case Fuaran.Compute.EvalError.NewDownsampleError #18(detail: System.String)
 union-case Fuaran.Compute.EvalError.NewExpansionTooLarge #12(at: System.String, bound: System.Int32)
 union-case Fuaran.Compute.EvalError.NewFitError #15(detail: System.String)
 union-case Fuaran.Compute.EvalError.NewFunctionError #10(name: System.String, detail: System.String)
@@ -1009,6 +1036,7 @@ union-case Fuaran.Compute.Transform.Distinct #9()
 union-case Fuaran.Compute.Transform.NewBootstrap #18(Item: Fuaran.Compute.BootstrapSpec)
 union-case Fuaran.Compute.Transform.NewDefine #14(Item: Fuaran.Compute.FnDef)
 union-case Fuaran.Compute.Transform.NewDerive #2(Item1: System.String, Item2: Fuaran.Compute.ColExpr)
+union-case Fuaran.Compute.Transform.NewEnvelopeBin #20(Item: Fuaran.Compute.EnvelopeBinSpec)
 union-case Fuaran.Compute.Transform.NewExcept #13(Item: Fuaran.Core.DataSource)
 union-case Fuaran.Compute.Transform.NewFilter #0(Item: Fuaran.Compute.ColExpr)
 union-case Fuaran.Compute.Transform.NewFit #15(Item: Fuaran.Compute.FitSpec)
@@ -1017,6 +1045,7 @@ union-case Fuaran.Compute.Transform.NewIntersect #12(Item: Fuaran.Core.DataSourc
 union-case Fuaran.Compute.Transform.NewJoin #4(Item1: Fuaran.Core.DataSource, Item2: Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, System.String>>, Item3: Fuaran.Compute.JoinKind)
 union-case Fuaran.Compute.Transform.NewKMeans #17(Item: Fuaran.Compute.KMeansSpec)
 union-case Fuaran.Compute.Transform.NewLimit #10(n: Fuaran.Compute.Slot`1<System.Int32>, offset: Fuaran.Compute.Slot`1<System.Int32>)
+union-case Fuaran.Compute.Transform.NewLttb #19(Item: Fuaran.Compute.LttbSpec)
 union-case Fuaran.Compute.Transform.NewPivot #6(Item: Fuaran.Compute.PivotSpec)
 union-case Fuaran.Compute.Transform.NewPredict #16(Item: Fuaran.Compute.PredictSpec)
 union-case Fuaran.Compute.Transform.NewProject #1(Item: Microsoft.FSharp.Collections.FSharpList`1<System.Tuple`2<System.String, System.String>>)

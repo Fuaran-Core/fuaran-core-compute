@@ -203,6 +203,15 @@ module LawVectorExport =
             Some "OverflowError"
         elif shape.StartsWith "int64-" && shape.EndsWith "-refused" then
             Some "TypeError"
+        // Phase 852 (D852.1): a downsampling's count below its least and an ordering that decreases are
+        // its own class; a withheld column that is not bool is the type error.
+        elif
+            (shape.StartsWith "lttb-" || shape.StartsWith "envelope-")
+            && shape.EndsWith "-type-refused"
+        then
+            Some "TypeError"
+        elif shape.StartsWith "lttb-" || shape.StartsWith "envelope-" then
+            Some "DownsampleError"
         else
             None
 
@@ -219,6 +228,8 @@ module LawVectorExport =
         || shape.StartsWith "bootstrap-"
         || shape.StartsWith "weighted-"
         || shape.StartsWith "int64-"
+        || shape.StartsWith "lttb-"
+        || shape.StartsWith "envelope-"
 
     /// The class a named family's refused shape carries, checked against what the reference answered:
     /// a refused shape the reference answers otherwise, or an answered one it refuses, is a broken
@@ -604,6 +615,25 @@ module LawVectorExport =
         + "naming no weight, a weight on an aggregate that reads none and a weighted aggregate in a pivot are "
         + "refused as `AggError`."
 
+    /// Phase 852 (`docs/decisions/D0852.1.md`): what the downsampling shapes hold, stated beside
+    /// `description` so that member's bytes are the ones they were.
+    let private downsample =
+        "The `lttb-` and `envelope-` shapes (Phase 852, docs/decisions/D0852.1.md) each run over their own "
+        + "authored series and hold the two downsampling steps, which keep whole input rows in input order and "
+        + "compute nothing new. A row is a point when its ordering `x` and value `y` are both non-null and its "
+        + "withheld flag (a bool column, true only) is not set; a run of null rows is a gap whose first row is "
+        + "kept, a withheld row is always kept, and both split the points into segments reduced alone. The "
+        + "ordering never decreases (a timestamp read as seconds and nanoseconds, a date as days); repeats are "
+        + "kept in order. `lttb` gives each segment its share of the threshold, ceil(threshold * length / "
+        + "points) and at least three, keeps a segment no longer whole, and otherwise keeps its ends and, per "
+        + "bucket (integer bounds start + 1 + j * (length - 2) / (share - 2)), the row with the largest triangle "
+        + "against the row kept before and the next bucket's mean, the earliest on a tie. `envelopeBin` cuts the "
+        + "points' ordering range into `buckets` equal spans (x / 2 against the first point's x / 2, so no "
+        + "difference overflows) and keeps, per run of one span in a segment, its first row, the earliest least "
+        + "value, the earliest greatest value and its last row. A threshold below three, a bucket count below "
+        + "one and an ordering that decreases are refused as `DownsampleError`; a withheld column that is not "
+        + "bool as `TypeError`."
+
     /// Phase 744 (`docs/decisions/D0744.1.md`): what the `listParams` vectors hold, stated beside
     /// `description` so that member's bytes are the ones they were.
     let private listParams =
@@ -633,7 +663,8 @@ module LawVectorExport =
                   "iterations", CorpusFile.num iterations
                   "description", str description
                   "seeded", str seeded
-                  "listParams", str listParams ]
+                  "listParams", str listParams
+                  "downsample", str downsample ]
               Items = "vectors"
               Rows = allVectors () @ listParamVectors () @ wireVectors () |> List.map vectorCell }
 

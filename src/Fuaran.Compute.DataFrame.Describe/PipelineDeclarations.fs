@@ -240,7 +240,19 @@ module internal PipelineDeclarations =
           one "KMeans" (KMeans(kmeans 11L))
           { Case = "Bootstrap"
             Full = [ Bootstrap(bootstrap (Some "c") (Some 0.9)) ]
-            Minimal = Bootstrap(bootstrap None None) } ]
+            Minimal = Bootstrap(bootstrap None None) }
+          { Case = "Lttb"
+            Full =
+              [ Lttb
+                    { LttbSpec.create "x" "y" 4 with
+                        Withheld = Some "c" } ]
+            Minimal = Lttb(LttbSpec.create "x" "y" 4) }
+          { Case = "EnvelopeBin"
+            Full =
+              [ EnvelopeBin
+                    { EnvelopeBinSpec.create "x" "y" 2 with
+                        Withheld = Some "c" } ]
+            Minimal = EnvelopeBin(EnvelopeBinSpec.create "x" "y" 2) } ]
 
     /// The CLR case name of a union value.
     let private caseName (v: 'T) : string =
@@ -648,6 +660,16 @@ module internal PipelineDeclarations =
                   "output", Names("bootstrap output", "bootstrapOutput", None)
                   "replicates", Param("slot<int32>", int32From 1)
                   "seed", Param("slot<int64>", int64Any) ]
+            | "lttb" ->
+                [ "threshold", Param("slot<int32>", int32From 3)
+                  "withheld", Param("string", text)
+                  "x", Param("string", text)
+                  "y", Param("string", text) ]
+            | "envelopeBin" ->
+                [ "buckets", Param("slot<int32>", int32From 1)
+                  "withheld", Param("string", text)
+                  "x", Param("string", text)
+                  "y", Param("string", text) ]
             | _ -> []
         | PipelineGroup.AggFn ->
             [ "name", Param("string", text)

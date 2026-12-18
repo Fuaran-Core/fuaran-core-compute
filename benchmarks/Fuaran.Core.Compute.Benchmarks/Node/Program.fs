@@ -198,8 +198,8 @@ let private chainTable () =
 let private schemaWalkLaws () =
     let families =
         [ "Conformance.schemaWalkLaws", Fuaran.Compute.Conformance.schemaWalkLaws 1121 300
-          "SchemaWalkReadsConformance.laws (reference seed)", Fuaran.Compute.SchemaWalkReadsConformance.laws 7390 228
-          "SchemaWalkReadsConformance.laws (second seed)", Fuaran.Compute.SchemaWalkReadsConformance.laws 11 228 ]
+          "SchemaWalkReadsConformance.laws (reference seed)", Fuaran.Compute.SchemaWalkReadsConformance.laws 7390 252
+          "SchemaWalkReadsConformance.laws (second seed)", Fuaran.Compute.SchemaWalkReadsConformance.laws 11 252 ]
 
     printfn ""
 

@@ -9734,3 +9734,691 @@ let int64Tests =
                       """[{"$type":"filter","pred":{"$type":"lit","cell":{"$type":"Int64","value":7}}}]""")
                   "a number token is refused"
           } ]
+
+// ---- Phase 852 (docs/decisions/D0852.1.md): the downsampling steps, Lttb and EnvelopeBin ----
+
+/// A series: a row id `i`, the ordering `x` (of `xType`), the value `y` (of `yType`) and the withheld
+/// flag `h`.
+let private series (xType: ColumnType) (xs: Cell list) (yType: ColumnType) (ys: Cell list) (held: Cell list) : Table =
+    tbl
+        [ Field.create "i" IntType
+          Field.create "x" xType
+          Field.create "y" yType
+          Field.create "h" BoolType ]
+        [ column "i" IntType [ for k in 0 .. xs.Length - 1 -> Int k ]
+          column "x" xType xs
+          column "y" yType ys
+          column "h" BoolType held ]
+
+/// A float series over the int ordering `0 .. n - 1`, `None` a null value, nothing withheld.
+let private floats (ys: float option list) : Table =
+    series
+        IntType
+        [ for k in 0 .. ys.Length - 1 -> Int k ]
+        FloatType
+        (ys |> List.map (Option.map Float >> Option.defaultValue Null))
+        (List.replicate ys.Length (Bool false))
+
+let private ys (vs: float list) : Table = floats (vs |> List.map Some)
+
+/// The ids of the rows a step kept, in output order.
+let private kept (r: Result<Table, EvalError>) : int list =
+    cellsOf "i" (okTable r)
+    |> List.map (function
+        | Int k -> k
+        | c -> failtestf "not an id: %A" c)
+
+let private lttb (threshold: int) (t: Table) =
+    kept (DataFrame.evalPipeline [ Lttb(LttbSpec.create "x" "y" threshold) ] t)
+
+let private envelope (buckets: int) (t: Table) =
+    kept (DataFrame.evalPipeline [ EnvelopeBin(EnvelopeBinSpec.create "x" "y" buckets) ] t)
+
+let private heldBy (spec: LttbSpec) = { spec with Withheld = Some "h" }
+
+let private downsampleRefused (needle: string) (r: Result<Table, EvalError>) =
+    match r with
+    | Error(DownsampleError d) -> Expect.stringContains d needle "the refusal names it"
+    | other -> failtestf "expected a DownsampleError naming %s, got %A" needle other
+
+/// A reference written from D852.1's text alone, over plain lists, apart from the evaluator: the
+/// rows (an ordering, a value, withheld) and the ids each reduction keeps.
+module private DownsampleReference =
+
+    let private roles (rows: (float option * float option * bool) list) =
+        rows
+        |> List.map (fun (x, y, held) ->
+            if held then 2
+            elif x.IsNone || y.IsNone then 1
+            else 0)
+
+    /// The kept break rows and the segments, each `(first, length)`.
+    let private walk (roles: int list) : Set<int> * (int * int) list =
+        let roles = List.toArray roles
+
+        let rec go i keep segs =
+            if i >= roles.Length then
+                keep, List.rev segs
+            else
+                match roles[i] with
+                | 0 ->
+                    let stop =
+                        [ i .. roles.Length - 1 ]
+                        |> List.tryFind (fun k -> roles[k] <> 0)
+                        |> Option.defaultValue roles.Length
+
+                    go stop keep ((i, stop - i) :: segs)
+                | 1 ->
+                    let stop =
+                        [ i .. roles.Length - 1 ]
+                        |> List.tryFind (fun k -> roles[k] <> 1)
+                        |> Option.defaultValue roles.Length
+
+                    go stop (Set.add i keep) segs
+                | _ -> go (i + 1) (Set.add i keep) segs
+
+        go 0 Set.empty []
+
+    let lttb (threshold: int) (rows: (float option * float option * bool) list) : int list =
+        let xs = rows |> List.map (fun (x, _, _) -> defaultArg x 0.0) |> List.toArray
+        let ys = rows |> List.map (fun (_, y, _) -> defaultArg y 0.0) |> List.toArray
+        let roles = roles rows
+        let points = roles |> List.filter ((=) 0) |> List.length
+        let breaks, segs = walk roles
+
+        let chosen =
+            segs
+            |> List.collect (fun (s, len) ->
+                let budget =
+                    max 3 (int ((int64 threshold * int64 len + int64 points - 1L) / int64 points))
+
+                if len <= budget then
+                    [ s .. s + len - 1 ]
+                else
+                    let b = budget - 2
+
+                    let start j =
+                        s + 1 + int (int64 j * int64 (len - 2) / int64 b)
+
+                    let last = s + len - 1
+
+                    let picks =
+                        (s, [ 0 .. b - 1 ])
+                        ||> List.mapFold (fun a j ->
+                            let cx, cy =
+                                if j = b - 1 then
+                                    xs[last], ys[last]
+                                else
+                                    let next = [ start (j + 1) .. start (j + 2) - 1 ]
+                                    let n = float next.Length
+
+                                    List.sum (next |> List.map (fun r -> xs[r])) / n,
+                                    List.sum (next |> List.map (fun r -> ys[r])) / n
+
+                            let area r =
+                                abs ((xs[a] - cx) * (ys[r] - ys[a]) - (xs[a] - xs[r]) * (cy - ys[a]))
+
+                            // The earliest of the largest areas: a later row wins only by more.
+                            let pick =
+                                [ start j .. start (j + 1) - 1 ]
+                                |> List.fold (fun best r -> if area r > area best then r else best) (start j)
+
+                            pick, pick)
+                        |> fst
+
+                    s :: picks @ [ last ])
+
+        Set.union breaks (Set.ofList chosen) |> Set.toList
+
+    let envelope (buckets: int) (rows: (float option * float option * bool) list) : int list =
+        let xs = rows |> List.map (fun (x, _, _) -> defaultArg x 0.0) |> List.toArray
+        let ys = rows |> List.map (fun (_, y, _) -> defaultArg y 0.0) |> List.toArray
+        let roles = roles rows
+        let breaks, segs = walk roles
+        let points = roles |> List.indexed |> List.filter (snd >> (=) 0) |> List.map fst
+
+        let chosen =
+            match points with
+            | [] -> []
+            | _ ->
+                let origin = xs[List.head points] * 0.5
+                let range = xs[List.last points] * 0.5 - origin
+
+                let span r =
+                    if range > 0.0 then
+                        max 0 (min (buckets - 1) (int (floor ((xs[r] * 0.5 - origin) / range * float buckets))))
+                    else
+                        0
+
+                segs
+                |> List.collect (fun (s, len) ->
+                    [ s .. s + len - 1 ]
+                    |> List.groupBy span
+                    |> List.collect (fun (_, piece) ->
+                        let least =
+                            piece |> List.fold (fun m r -> if ys[r] < ys[m] then r else m) piece.Head
+
+                        let greatest =
+                            piece |> List.fold (fun m r -> if ys[r] > ys[m] then r else m) piece.Head
+
+                        [ piece.Head; least; greatest; List.last piece ]))
+
+        Set.union breaks (Set.ofList chosen) |> Set.toList
+
+/// A drawn series: an ordering that never decreases (with repeats), values over a wide range with
+/// spikes, and gaps and withheld rows at drawn places.
+let private drawnSeries (rng: System.Random) (n: int) : (float option * float option * bool) list =
+    let mutable x = float (rng.Next(-50, 50))
+
+    [ for _ in 1..n do
+          if rng.Next 4 > 0 then
+              x <- x + float (rng.Next 3) * 0.5
+
+          let x' = if rng.Next 25 = 0 then None else Some x
+
+          let y =
+              if rng.Next 20 = 0 then
+                  None
+              elif rng.Next 15 = 0 then
+                  Some(float (rng.Next(-1000, 1000)) * 10.0)
+              else
+                  Some(float (rng.Next(-100, 100)) / 4.0)
+
+          x', y, rng.Next 30 = 0 ]
+
+let private tableOfDrawn (rows: (float option * float option * bool) list) : Table =
+    series
+        FloatType
+        (rows
+         |> List.map (fun (x, _, _) -> x |> Option.map Float |> Option.defaultValue Null))
+        FloatType
+        (rows
+         |> List.map (fun (_, y, _) -> y |> Option.map Float |> Option.defaultValue Null))
+        (rows |> List.map (fun (_, _, h) -> Bool h))
+
+[<Tests>]
+let downsampleTests =
+    testList
+        "Phase 852 - Lttb and EnvelopeBin"
+        [ test "lttb keeps the first row, the last, and the largest triangle of each bucket of a monotone series" {
+              // Twelve rows of x squared to five: three buckets over the ten inner rows, [1, 4), [4, 7)
+              // and [7, 11). The first bucket, against (0, 0) and the next bucket's mean (5, 77/3), weighs
+              // |-5y + (77/3)x|: 20.67, 31.33 and 32 for rows 1, 2 and 3, so row 3 is kept.
+              Expect.equal (lttb 5 (ys [ for k in 0..11 -> float (k * k) ])) [ 0; 3; 6; 8; 11 ] "the kept rows"
+          }
+
+          test "a spike and a trough narrower than one bucket are kept by both steps" {
+              let spiky =
+                  ys
+                      [ for k in 0..19 ->
+                            if k = 7 then 100.0
+                            elif k = 13 then -50.0
+                            else 0.0 ]
+
+              Expect.equal (lttb 6 spiky) [ 0; 4; 7; 13; 14; 19 ] "lttb keeps the spike (7) and the trough (13)"
+
+              // Three equal spans of x = 0 .. 19: rows 0 to 6, 7 to 12, 13 to 19. Each keeps its first,
+              // its least, its greatest and its last row; a flat span's three are its first.
+              Expect.equal (envelope 3 spiky) [ 0; 6; 7; 8; 12; 13; 14; 19 ] "envelopeBin keeps both extremes"
+          }
+
+          test "an equal-area tie keeps the earliest row, and a larger area wins" {
+              // One bucket, rows 1 and 2, against (0, 0) and the last row (3, 0): the area is 3|y|.
+              Expect.equal (lttb 3 (ys [ 0.0; 1.0; -1.0; 0.0 ])) [ 0; 1; 3 ] "a tie keeps the earlier row"
+              Expect.equal (lttb 3 (ys [ 0.0; -1.0; 2.0; 0.0 ])) [ 0; 2; 3 ] "the larger area"
+
+              // The envelope's tie: two equal least and two equal greatest values keep the earliest of each.
+              Expect.equal (envelope 1 (ys [ 5.0; 1.0; 9.0; 1.0; 9.0; 4.0 ])) [ 0; 1; 2; 5 ] "the earliest extremes"
+          }
+
+          test "a series within the threshold, and a small one, is returned whole" {
+              for n in 0..5 do
+                  Expect.equal (lttb 5 (ys [ for k in 1..n -> float k ])) [ 0 .. n - 1 ] (sprintf "%d rows" n)
+
+              Expect.equal (envelope 4 (ys [ 3.0; 1.0 ])) [ 0; 1 ] "two rows, one span each"
+              Expect.equal (envelope 4 (ys [])) [] "no rows"
+          }
+
+          test "repeated timestamps are ordered chronologically, and a fraction is read as one" {
+              // Offsets 0, 0, 1, 1.5, 1.5, 3, 3, 4, 6 and 6.25 seconds: `…01.5Z` is below `…01Z` as text and
+              // above it in time, so an ordinal reading would refuse the series as decreasing.
+              let stamps =
+                  [ "2026-03-01T00:00:00Z"
+                    "2026-03-01T00:00:00Z"
+                    "2026-03-01T00:00:01Z"
+                    "2026-03-01T00:00:01.5Z"
+                    "2026-03-01T00:00:01.5Z"
+                    "2026-03-01T00:00:03Z"
+                    "2026-03-01T00:00:03Z"
+                    "2026-03-01T00:00:04Z"
+                    "2026-03-01T00:00:06Z"
+                    "2026-03-01T00:00:06.25Z" ]
+
+              let t =
+                  series
+                      (TimestampType TimeUnit.Milliseconds)
+                      (stamps |> List.map Timestamp)
+                      FloatType
+                      ([ 1.0; 5.0; 2.0; 8.0; -3.0; 4.0; 4.0; 0.0; 7.0; 2.0 ] |> List.map Float)
+                      (List.replicate 10 (Bool false))
+
+              Expect.equal (lttb 4 t) [ 0; 3; 7; 9 ] "lttb over the instants"
+              // Two spans of 3.125 seconds: the rows at 3 s fall in the first.
+              Expect.equal (envelope 2 t) [ 0; 3; 4; 6; 7; 8; 9 ] "envelopeBin over the instants"
+          }
+
+          test "a gap splits the series, its first row is kept, and nothing is reduced across it" {
+              let gappy =
+                  floats
+                      [ Some 1.0
+                        Some 3.0
+                        Some 2.0
+                        None
+                        None
+                        Some 5.0
+                        Some 9.0
+                        Some 4.0
+                        Some 6.0
+                        None
+                        Some 2.0
+                        Some 8.0
+                        Some 1.0
+                        Some 7.0 ]
+
+              // Eleven points, threshold six: the segments of three, four and four take shares of two,
+              // three and three, at least three each. The first segment is kept whole; each other keeps
+              // its ends and one row between. The gap runs (3, 4) and (9) keep their first rows.
+              Expect.equal (lttb 6 gappy) [ 0; 1; 2; 3; 5; 6; 8; 9; 10; 11; 13 ] "lttb"
+              Expect.equal (envelope 2 gappy) [ 0; 1; 2; 3; 5; 6; 7; 8; 9; 10; 11; 12; 13 ] "envelopeBin"
+
+              // A null ordering is a gap too, and its value is never read.
+              let t =
+                  series
+                      IntType
+                      [ Int 0; Int 1; Null; Int 3; Int 4 ]
+                      FloatType
+                      ([ 1.0; 2.0; 3.0; 4.0; 5.0 ] |> List.map Float)
+                      (List.replicate 5 (Bool false))
+
+              Expect.equal (lttb 3 t) [ 0; 1; 2; 3; 4 ] "a null ordering splits the series"
+          }
+
+          test "a withheld row is always kept and splits the series; a null flag is not withheld" {
+              let t =
+                  series
+                      IntType
+                      [ for k in 0..11 -> Int k ]
+                      FloatType
+                      ([ 2.0; 6.0; 1.0; 9.0; 3.0; 3.0; 8.0; 0.0; 5.0; 4.0; 7.0; 1.0 ] |> List.map Float)
+                      [ for k in 0..11 ->
+                            if k = 4 || k = 10 then Bool true
+                            elif k = 7 then Null
+                            else Bool false ]
+
+              let spec = heldBy (LttbSpec.create "x" "y" 4)
+              Expect.equal (kept (DataFrame.evalPipeline [ Lttb spec ] t)) [ 0; 2; 3; 4; 5; 6; 9; 10; 11 ] "lttb"
+
+              let env =
+                  { EnvelopeBinSpec.create "x" "y" 2 with
+                      Withheld = Some "h" }
+
+              Expect.equal
+                  (kept (DataFrame.evalPipeline [ EnvelopeBin env ] t))
+                  [ 0; 2; 3; 4; 5; 6; 7; 9; 10; 11 ]
+                  "envelopeBin"
+
+              // Without the flag column, the same rows are one series.
+              Expect.equal (lttb 4 t) [ 0; 3; 7; 11 ] "unflagged"
+          }
+
+          test "every kept row is an input row, whole, in input order" {
+              let t =
+                  tbl
+                      [ Field.create "x" DateType
+                        Field.create "y" DecimalType
+                        Field.create "note" StringType ]
+                      [ column "x" DateType [ for d in 1..9 -> Date(sprintf "2026-01-%02d" d) ]
+                        column
+                            "y"
+                            DecimalType
+                            ([ "1.5"; "0.25"; "7"; "-2"; "3.125"; "3.125"; "0"; "12.5"; "1" ]
+                             |> List.map Decimal)
+                        column "note" StringType [ for d in 1..9 -> Str(sprintf "n%d" d) ] ]
+
+              let out =
+                  okTable (DataFrame.evalPipeline [ EnvelopeBin(EnvelopeBinSpec.create "x" "y" 2) ] t)
+
+              Expect.equal out.Schema t.Schema "the schema is the input's"
+
+              // Two spans of four days: days 1 to 4, and 5 to 9 (the fifth, on the boundary, opens the
+              // second). The first keeps day 1, its least (day 4), its greatest (day 3) and day 4; the
+              // second day 5, its least (day 7), its greatest (day 8) and day 9.
+              Expect.equal (cellsOf "note" out) ([ 1; 3; 4; 5; 7; 8; 9 ] |> List.map (sprintf "n%d" >> Str)) "the rows"
+
+              Expect.equal
+                  (cellsOf "y" out)
+                  ([ "1.5"; "7"; "-2"; "3.125"; "0"; "12.5"; "1" ] |> List.map Decimal)
+                  "the cells, unchanged"
+          }
+
+          test "an int64 value and a single-valued ordering are read" {
+              let t =
+                  series
+                      IntType
+                      (List.replicate 6 (Int 4))
+                      Int64Type
+                      ([ 9007199254740993L; -3L; 5L; 9007199254740993L; -3L; 0L ] |> List.map Int64)
+                      (List.replicate 6 (Bool false))
+
+              Expect.equal (envelope 5 t) [ 0; 1; 5 ] "one span: the first, the earliest least and greatest, the last"
+              Expect.equal (lttb 3 t) [ 0; 1; 5 ] "lttb over one ordering value"
+          }
+
+          test "the threshold and the bucket count are refused below their least, before any row is read" {
+              let empty = ys []
+
+              for n in [ 2; 1; 0; -1; System.Int32.MinValue ] do
+                  downsampleRefused
+                      (sprintf "lttb: the threshold is %d; it must be at least 3" n)
+                      (DataFrame.evalPipeline [ Lttb(LttbSpec.create "x" "y" n) ] empty)
+
+              for n in [ 0; -1; System.Int32.MinValue ] do
+                  downsampleRefused
+                      (sprintf "envelopeBin: the bucket count is %d; it must be at least 1" n)
+                      (DataFrame.evalPipeline [ EnvelopeBin(EnvelopeBinSpec.create "x" "y" n) ] empty)
+          }
+
+          test "a column the input lacks, or of a type the step does not read, is refused by name" {
+              let t = ys [ 1.0; 2.0; 3.0 ]
+
+              match DataFrame.evalPipeline [ Lttb(LttbSpec.create "x" "nope" 3) ] t with
+              | Error(UnknownColumn("nope", _)) -> ()
+              | other -> failtestf "expected UnknownColumn nope, got %A" other
+
+              match
+                  DataFrame.evalPipeline
+                      [ Lttb
+                            { LttbSpec.create "x" "y" 3 with
+                                Withheld = Some "w" } ]
+                      t
+              with
+              | Error(UnknownColumn("w", _)) -> ()
+              | other -> failtestf "expected UnknownColumn w, got %A" other
+
+              let typed (spec: EnvelopeBinSpec) (needle: string) =
+                  match DataFrame.evalPipeline [ EnvelopeBin spec ] t with
+                  | Error(TypeError d) -> Expect.stringContains d needle "the type refusal names the column"
+                  | other -> failtestf "expected a TypeError naming %s, got %A" needle other
+
+              typed (EnvelopeBinSpec.create "h" "y" 2) "the ordering column 'h' is a bool column"
+              typed (EnvelopeBinSpec.create "x" "h" 2) "the value column 'h' is a bool column"
+
+              typed
+                  { EnvelopeBinSpec.create "x" "y" 2 with
+                      Withheld = Some "y" }
+                  "the withheld column 'y' is a float column"
+          }
+
+          test "an ordering that decreases is refused, naming the row" {
+              downsampleRefused
+                  "lttb: row 2: the ordering column 'x' decreases"
+                  (DataFrame.evalPipeline
+                      [ Lttb(LttbSpec.create "x" "y" 3) ]
+                      (series
+                          IntType
+                          [ Int 0; Int 5; Int 4 ]
+                          FloatType
+                          [ Float 0.0; Float 0.0; Float 0.0 ]
+                          [ Null; Null; Null ]))
+
+              // A null between does not reset the ordering: 5, null, 4 still decreases, at row 3.
+              downsampleRefused
+                  "envelopeBin: row 3: the ordering column 'x' decreases"
+                  (DataFrame.evalPipeline
+                      [ EnvelopeBin(EnvelopeBinSpec.create "x" "y" 1) ]
+                      (series
+                          IntType
+                          [ Int 0; Int 5; Null; Int 4 ]
+                          FloatType
+                          [ Float 0.0; Float 0.0; Float 0.0; Float 0.0 ]
+                          [ Null; Null; Null; Null ]))
+          }
+
+          test "the slots bind from params: a threshold or a bucket count is a param" {
+              let p =
+                  [ Lttb
+                        { LttbSpec.create "x" "y" 3 with
+                            Threshold = Slot.Param "n" }
+                    EnvelopeBin
+                        { EnvelopeBinSpec.create "x" "y" 1 with
+                            Buckets = Slot.Param "b" } ]
+
+              Expect.equal (Transform.paramsOf p) [ "n"; "b" ] "both slots are params"
+              Expect.equal (Transform.slotParamsOf p) [ "n"; "b" ] "and slot params"
+
+              let t = ys [ for k in 0..11 -> float (k * k) ]
+              let env = Map.ofList [ "n", Int 5; "b", Int 3 ]
+
+              Expect.equal
+                  (DataFrame.evalPipelineInEnv env p t)
+                  (DataFrame.evalPipeline (Transform.substitute env p) t)
+                  "a bound param answers as its literal"
+
+              match DataFrame.evalPipeline p t with
+              | Error(UnboundParam("n", _)) -> ()
+              | other -> failtestf "expected UnboundParam n, got %A" other
+
+              match DataFrame.evalPipelineInEnv (Map.ofList [ "n", Str "5" ]) p t with
+              | Error(TypeError d) -> Expect.stringContains d "lttb threshold" "a string is not a threshold"
+              | other -> failtestf "expected a TypeError, got %A" other
+          }
+
+          test "each spec's own slot functions: slotParams names a param, substituteSlots binds an int" {
+              let l =
+                  { LttbSpec.create "x" "y" 3 with
+                      Threshold = Slot.Param "n" }
+
+              let e =
+                  { EnvelopeBinSpec.create "x" "y" 1 with
+                      Buckets = Slot.Param "b" }
+
+              Expect.equal (LttbSpec.slotParams l) [ "n" ] "lttb's param"
+              Expect.equal (EnvelopeBinSpec.slotParams e) [ "b" ] "envelopeBin's param"
+              Expect.equal (LttbSpec.slotParams (LttbSpec.create "x" "y" 3)) [] "a literal is no param"
+              let env = Map.ofList [ "n", Int 7; "b", Str "4" ]
+              Expect.equal (LttbSpec.substituteSlots env l) (LttbSpec.create "x" "y" 7) "an int binds"
+              Expect.equal (EnvelopeBinSpec.substituteSlots env e) e "a string leaves the slot for the step to refuse"
+              Expect.equal (Transform.verbName (Transform.Lttb l)) "lttb" "lttb's verb is its wire tag"
+              Expect.equal (Transform.verbName (Transform.EnvelopeBin e)) "envelopeBin" "and envelopeBin's"
+          }
+
+          test "the wire: both steps round-trip, the withheld column only where named" {
+              let steps =
+                  [ Lttb(LttbSpec.create "t" "v" 500)
+                    Lttb
+                        { LttbSpec.create "t" "v" 3 with
+                            Withheld = Some "held"
+                            Threshold = Slot.Param "n" }
+                    EnvelopeBin(EnvelopeBinSpec.create "t" "v" 64)
+                    EnvelopeBin
+                        { EnvelopeBinSpec.create "t" "v" 1 with
+                            Withheld = Some "held" } ]
+
+              let text = DataFrameCodec.encodePipeline steps
+
+              Expect.stringContains text """{"$type":"lttb","threshold":500,"x":"t","y":"v"}""" "lttb, canonical"
+
+              Expect.stringContains
+                  text
+                  """{"$type":"envelopeBin","buckets":64,"x":"t","y":"v"}"""
+                  "envelopeBin, canonical"
+
+              Expect.stringContains
+                  text
+                  """"threshold":{"$param":"n"},"withheld":"held"""
+                  "a param slot and a withheld column"
+
+              Expect.equal (DataFrameCodec.decodePipeline text) (Ok steps) "read back"
+
+              Expect.isError
+                  (DataFrameCodec.decodePipeline """[{"$type":"lttb","x":"t","y":"v"}]""")
+                  "the threshold is required"
+
+              Expect.isError
+                  (DataFrameCodec.decodePipeline """[{"$type":"envelopeBin","buckets":"4","x":"t","y":"v"}]""")
+                  "a bucket count is an int"
+          }
+
+          test "the static walk keeps the schema and names the columns the steps read" {
+              let t = ys [ 1.0 ]
+              let spec = heldBy (LttbSpec.create "x" "y" 3)
+
+              match SchemaWalk.ofPipeline t.Schema [ Lttb spec; EnvelopeBin(EnvelopeBinSpec.create "x" "y" 2) ] with
+              | SchemaKnowledge.Closed cols ->
+                  Expect.equal (cols |> List.map _.Name) [ "i"; "x"; "y"; "h" ] "the input's names"
+              | other -> failtestf "expected a closed schema, got %A" other
+
+              Expect.equal (SchemaWalk.readsOf (Lttb spec)) [ "x"; "y"; "h" ] "lttb reads"
+
+              Expect.equal
+                  (SchemaWalk.readsOf (EnvelopeBin(EnvelopeBinSpec.create "x" "y" 2)))
+                  [ "x"; "y" ]
+                  "envelopeBin reads"
+          }
+
+          test "the planner prunes around a downsampling and moves no filter across it; it is not total" {
+              let t = ys [ for k in 0..20 -> float ((k * 7) % 11) ]
+              let step = Lttb(LttbSpec.create "x" "y" 5)
+
+              Expect.isFalse (Plan.isTotal t.Schema step) "an ordering can decrease"
+
+              let written =
+                  [ Derive("spare", Lit(Int 1))
+                    step
+                    Filter(Binary(Gt, Col "y", Lit(Float 3.0)))
+                    Project [ "i", "i" ] ]
+
+              Expect.equal
+                  (DataFrame.evalPipeline written t
+                   |> Result.map (fun t -> ColumnCodec.encode (Embedded t)))
+                  (DataFrame.evalPipelineAsWritten written t
+                   |> Result.map (fun t -> ColumnCodec.encode (Embedded t)))
+                  "planned and as written agree"
+
+              Expect.isFalse
+                  (Plan.rewrite t.Schema written
+                   |> List.pairwise
+                   |> List.exists (fun (a, b) ->
+                       match a, b with
+                       | Filter _, Lttb _ -> true
+                       | _ -> false))
+                  "no filter is moved ahead of the step"
+          }
+
+          test "the incremental seam re-evaluates a downsampling whole, by name, byte-equal to a full evaluation" {
+              for step, verb in
+                  [ Lttb(LttbSpec.create "x" "y" 4), "lttb"
+                    EnvelopeBin(EnvelopeBinSpec.create "x" "y" 2), "envelopeBin" ] do
+                  match Incremental.classifyStep true step with
+                  | FallBack(StepNotRowLocal v) -> Expect.equal v verb "the verb's name"
+                  | other -> failtestf "expected the named fall-back, got %A" other
+
+                  let full = ys [ for k in 0..15 -> float ((k * 5) % 9) ]
+                  let idw = RowIdentity.byColumn "i"
+                  let before = okTable (DataFrame.evalPipeline [ Transform.limit 10 0 ] full)
+
+                  let ok r =
+                      match r with
+                      | Ok v -> v
+                      | Error e -> failtestf "%A" e
+
+                  let state = ok (Incremental.primeOn idw [ step ] before)
+                  let delta = ok (Delta.diff idw before full)
+                  let refreshed = ok (Incremental.refreshOn idw [ step ] state delta full)
+
+                  Expect.equal
+                      (ColumnCodec.encode (Embedded(Incremental.result refreshed)))
+                      (ColumnCodec.encode (Embedded(okTable (DataFrame.evalPipeline [ step ] full))))
+                      "byte-equal to a full evaluation"
+          }
+
+          test "over drawn series both steps agree with the reference row for row, and keep what they must" {
+              let rng = System.Random 852
+
+              for round in 1..300 do
+                  let rows = drawnSeries rng (rng.Next 120)
+                  let t = tableOfDrawn rows
+                  let threshold = 3 + rng.Next 30
+                  let buckets = 1 + rng.Next 12
+
+                  let what =
+                      sprintf "round %d, %d rows, threshold %d, buckets %d" round rows.Length threshold buckets
+
+                  let viaLttb =
+                      kept (DataFrame.evalPipeline [ Lttb(heldBy (LttbSpec.create "x" "y" threshold)) ] t)
+
+                  let viaEnvelope =
+                      kept (
+                          DataFrame.evalPipeline
+                              [ EnvelopeBin
+                                    { EnvelopeBinSpec.create "x" "y" buckets with
+                                        Withheld = Some "h" } ]
+                              t
+                      )
+
+                  Expect.equal viaLttb (DownsampleReference.lttb threshold rows) ("lttb: " + what)
+                  Expect.equal viaEnvelope (DownsampleReference.envelope buckets rows) ("envelopeBin: " + what)
+
+                  // What must be kept: every withheld row, and each segment's ends.
+                  let indexed = List.indexed rows
+
+                  for k, (x, y, h) in indexed do
+                      let point (j: int) =
+                          match List.tryItem j rows with
+                          | Some(Some _, Some _, false) -> true
+                          | _ -> false
+
+                      let isPoint = x.IsSome && y.IsSome && not h
+
+                      if h || (isPoint && (not (point (k - 1)) || not (point (k + 1)))) then
+                          Expect.contains viaLttb k (sprintf "lttb keeps row %d: %s" k what)
+                          Expect.contains viaEnvelope k (sprintf "envelopeBin keeps row %d: %s" k what)
+
+                  // The bound: the threshold, three more per segment, and the kept break rows.
+                  let segments =
+                      indexed
+                      |> List.filter (fun (k, (x, y, h)) ->
+                          x.IsSome
+                          && y.IsSome
+                          && not h
+                          && (k = 0
+                              || (match rows[k - 1] with
+                                  | Some _, Some _, false -> false
+                                  | _ -> true)))
+                      |> List.length
+
+                  let breaks =
+                      viaLttb
+                      |> List.filter (fun k ->
+                          match rows[k] with
+                          | Some _, Some _, false -> false
+                          | _ -> true)
+
+                  Expect.isLessThanOrEqual
+                      (viaLttb.Length - breaks.Length)
+                      (threshold + 3 * segments)
+                      ("lttb's bound: " + what)
+          }
+
+          test "a downsampling answers the same rows call after call" {
+              let t = tableOfDrawn (drawnSeries (System.Random 8520) 400)
+
+              let p =
+                  [ Lttb(heldBy (LttbSpec.create "x" "y" 40))
+                    EnvelopeBin(EnvelopeBinSpec.create "x" "y" 7) ]
+
+              let first = DataFrame.evalPipeline p t
+
+              for _ in 1..5 do
+                  Expect.equal (DataFrame.evalPipeline p t) first "one answer"
+          } ]

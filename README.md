@@ -67,6 +67,7 @@ it has a canonical wire form, so a pipeline can be stored, diffed, sent and eval
 | `Predict of PredictSpec` | score rows against a fitted model (below): the prediction, its standard errors and an interval at any level, its quantile the pinned Student t |
 | `KMeans of KMeansSpec` | cluster rows per group from a required seed (below): the assignments, the centres or a summary |
 | `Bootstrap of BootstrapSpec` | resample rows per group from a required seed (below): each replicate's aggregates, or a summary with a percentile interval |
+| `Lttb of LttbSpec` / `EnvelopeBin of EnvelopeBinSpec` | keep a representative subset of an ordered series' rows for drawing (below): by largest-triangle-three-buckets, or the first, least, greatest and last row of each equal span |
 
 | `ColExpr` | |
 |---|---|
@@ -140,6 +141,12 @@ replicate — whole clusters where `Cluster` names a column — computes any `Gr
 `Replicates` or `Summary`: the group's own estimate, the replicates' standard deviation, and a percentile interval at
 `Level` by one sort-and-interpolate rule. A null feature, a `k` the group cannot fill and a null cluster value are
 refused by name. Both steps are planner barriers, and the incremental seam re-evaluates them whole.
+
+**A series is downsampled to whole rows** ([`docs/decisions/D0852.1.md`](docs/decisions/D0852.1.md)). `Lttb` and
+`EnvelopeBin` read an ordering `x` that never decreases and a value `y`, and keep input rows, whole and in input order,
+computing nothing. A row with a null `x` or `y` is a gap and a row whose named bool column is `true` is withheld: the
+first row of each gap and every withheld row are kept, and no reduction spans them. Every tie goes to the earliest row.
+A threshold below three, a bucket count below one and an ordering that decreases are refused as `DownsampleError`.
 
 **The power functions are exact on every host** (`DECISIONS.md` D43, D54). `Pow` under an integer
 exponent runs one pinned routine, binary exponentiation over IEEE-754 multiplication with one

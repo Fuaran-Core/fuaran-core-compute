@@ -78,12 +78,14 @@ rewrites it); no count here is written by hand.
 | `Fuaran.Compute.DataFrame` | `DataFrameCodec` | 7 | 0 | 0 | 0 | 0 | 0 | 7 |
 | `Fuaran.Compute.DataFrame` | `Delta` | 21 | 0 | 0 | 0 | 0 | 0 | 21 |
 | `Fuaran.Compute.DataFrame` | `DeltaCodec` | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+| `Fuaran.Compute.DataFrame` | `EnvelopeBinSpec` | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
 | `Fuaran.Compute.DataFrame` | `EvalError` | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | `Fuaran.Compute.DataFrame` | `FitSpec` | 6 | 0 | 0 | 0 | 0 | 0 | 6 |
 | `Fuaran.Compute.DataFrame` | `FnDef` | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | `Fuaran.Compute.DataFrame` | `Incremental` | 25 | 3 | 0 | 0 | 0 | 0 | 22 |
 | `Fuaran.Compute.DataFrame` | `IncrementalCodec` | 7 | 0 | 0 | 0 | 0 | 0 | 7 |
 | `Fuaran.Compute.DataFrame` | `KMeansSpec` | 5 | 0 | 0 | 0 | 0 | 0 | 5 |
+| `Fuaran.Compute.DataFrame` | `LttbSpec` | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
 | `Fuaran.Compute.DataFrame` | `MorselWorker` | 3 | 0 | 0 | 0 | 0 | 3 | 0 |
 | `Fuaran.Compute.DataFrame` | `NowGrain` | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
 | `Fuaran.Compute.DataFrame` | `Pipeline` | 2 | 0 | 0 | 0 | 0 | 0 | 2 |
@@ -93,9 +95,9 @@ rewrites it); no count here is written by hand.
 | `Fuaran.Compute.DataFrame` | `SchemaWalk` | 20 | 2 | 0 | 1 | 0 | 0 | 17 |
 | `Fuaran.Compute.DataFrame` | `Slot` | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
 | `Fuaran.Compute.DataFrame` | `Syntax` | 33 | 0 | 33 | 0 | 0 | 0 | 0 |
-| `Fuaran.Compute.DataFrame` | `Transform` | 29 | 14 | 0 | 0 | 0 | 0 | 15 |
+| `Fuaran.Compute.DataFrame` | `Transform` | 31 | 14 | 0 | 0 | 0 | 0 | 17 |
 | `Fuaran.Compute.DataFrame` | `WorkerPool` | 5 | 0 | 0 | 0 | 0 | 2 | 3 |
-| **Total** |  | 263 | 35 | 49 | 8 | 0 | 5 | 166 |
+| **Total** |  | 271 | 35 | 49 | 8 | 0 | 5 | 174 |
 <!-- operation-coverage:end -->
 
 ## Adopted from the kit's release asset

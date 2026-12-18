@@ -414,6 +414,8 @@ module PipelineTree =
         | Predict spec -> spec.Fit.GroupBy @ (FitSpec.exprs spec.Fit |> List.collect exprCols)
         | KMeans spec -> spec.GroupBy @ (spec.Features |> List.collect (snd >> exprCols))
         | Bootstrap spec -> spec.GroupBy @ Option.toList spec.Cluster @ (spec.Aggregates |> List.map _.Of)
+        | Lttb spec -> spec.X :: spec.Y :: Option.toList spec.Withheld
+        | EnvelopeBin spec -> spec.X :: spec.Y :: Option.toList spec.Withheld
         | Distinct
         | Limit _
         | Define _

@@ -286,7 +286,7 @@ let private rosterTests =
                   unions |> List.sumBy (fun t -> FSharpType.GetUnionCases(t, true).Length)
 
               Expect.equal PipelineCards.cards.Length expected "one card per union case"
-              Expect.equal expected 84 "the census this phase was written against"
+              Expect.equal expected 86 "the census this phase was written against, and Phase 852's two steps"
 
               let ids = PipelineCards.cards |> List.map _.Identity.Id
               Expect.equal (List.distinct ids) ids "no id is shared"

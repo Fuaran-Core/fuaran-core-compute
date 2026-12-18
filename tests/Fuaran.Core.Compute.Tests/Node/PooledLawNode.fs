@@ -109,6 +109,10 @@ if isMainThread then
     printfn "BEGIN int64-vectors"
     printfn "%s" (TransformVectorSample.int64Render ())
     printfn "END int64-vectors"
+    // Phase 852 - and the downsampling vectors, where every area and span is a float, the same way.
+    printfn "BEGIN downsample-vectors"
+    printfn "%s" (TransformVectorSample.downsampleRender ())
+    printfn "END downsample-vectors"
     // Phase 604 - and the pipeline hash of every declared pipeline, the same way.
     printfn "BEGIN pipeline-hash"
     printfn "%s" (PipelineHashSample.render ())

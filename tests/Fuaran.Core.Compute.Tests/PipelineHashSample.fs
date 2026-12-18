@@ -161,6 +161,14 @@ module PipelineHashSample =
                     Cluster = Some "store"
                     Level = Some 0.9
                     Output = BootstrapOutput.Summary } ]
+          // Phase 852 (D852.1): the two downsampling steps, a threshold read from a param and a withheld
+          // column named.
+          "downsample",
+          [ Lttb
+                { LttbSpec.create "at" "reading" 3 with
+                    Threshold = Slot.Param "points"
+                    Withheld = Some "suppressed" }
+            EnvelopeBin(EnvelopeBinSpec.create "at" "reading" 640) ]
           "literal-cells",
           [ Filter(
                 Coalesce

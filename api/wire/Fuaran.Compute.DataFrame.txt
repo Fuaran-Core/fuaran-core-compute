@@ -3,7 +3,7 @@
 # one line per document — name, sha256 of the emitted bytes, the document rendered canonically.
 # Regenerate with:
 #   CORE_APPROVE_WIRE=1 dotnet run --project tests/Fuaran.Core.Compute.Tests
-# class since v0.52.0: additive
+# class since v0.54.0: additive
 doc	pipeline	sha256:550548d3d7bf089a8a45fcb797fe094f1cc6caa13de897c823d29bfbb14072b2	[{"$type":"filter","pred":{"$type":"col","name":"s"}}]
 doc	pipeline / AggFn.Count	sha256:da755b248e87340275c67df483757e5b1cec672197a5686ef2c6435100eef8f6	[{"$type":"groupBy","aggs":[{"fn":"count","name":"s","of":"s","weight":"s"}],"keys":["s"]}]
 doc	pipeline / AggFn.CountDistinct	sha256:b40e3bb0d5e5dec56903d3fcc212562cbb29c196b653a6406716f6b324bbf2ad	[{"$type":"groupBy","aggs":[{"fn":"countDistinct","name":"s","of":"s","weight":"s"}],"keys":["s"]}]
@@ -182,6 +182,7 @@ doc	pipeline / Transform.Bootstrap	sha256:60fd9d09d1fc609a348c91e84ee7b9c4fee8eb
 doc	pipeline / Transform.Define	sha256:57d7dcbe3ec06133efa6ca8fd6738904206beb251daf5ed89939e290044e87c9	[{"$type":"define","body":{"$type":"col","name":"s"},"name":"s","params":[{"default":{"$type":"Int","value":1},"name":"s"}]}]
 doc	pipeline / Transform.Derive	sha256:b3514a2ef666dca1f77dd7d3a0afd8eb1e59c8cef2c9f41cc52aeb0fb64a435a	[{"$type":"derive","expr":{"$type":"col","name":"s"},"name":"s"}]
 doc	pipeline / Transform.Distinct	sha256:a82d75f66b759246871af23ec87fbb425d2c136f262ecc7e601d7b61c0424436	[{"$type":"distinct"}]
+doc	pipeline / Transform.EnvelopeBin	sha256:bef8998a7cbf45b3d37964335554d8372dc868384f70cfbc139c27ef12081b25	[{"$type":"envelopeBin","buckets":1,"withheld":"s","x":"s","y":"s"}]
 doc	pipeline / Transform.Except	sha256:90e8a9b27e2c215a0f785c98cd58b08e21f2f4187c5a9dbcf1cd9a8f9cf3635b	[{"$type":"except","source":{"columns":{"s":{"validity":[true],"values":[1]}},"schema":[{"description":"s","ext":{"s":"s"},"label":"s","name":"s","type":"int","unit":"ss"}]}}]
 doc	pipeline / Transform.Filter	sha256:550548d3d7bf089a8a45fcb797fe094f1cc6caa13de897c823d29bfbb14072b2	[{"$type":"filter","pred":{"$type":"col","name":"s"}}]
 doc	pipeline / Transform.Fit	sha256:07dd697c5668c29ce7e1cf55a8d6c8640f0f33daf8c6a6f291cfcc0dcf6862fb	[{"$type":"fit","control":{"maxIter":1,"tol":1.5},"family":"gaussian","groupBy":["s"],"intercept":true,"link":"identity","offset":{"$type":"col","name":"s"},"output":"coefficients","predictors":[{"expr":{"$type":"col","name":"s"},"name":"s"}],"response":"s","ridge":1.5,"weights":"s"}]
@@ -190,6 +191,7 @@ doc	pipeline / Transform.Intersect	sha256:9c08266d05bad256dbf90c980c1046010e2b46
 doc	pipeline / Transform.Join	sha256:7fdb180548276badc056ce8fd9f1f5b17d3d13d17ea7d956f30a3a9a955c6a8e	[{"$type":"join","how":"inner","on":[{"a":"s","b":"s"}],"source":{"columns":{"s":{"validity":[true],"values":[1]}},"schema":[{"description":"s","ext":{"s":"s"},"label":"s","name":"s","type":"int","unit":"ss"}]}}]
 doc	pipeline / Transform.KMeans	sha256:8092ff7e6cc85e6c466911ddece97a80068c10bcad57c39039011d4ca82b07e1	[{"$type":"kmeans","features":[{"expr":{"$type":"col","name":"s"},"name":"s"}],"groupBy":["s"],"k":1,"maxIterations":1,"output":"assignments","restarts":1,"seed":"1","silhouette":true,"standardise":true}]
 doc	pipeline / Transform.Limit	sha256:a89acbf83d4e08390b27debe21648d33ad2001dcdda9f90a2c52d98479584630	[{"$type":"limit","n":1,"offset":1}]
+doc	pipeline / Transform.Lttb	sha256:60b8680a4ce345256ec6c7d7e3f798483d441696616a6a447196ef51741125db	[{"$type":"lttb","threshold":1,"withheld":"s","x":"s","y":"s"}]
 doc	pipeline / Transform.Pivot	sha256:bf94bc61de4bcad66bae3be0e1428f6b20bd2ac891d8949591a8c73ae37ce96c	[{"$type":"pivot","agg":"sum","index":["s"],"on":"s","values":"s"}]
 doc	pipeline / Transform.Predict	sha256:4f723233e35dc2a43cc3d0570d4a307e11dcf81ce1daa6b63e793a5e6f4a1170	[{"$type":"predict","fit":{"control":{"maxIter":1,"tol":1.5},"family":"gaussian","groupBy":["s"],"intercept":true,"link":"identity","offset":{"$type":"col","name":"s"},"output":"coefficients","predictors":[{"expr":{"$type":"col","name":"s"},"name":"s"}],"response":"s","ridge":1.5,"weights":"s"},"interval":{"kind":"confidence","level":1.5},"model":{"from":"training","source":{"columns":{"s":{"validity":[true],"values":[1]}},"schema":[{"description":"s","ext":{"s":"s"},"label":"s","name":"s","type":"int","unit":"ss"}]}},"scale":"link"}]
 doc	pipeline / Transform.Project	sha256:eb65940d6ec1e1c409785c0374758974464bc0ff98e5cd79d5acd53e81f29c87	[{"$type":"project","columns":[{"a":"s","b":"s"}]}]

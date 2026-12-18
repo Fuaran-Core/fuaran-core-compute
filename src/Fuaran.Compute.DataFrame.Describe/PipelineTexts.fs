@@ -146,6 +146,24 @@ module internal PipelineTexts =
     let private misbound =
         typeError "A slot is bound to a parameter whose value is of another type."
 
+    /// A downsampling's members (Phase 852, D852.1): its ordering, value and withheld columns, and its count.
+    let private downsampleArgs (count: string) (countMeaning: string) =
+        [ count, countMeaning
+          "withheld", "A bool column whose true marks a withheld row, always kept; a null is not withheld."
+          "x", "The ordering column: numeric, a date or a timestamp, never decreasing down the rows."
+          "y", "The value column: int, int64, float or decimal." ]
+
+    /// A downsampling's refusals (Phase 852, D852.1): its count below its least, an ordering that
+    /// decreases or a value that is not finite; a column of a type it does not read; an unbound slot.
+    let private downsampleRefusals (count: string) =
+        [ "DownsampleError",
+          count
+          + ", the ordering decreases down the rows, or an ordering or a value is not finite.",
+          "Correct the count, or sort the rows by the ordering first."
+          typeError
+              "The ordering, value or withheld column has a type the step does not read, or a slot is bound to a value of another type."
+          unbound ]
+
     // ---- the steps ---------------------------------------------------------------------------
 
     let private transforms: CardText list =
@@ -570,7 +588,47 @@ module internal PipelineTexts =
           |> example
               "transform-189-bootstrap-grouped-summary"
               "A grouped summary"
-              "Each group's aggregate with its bootstrap standard error." ]
+              "Each group's aggregate with its bootstrap standard error."
+
+          card
+              "Transform.lttb"
+              "Reduces an ordered series to about threshold of its rows by largest-triangle-three-buckets, keeping each kept row whole."
+              "Which rows draw this series' shape in fewer points?"
+              (downsampleArgs
+                  "threshold"
+                  "How many rows the reduction aims at, at least three; a series no longer is kept whole.")
+          |> refuses (downsampleRefusals "The threshold is below three")
+          |> gives "Some of the input rows, whole and in input order." []
+          |> reads
+              [ "The first and last row of each run of points are kept; each bucket between them keeps the row making the largest triangle with the row kept before it and the next bucket's mean, the earliest on a tie."
+                "A run of points between gaps or withheld rows takes its share of the threshold, at least three, and is reduced alone."
+                "The first row of each run of gap rows, and every withheld row, is kept." ]
+              [ "The table keeps about {threshold} of its rows." ]
+              [ "That a kept row is an average or an interpolation: every kept row is an input row." ]
+          |> shows table
+          |> example
+              "transform-239-lttb-spike"
+              "A spike and a trough kept"
+              "The ends, the spike and the trough are among the kept rows."
+
+          card
+              "Transform.envelopeBin"
+              "Reduces an ordered series to the first, least, greatest and last row of each of buckets equal spans of its ordering."
+              "Which rows keep this series' band, its spikes and troughs, in fewer points?"
+              (downsampleArgs "buckets" "How many equal spans the ordering's range is cut into, at least one.")
+          |> refuses (downsampleRefusals "The bucket count is below one")
+          |> gives "Some of the input rows, whole and in input order." []
+          |> reads
+              [ "Each span keeps its first row, the earliest of its least values, the earliest of its greatest and its last row."
+                "A run of points between gaps or withheld rows is binned alone, over the one set of spans."
+                "The first row of each run of gap rows, and every withheld row, is kept." ]
+              [ "The table keeps at most four rows of each of {buckets} spans of the ordering." ]
+              [ "That a kept row is an average or an interpolation: every kept row is an input row." ]
+          |> shows table
+          |> example
+              "transform-244-envelope-spike"
+              "A spike and a trough kept"
+              "Each span keeps its extremes, so the spike and the trough survive." ]
 
     // ---- the aggregates ----------------------------------------------------------------------
 

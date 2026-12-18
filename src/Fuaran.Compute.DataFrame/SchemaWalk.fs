@@ -491,6 +491,9 @@ module SchemaWalk =
         | Limit _
         | Intersect _
         | Except _
+        // Phase 852: a downsampling keeps some of its input rows, whole (D852.1).
+        | Lttb _
+        | EnvelopeBin _
         // Phase 596: a definition changes no column (the walk reads the expanded pipeline).
         | Define _ -> input
 
@@ -928,6 +931,8 @@ module SchemaWalk =
                 spec.GroupBy
                 @ Option.toList spec.Cluster
                 @ (spec.Aggregates |> List.collect Agg.reads)
+            | Lttb spec -> spec.X :: spec.Y :: Option.toList spec.Withheld
+            | EnvelopeBin spec -> spec.X :: spec.Y :: Option.toList spec.Withheld
             | Distinct
             | Limit _
             | Union _
@@ -976,7 +981,9 @@ module SchemaWalk =
         | Define _
         | Fit _
         | KMeans _
-        | Bootstrap _ -> []
+        | Bootstrap _
+        | Lttb _
+        | EnvelopeBin _ -> []
 
     /// The table whose column NAMES, in order, the step's input must carry exactly (Phase 743,
     /// `D743.1`): the peer of a `Union`, an `Intersect` or an `Except`, each of which the evaluator
@@ -1002,7 +1009,9 @@ module SchemaWalk =
         | Fit _
         | Predict _
         | KMeans _
-        | Bootstrap _ -> None
+        | Bootstrap _
+        | Lttb _
+        | EnvelopeBin _ -> None
 
     // ---- Phase 557 (D43 choice (c)): the discrete decisions a host-rounded value reaches ----
 
@@ -1136,6 +1145,10 @@ module SchemaWalk =
                |> List.filter (fun agg -> agg.Fn = CountDistinct)
                |> List.map _.Of
                |> keyed "count-distinct")
+        // Phase 852: a downsampling compares its points' areas or values, over the ordering and the
+        // value columns.
+        | Lttb spec -> keyed "lttb point" [ spec.X; spec.Y ]
+        | EnvelopeBin spec -> keyed "envelope point" [ spec.X; spec.Y ]
         | Project _
         | Limit _
         | Union _

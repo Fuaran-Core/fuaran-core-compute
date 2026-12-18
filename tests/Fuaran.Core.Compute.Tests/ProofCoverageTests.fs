@@ -767,8 +767,8 @@ let coverageTests =
                   (names
                    |> List.filter (fun n -> n.StartsWith "Transform." && Char.IsUpper n[10])
                    |> List.length)
-                  19
-                  "the census names the nineteen relational verbs (Phase 596 added `Define`, Phase 592 `Fit`, Phase 597 `Predict`, Phase 621 `KMeans` and `Bootstrap`)"
+                  21
+                  "the census names the twenty-one relational verbs (Phase 596 added `Define`, Phase 592 `Fit`, Phase 597 `Predict`, Phase 621 `KMeans` and `Bootstrap`, Phase 852 `Lttb` and `EnvelopeBin`)"
 
               Expect.isEmpty
                   (Set.difference inputs.Obsolete (Set.ofList names))

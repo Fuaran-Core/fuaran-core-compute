@@ -233,6 +233,9 @@ module PipelineQuery =
             @ slotRead IntType spec.K
             @ slotRead IntType spec.Seed
         | Bootstrap spec -> slotRead IntType spec.Replicates @ slotRead IntType spec.Seed
+        // Phase 852: the threshold's, the bucket count's.
+        | Lttb spec -> slotRead IntType spec.Threshold
+        | EnvelopeBin spec -> slotRead IntType spec.Buckets
         | Project _
         | GroupBy _
         | Join _

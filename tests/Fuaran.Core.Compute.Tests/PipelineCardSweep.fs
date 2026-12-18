@@ -1027,6 +1027,67 @@ let private kmeansProbes () : Probe seq =
                         exprTable
     }
 
+/// The downsampling steps (Phase 852): every slot binding of the threshold and the bucket count, an
+/// ordering and a value of each column type, a withheld column of each, an ordering that decreases, and
+/// an ordering or a value that is not finite.
+let private downsampleProbes () : Probe seq =
+    let lttb spec input =
+        { Cards = [ step "lttb" ]
+          What = sprintf "lttb %A" spec
+          Steps = [ Lttb spec ]
+          Input = input }
+
+    let envelope spec input =
+        { Cards = [ step "envelope-bin" ]
+          What = sprintf "envelopeBin %A" spec
+          Steps = [ EnvelopeBin spec ]
+          Input = input }
+
+    let both x y withheld input =
+        [ lttb
+              { LttbSpec.create x y 3 with
+                  Withheld = withheld }
+              input
+          envelope
+              { EnvelopeBinSpec.create x y 2 with
+                  Withheld = withheld }
+              input ]
+
+    let unordered =
+        tableOf
+            [ "x", FloatType, [ Float 1.0; Float 3.0; Float 2.0 ]
+              "y", FloatType, [ Float 1.0; Float 2.0; Float 3.0 ] ]
+
+    let notFinite =
+        tableOf
+            [ "x", FloatType, [ Float 1.0; Float 2.0; Float infinity ]
+              "y", FloatType, [ Float 1.0; Float nan; Float 3.0 ] ]
+
+    seq {
+        for n in intSlots do
+            yield
+                lttb
+                    { LttbSpec.create "x" "y" 3 with
+                        Threshold = n }
+                    exprTable
+
+            yield
+                envelope
+                    { EnvelopeBinSpec.create "x" "y" 1 with
+                        Buckets = n }
+                    exprTable
+
+        for c in [ "x"; "o"; "s"; "m"; "g"; "nope" ] do
+            yield! both c "y" None exprTable
+            yield! both "x" c None exprTable
+            yield! both "x" "y" (Some c) exprTable
+
+        yield! both "x" "y" None unordered
+        yield! both "x" "y" None notFinite
+        yield! both "y" "x" None notFinite
+        yield! both "x" "y" None (tableOf [ "x", FloatType, []; "y", FloatType, [] ])
+    }
+
 // ── the table steps ────────────────────────────────────────────────────────────────────────────────
 
 let private tableProbes () : Probe seq =
@@ -1351,6 +1412,7 @@ let private probes () : Probe list =
       yield! windowProbes ()
       yield! fitProbes ()
       yield! kmeansProbes ()
+      yield! downsampleProbes ()
       yield! tableProbes ()
       yield! randomFitProbes ()
       yield! randomRelationalProbes ()

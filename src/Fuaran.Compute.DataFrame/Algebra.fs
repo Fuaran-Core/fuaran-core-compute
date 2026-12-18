@@ -677,6 +677,81 @@ module BootstrapSpec =
             Replicates = SlotBinding.bindInt env spec.Replicates
             Seed = SlotBinding.bindSeed env spec.Seed }
 
+/// A Largest-Triangle-Three-Buckets reduction of an ordered series (Phase 852, `D852.1`): the step keeps
+/// at most about `Threshold` of its input rows, whole and in order, chosen so the line through them keeps
+/// the series' shape. `X` is numeric (int, int64, float or decimal) or temporal (date or timestamp) and
+/// never decreases down the rows; `Y` is numeric. A row whose `X` or `Y` is null is a gap and a row the
+/// `Withheld` column marks `true` is withheld: neither is ever reduced over, both split the series into
+/// segments each reduced on its own, the first row of each run of gap rows and every withheld row are
+/// kept, and no kept row is a value the input did not hold.
+type LttbSpec =
+    {
+        /// The ordering column: numeric or temporal, never decreasing over the rows that hold it.
+        X: string
+        /// The value column: numeric.
+        Y: string
+        /// How many rows the reduction aims at: at least three. A param binds an int cell.
+        Threshold: Slot<int>
+        /// The bool column whose `true` marks a withheld row, if any. A null in it is not withheld.
+        Withheld: string option
+    }
+
+/// Construction and derivations of an `LttbSpec` (Phase 852).
+[<RequireQualifiedAccess>]
+module LttbSpec =
+
+    /// `y` over `x` reduced to about `threshold` rows, with no withheld column.
+    let create (x: string) (y: string) (threshold: int) : LttbSpec =
+        { X = x
+          Y = y
+          Threshold = Slot.Lit threshold
+          Withheld = None }
+
+    /// The params the spec's slot names: the threshold.
+    let slotParams (spec: LttbSpec) : string list = Slot.paramName spec.Threshold
+
+    /// The spec with its threshold bound to an int cell in `env` where it names a param one binds.
+    let substituteSlots (env: Map<string, Cell>) (spec: LttbSpec) : LttbSpec =
+        { spec with
+            Threshold = SlotBinding.bindInt env spec.Threshold }
+
+/// An envelope reduction of an ordered series (Phase 852, `D852.1`): the `X` range is cut into `Buckets`
+/// equal spans, and each span keeps four of its rows — the first, the one with the least `Y`, the one with
+/// the greatest `Y` and the last — whole and in order, so the band a chart draws keeps every spike and
+/// trough. `X`, `Y`, gaps and withheld rows read as `LttbSpec` states them: a segment between gaps is
+/// binned on its own over the one grid, the first row of each run of gap rows and every withheld row are
+/// kept, and no kept row is a value the input did not hold.
+type EnvelopeBinSpec =
+    {
+        /// The ordering column: numeric or temporal, never decreasing over the rows that hold it.
+        X: string
+        /// The value column: numeric.
+        Y: string
+        /// How many equal spans the `X` range is cut into: at least one. A param binds an int cell.
+        Buckets: Slot<int>
+        /// The bool column whose `true` marks a withheld row, if any. A null in it is not withheld.
+        Withheld: string option
+    }
+
+/// Construction and derivations of an `EnvelopeBinSpec` (Phase 852).
+[<RequireQualifiedAccess>]
+module EnvelopeBinSpec =
+
+    /// `y` over `x` reduced to the envelope of `buckets` equal spans, with no withheld column.
+    let create (x: string) (y: string) (buckets: int) : EnvelopeBinSpec =
+        { X = x
+          Y = y
+          Buckets = Slot.Lit buckets
+          Withheld = None }
+
+    /// The params the spec's slot names: the bucket count.
+    let slotParams (spec: EnvelopeBinSpec) : string list = Slot.paramName spec.Buckets
+
+    /// The spec with its bucket count bound to an int cell in `env` where it names a param one binds.
+    let substituteSlots (env: Map<string, Cell>) (spec: EnvelopeBinSpec) : EnvelopeBinSpec =
+        { spec with
+            Buckets = SlotBinding.bindInt env spec.Buckets }
+
 /// The error distribution a `Fit` assumes (Phase 592, `DECISIONS.md` D5 of the accepted plan): one
 /// verb, the family and the link as data. `Gaussian` under `FitLink.Identity` is ordinary least
 /// squares; every other admitted pair is a generalised linear model fitted by IRLS through
@@ -1014,6 +1089,14 @@ type Transform =
     /// `{"$type":"bootstrap","groupBy":[…],"cluster":…?,"replicates":<slot>,"seed":<slot>,
     /// "aggregates":[<agg>,…],"level":…?,"output":…}`.
     | Bootstrap of BootstrapSpec
+    /// Phase 852 — reduce an ordered series to about `threshold` of its rows by Largest-Triangle-Three-
+    /// Buckets (`D852.1`), every kept row whole and in input order. Wire: `{"$type":"lttb","x":…,"y":…,
+    /// "threshold":<slot>,"withheld":…?}`.
+    | Lttb of LttbSpec
+    /// Phase 852 — reduce an ordered series to the first, least, greatest and last row of each of
+    /// `buckets` equal spans of `x` (`D852.1`), every kept row whole and in input order. Wire:
+    /// `{"$type":"envelopeBin","x":…,"y":…,"buckets":<slot>,"withheld":…?}`.
+    | EnvelopeBin of EnvelopeBinSpec
 
 // ---------------------------------------------------------------------------
 //  Phase 269 — the planner's report vocabulary. The planner itself is `Plan` (Plan.fs), over the
@@ -1360,6 +1443,8 @@ module Transform =
         | Predict _ -> "predict"
         | KMeans _ -> "kmeans"
         | Bootstrap _ -> "bootstrap"
+        | Lttb _ -> "lttb"
+        | EnvelopeBin _ -> "envelopeBin"
 
     /// The tables a step reads besides its input, in the order the step names them (Phase 743,
     /// `D743.1`): a join's right source, a set operation's peer, a prediction's model (its training rows
@@ -1389,7 +1474,9 @@ module Transform =
         | Define _
         | Fit _
         | KMeans _
-        | Bootstrap _ -> []
+        | Bootstrap _
+        | Lttb _
+        | EnvelopeBin _ -> []
 
     /// The `Param` names a single step references (only `Filter` / `Derive` carry a `ColExpr`; every
     /// other verb contributes none). Occurrence order, with duplicates.
@@ -1422,6 +1509,9 @@ module Transform =
             (KMeansSpec.exprs spec |> List.collect ColExpr.paramNames)
             @ KMeansSpec.slotParams spec
         | Bootstrap spec -> BootstrapSpec.slotParams spec
+        // Phase 852: the threshold's, the bucket count's.
+        | Lttb spec -> LttbSpec.slotParams spec
+        | EnvelopeBin spec -> EnvelopeBinSpec.slotParams spec
         | Project _
         | GroupBy _
         | Join _
@@ -1498,6 +1588,8 @@ module Transform =
                     |> KMeansSpec.substituteSlots env
                 )
             | Bootstrap spec -> Bootstrap(BootstrapSpec.substituteSlots env spec)
+            | Lttb spec -> Lttb(LttbSpec.substituteSlots env spec)
+            | EnvelopeBin spec -> EnvelopeBin(EnvelopeBinSpec.substituteSlots env spec)
             | other -> other)
 
     /// Substitute every LIST param bound in `listEnv` through the whole pipeline (Phase 91) —
@@ -1561,6 +1653,8 @@ module Transform =
             | Predict spec -> PredictSpec.slotParams spec
             | KMeans spec -> KMeansSpec.slotParams spec
             | Bootstrap spec -> BootstrapSpec.slotParams spec
+            | Lttb spec -> LttbSpec.slotParams spec
+            | EnvelopeBin spec -> EnvelopeBinSpec.slotParams spec
             | _ -> [])
         |> List.distinct
 

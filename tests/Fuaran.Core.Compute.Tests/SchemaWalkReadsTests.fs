@@ -31,7 +31,7 @@ let private namesFreeLaw = "a table namesMustMatch does not name"
 
 /// The laws the family fails over the answers `ports`.
 let private failingOver (ports: SchemaWalkReadsConformance.StepReads) : string list =
-    SchemaWalkReadsConformance.lawsWith ports 7390 228 |> failures
+    SchemaWalkReadsConformance.lawsWith ports 7390 252 |> failures
 
 /// Does a law whose name starts with `law` fail over the answers `ports`?
 let private redOver (law: string) (ports: SchemaWalkReadsConformance.StepReads) : bool =
@@ -105,17 +105,17 @@ let schemaWalkReadsTests =
 
           testCase "the step-reads laws hold at the reference run and at a second seed"
           <| fun _ ->
-              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 7390 228)) "the reference run"
-              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 11 228)) "a second seed"
+              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 7390 252)) "the reference run"
+              Expect.isEmpty (failures (SchemaWalkReadsConformance.laws 11 252)) "a second seed"
 
           testCase "the guard reports a window function a short run never draws"
           <| fun _ ->
               let guard =
-                  SchemaWalkReadsConformance.laws 7390 190
+                  SchemaWalkReadsConformance.laws 7390 210
                   |> List.filter (fun r -> r.Kind = LawKind.Guard "step")
 
               Expect.hasLength guard 1 "one step guard"
-              Expect.isFalse guard.Head.Passed "190 iterations reach ten rounds of the twelve window functions"
+              Expect.isFalse guard.Head.Passed "210 iterations reach ten rounds of the twelve window functions"
 
               let reached = guard.Head.Reached |> Map.ofList
               Expect.equal (Map.tryFind "window cumulMin" reached) (Some 0) "cumulMin never drawn"
@@ -335,7 +335,7 @@ let schemaWalkPeerReadsTests =
           testCase "the peer guard judges every verb that reads another table, and every form of a model"
           <| fun _ ->
               let guard =
-                  SchemaWalkReadsConformance.laws 7390 228
+                  SchemaWalkReadsConformance.laws 7390 252
                   |> List.filter (fun r -> r.Kind = LawKind.Guard "peer")
 
               Expect.hasLength guard 1 "one peer guard"
@@ -573,7 +573,8 @@ let private everyError: (EvalError * string) list =
       EvalError.UnsupportedFit("secret", "secret"), "UnsupportedFit"
       EvalError.FitError "secret", "FitError"
       EvalError.KMeansError "secret", "KMeansError"
-      EvalError.BootstrapError "secret", "BootstrapError" ]
+      EvalError.BootstrapError "secret", "BootstrapError"
+      EvalError.DownsampleError "secret", "DownsampleError" ]
 
 [<Tests>]
 let evalErrorKindTests =

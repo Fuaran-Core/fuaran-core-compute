@@ -3081,7 +3081,10 @@ module DataFrame =
             | Predict _
             // Phase 621: a seeded step refuses by row and by group, which the schema cannot vouch for.
             | KMeans _
-            | Bootstrap _ -> false
+            | Bootstrap _
+            // Phase 852: and a downsampling by row, where an ordering value decreases.
+            | Lttb _
+            | EnvelopeBin _ -> false
             | GroupBy _
             | Join _
             | Window _
@@ -3109,6 +3112,10 @@ module DataFrame =
             | Distinct
             | Define _ -> Some []
             | GroupBy(keys, aggs) -> Some(keys @ (aggs |> List.collect Agg.reads))
+            // Phase 852: a downsampling keeps rows whole, choosing them by its ordering, value and withheld
+            // columns alone.
+            | Lttb spec -> Some(spec.X :: spec.Y :: Option.toList spec.Withheld)
+            | EnvelopeBin spec -> Some(spec.X :: spec.Y :: Option.toList spec.Withheld)
             | Pivot spec -> Some(spec.Index @ [ spec.On; spec.Values ])
             // Phase 592: a coefficient or summary table reads the response, the keys, the weights and the
             // terms' columns; a fitted or residual table hands every input column on, so it reads the row.
@@ -12855,6 +12862,338 @@ module DataFrame =
                                     |> List.map (fun (name, ty) -> Field.create name ty)))
                                 (List.toArray rows))))
 
+    // ---- Phase 852 (`docs/decisions/D0852.1.md`): the downsampling steps ----
+
+    /// A downsampling's refusal, in its verb's words.
+    let private downsampleError (verb: string) (what: string) : EvalError = DownsampleError(verb + ": " + what)
+
+    /// The float a downsampling compares for a series value: an int or an int64 as the nearest float, a
+    /// float as itself, a decimal through the cast's rule. Read for the comparison only; no kept row
+    /// carries it.
+    let private downsampleNumber (c: Cell) : float option =
+        match c with
+        | Int i -> Some(float i)
+        | Int64 i -> Some(float i)
+        | Float v -> Some v
+        | Decimal s -> DecimalText.tryToFloat s
+        | _ -> None
+
+    /// The float a downsampling compares for an ordering value: a number as `downsampleNumber` reads it,
+    /// a date as its day count from `1970-01-01`, an instant as its epoch second plus its fraction.
+    let private downsampleOrdinate (c: Cell) : float option =
+        match c with
+        | Date s -> TemporalText.tryDays s |> Option.map float
+        | Timestamp s ->
+            TemporalText.tryInstant TimeUnit.Nanoseconds s
+            |> Option.map (fun (second, nanos) -> second + float nanos / 1e9)
+        | _ -> downsampleNumber c
+
+    /// A downsampling's input read once (D852.1): each row's role — `0` a point of the series, `1` a gap
+    /// (its ordering or its value is null), `2` withheld (its withheld column holds `true`, whatever else
+    /// it holds) — and a point's ordering and value as the floats the reductions compare. Refuses, in
+    /// this order: a column the schema lacks (`UnknownColumn`), an ordering column that is not numeric or
+    /// temporal, a value column that is not numeric, a withheld column that is not bool (`TypeError`);
+    /// then, row by row, an ordering value below the last one present and a point whose ordering or
+    /// value is not finite.
+    let private downsampleRead
+        (verb: string)
+        (f: Frame)
+        (x: string)
+        (y: string)
+        (withheld: string option)
+        : Result<int[] * float[] * float[], EvalError> =
+        let typeRefusal (role: string) (name: string) (ty: ColumnType) (admits: string) =
+            Error(
+                TypeError(
+                    verb
+                    + ": the "
+                    + role
+                    + " column '"
+                    + name
+                    + "' is a "
+                    + ColumnType.tag ty
+                    + " column; "
+                    + admits
+                )
+            )
+
+        match unknownKey f.Cols (x :: y :: Option.toList withheld) with
+        | Some e -> Error e
+        | None ->
+            let typeOf (name: string) = (colType f.Cols name).Value
+
+            let ordering =
+                match typeOf x with
+                | IntType
+                | Int64Type
+                | FloatType
+                | DecimalType
+                | DateType
+                | TimestampType _ -> Ok()
+                | other -> typeRefusal "ordering" x other "it is numeric, a date or a timestamp"
+
+            let series () =
+                match typeOf y with
+                | IntType
+                | Int64Type
+                | FloatType
+                | DecimalType -> Ok()
+                | other -> typeRefusal "value" y other "it is int, int64, float or decimal"
+
+            let held () =
+                match withheld |> Option.map (fun w -> w, typeOf w) with
+                | None
+                | Some(_, BoolType) -> Ok()
+                | Some(w, other) -> typeRefusal "withheld" w other "it is bool"
+
+            ordering
+            |> Result.bind series
+            |> Result.bind held
+            |> Result.bind (fun () ->
+                let phys = Frame.physical f
+                let n = phys.Length
+                let xv = f.Vecs[(colIndex f.Cols x).Value]
+                let yv = f.Vecs[(colIndex f.Cols y).Value]
+
+                let wv = withheld |> Option.map (fun w -> f.Vecs[(colIndex f.Cols w).Value])
+
+                let role: int[] = Array.zeroCreate n
+                let xs: float[] = Array.zeroCreate n
+                let ys: float[] = Array.zeroCreate n
+                let mutable failure = None
+                let mutable last = Null
+                let mutable i = 0
+
+                while Option.isNone failure && i < n do
+                    let p = phys[i]
+                    let xc = Vec.cellAt xv p
+                    let yc = Vec.cellAt yv p
+
+                    match xc, last with
+                    | Null, _ -> ()
+                    | _, Null -> last <- xc
+                    | _ ->
+                        match Cell.compare last xc with
+                        | Some d when d > 0 ->
+                            failure <-
+                                Some(
+                                    downsampleError
+                                        verb
+                                        ("row " + string i + ": the ordering column '" + x + "' decreases")
+                                )
+                        | _ -> last <- xc
+
+                    if Option.isNone failure then
+                        let isHeld =
+                            match wv with
+                            | Some v ->
+                                match Vec.cellAt v p with
+                                | Bool true -> true
+                                | _ -> false
+                            | None -> false
+
+                        if isHeld then
+                            role[i] <- 2
+                        else
+                            match xc, yc with
+                            | Null, _
+                            | _, Null -> role[i] <- 1
+                            | _ ->
+                                match downsampleOrdinate xc, downsampleNumber yc with
+                                | Some a, Some b when finite a && finite b ->
+                                    xs[i] <- a
+                                    ys[i] <- b
+                                | Some a, _ when finite a ->
+                                    failure <-
+                                        Some(
+                                            downsampleError
+                                                verb
+                                                ("row " + string i + ": the value '" + y + "' is not finite")
+                                        )
+                                | _ ->
+                                    failure <-
+                                        Some(
+                                            downsampleError
+                                                verb
+                                                ("row " + string i + ": the ordering value '" + x + "' is not finite")
+                                        )
+
+                    i <- i + 1
+
+                match failure with
+                | Some e -> Error e
+                | None -> Ok(role, xs, ys))
+
+    /// The walk both reductions share (D852.1): every withheld row is kept, the first row of each run of
+    /// gap rows is kept, and each maximal run of points between them — a segment — is handed to
+    /// `segment` as its first row and its length, in row order.
+    let private downsampleSegments (role: int[]) (keep: bool[]) (segment: int -> int -> unit) : unit =
+        let n = role.Length
+        let mutable i = 0
+
+        while i < n do
+            match role[i] with
+            | 0 ->
+                let start = i
+
+                while i < n && role[i] = 0 do
+                    i <- i + 1
+
+                segment start (i - start)
+            | 1 ->
+                keep[i] <- true
+
+                while i < n && role[i] = 1 do
+                    i <- i + 1
+            | _ ->
+                keep[i] <- true
+                i <- i + 1
+
+    /// The step's input rows `keep` marks, in input order.
+    let private keptRows (f: Frame) (keep: bool[]) : Frame =
+        let phys = Frame.physical f
+        let rows = ResizeArray<int>()
+
+        for i in 0 .. keep.Length - 1 do
+            if keep[i] then
+                rows.Add phys[i]
+
+        Frame.select f (rows.ToArray())
+
+    /// Largest-Triangle-Three-Buckets over one segment, the `len` points from row `start`, kept to
+    /// `budget` of them (D852.1): all of them where `len <= budget`; else the first and the last, and from
+    /// each of `budget - 2` buckets of the points between them the one whose triangle with the point kept
+    /// before it and the mean of the next bucket (the last point, after the last bucket) is the largest.
+    /// Bucket `j` begins `1 + j * (len - 2) / (budget - 2)` points in, in integers, so its bounds are one
+    /// answer on every host. A tie keeps the earliest point, and a NaN area is never the largest.
+    let private lttbSegment (xs: float[]) (ys: float[]) (budget: int) (keep: bool[]) (start: int) (len: int) : unit =
+        if len <= budget then
+            for r in start .. start + len - 1 do
+                keep[r] <- true
+        else
+            let buckets = budget - 2
+            let inner = int64 (len - 2)
+
+            let bucketStart (j: int) =
+                start + 1 + int (int64 j * inner / int64 buckets)
+
+            let lastPoint = start + len - 1
+            keep[start] <- true
+            keep[lastPoint] <- true
+            let mutable kept = start
+
+            for j in 0 .. buckets - 1 do
+                let lo = bucketStart j
+                let hi = bucketStart (j + 1)
+
+                let cx, cy =
+                    if j = buckets - 1 then
+                        xs[lastPoint], ys[lastPoint]
+                    else
+                        let next = bucketStart (j + 2)
+                        let mutable sx = 0.0
+                        let mutable sy = 0.0
+
+                        for r in hi .. next - 1 do
+                            sx <- sx + xs[r]
+                            sy <- sy + ys[r]
+
+                        let count = float (next - hi)
+                        sx / count, sy / count
+
+                let ax = xs[kept]
+                let ay = ys[kept]
+                let mutable best = -1.0
+                let mutable chosen = lo
+
+                for r in lo .. hi - 1 do
+                    let area = abs ((ax - cx) * (ys[r] - ay) - (ax - xs[r]) * (cy - ay))
+
+                    if area > best then
+                        best <- area
+                        chosen <- r
+
+                keep[chosen] <- true
+                kept <- chosen
+
+    /// `Lttb` (D852.1): each segment kept to its share of the threshold — `ceil(threshold * len / points)`,
+    /// at least three, in integers — by `lttbSegment`, beside the kept gap and withheld rows.
+    let private evalLttb (env: Map<string, Cell>) (f: Frame) (spec: LttbSpec) : Result<Frame, EvalError> =
+        resolveIntSlot env "lttb threshold" spec.Threshold
+        |> Result.bind (fun threshold ->
+            if threshold < 3 then
+                Error(downsampleError "lttb" ("the threshold is " + string threshold + "; it must be at least 3"))
+            else
+                downsampleRead "lttb" f spec.X spec.Y spec.Withheld
+                |> Result.map (fun read -> threshold, read))
+        |> Result.map (fun (threshold, (role, xs, ys)) ->
+            let keep: bool[] = Array.zeroCreate role.Length
+            let points = role |> Array.sumBy (fun r -> if r = 0 then 1L else 0L)
+
+            downsampleSegments role keep (fun start len ->
+                let share = (int64 threshold * int64 len + points - 1L) / points
+                lttbSegment xs ys (max 3 (int share)) keep start len)
+
+            keptRows f keep)
+
+    /// `EnvelopeBin` (D852.1): the ordering range from the first point to the last cut into `buckets`
+    /// equal spans — a point's span `floor((x - first) / (last - first) * buckets)`, read over halves so
+    /// no difference leaves the float range, the last point in the last span, every point in the first
+    /// where the range is one value — and from each run of a segment's points in one span its first row,
+    /// the earliest of its least values, the earliest of its greatest and its last row, beside the kept gap
+    /// and withheld rows.
+    let private evalEnvelopeBin (env: Map<string, Cell>) (f: Frame) (spec: EnvelopeBinSpec) : Result<Frame, EvalError> =
+        resolveIntSlot env "envelopeBin buckets" spec.Buckets
+        |> Result.bind (fun buckets ->
+            if buckets < 1 then
+                Error(
+                    downsampleError "envelopeBin" ("the bucket count is " + string buckets + "; it must be at least 1")
+                )
+            else
+                downsampleRead "envelopeBin" f spec.X spec.Y spec.Withheld
+                |> Result.map (fun read -> buckets, read))
+        |> Result.map (fun (buckets, (role, xs, ys)) ->
+            let keep: bool[] = Array.zeroCreate role.Length
+
+            match Array.tryFindIndex ((=) 0) role, Array.tryFindIndexBack ((=) 0) role with
+            | Some first, Some last ->
+                let origin = xs[first] * 0.5
+                let range = xs[last] * 0.5 - origin
+
+                let spanOf (r: int) =
+                    if range > 0.0 then
+                        max 0 (min (buckets - 1) (int (floor ((xs[r] * 0.5 - origin) / range * float buckets))))
+                    else
+                        0
+
+                downsampleSegments role keep (fun start len ->
+                    let stop = start + len
+                    let mutable r = start
+
+                    while r < stop do
+                        let span = spanOf r
+                        let head = r
+                        let mutable least = r
+                        let mutable greatest = r
+                        r <- r + 1
+
+                        while r < stop && spanOf r = span do
+                            if ys[r] < ys[least] then
+                                least <- r
+
+                            if ys[r] > ys[greatest] then
+                                greatest <- r
+
+                            r <- r + 1
+
+                        keep[head] <- true
+                        keep[least] <- true
+                        keep[greatest] <- true
+                        keep[r - 1] <- true)
+            | _ -> downsampleSegments role keep (fun _ _ -> ())
+
+            keptRows f keep)
+
     /// A table's rows for the right-hand side of a two-table verb — the same transpose the left
     /// side paid at the boundary, without unpacking a frame it would only gather again.
     /// One step over the frame, running the row-local verbs through the kernel set `k` (Phase 270).
@@ -12913,6 +13252,9 @@ module DataFrame =
         // Phase 621: the seeded steps (D76).
         | KMeans spec -> evalKMeans k env f spec
         | Bootstrap spec -> evalBootstrap k env f spec
+        // Phase 852: the downsampling steps (D852.1).
+        | Lttb spec -> evalLttb env f spec
+        | EnvelopeBin spec -> evalEnvelopeBin env f spec
 
     /// One step over the frame through the host kernels (`Kernels.host`, chosen when the package is
     /// compiled). Internal so the suite can hold the frame's well-formedness after every step of a
@@ -13603,6 +13945,9 @@ module DataFrame =
                 @ Option.toList spec.Cluster
                 @ (spec.Aggregates |> List.collect Agg.reads)
             )
+        // Phase 852: the ordering, value and withheld columns.
+        | Lttb spec -> Set.ofList (spec.X :: spec.Y :: Option.toList spec.Withheld)
+        | EnvelopeBin spec -> Set.ofList (spec.X :: spec.Y :: Option.toList spec.Withheld)
         | Distinct
         | Limit _
         | Union _
@@ -13721,6 +14066,7 @@ module DataFrame =
         | FitError detail -> detail
         | KMeansError detail -> detail
         | BootstrapError detail -> detail
+        | DownsampleError detail -> detail
         | UnitMismatch(step, expr, left, right) ->
             "unit mismatch in "
             + step

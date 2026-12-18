@@ -2506,7 +2506,9 @@ module SchemaWalkReadsConformance =
             | Fit _ -> Some(Predict(PredictSpec.ofTraining (ols []) (Ref "r")))
             | Predict _ -> Some(KMeans(KMeansSpec.create [] 2 0L))
             | KMeans _ -> Some(Bootstrap(BootstrapSpec.create [] 1 0L))
-            | Bootstrap _ -> None
+            | Bootstrap _ -> Some(Lttb(LttbSpec.create "x" "y" 3))
+            | Lttb _ -> Some(EnvelopeBin(EnvelopeBinSpec.create "x" "y" 1))
+            | EnvelopeBin _ -> None
 
         let firstShape = Filter(Lit(Bool true))
 
@@ -2659,6 +2661,9 @@ module SchemaWalkReadsConformance =
                         Cluster = (if draw 2 = 0 then None else Some "h")
                         Level = Some 0.9
                         Output = pick [ BootstrapOutput.Replicates; BootstrapOutput.Summary ] }
+            // Phase 852: `x` never decreases down a built table, so the ordering is admitted.
+            | Lttb _ -> Lttb(LttbSpec.create "x" (pick numeric) (3 + draw 3))
+            | EnvelopeBin _ -> EnvelopeBin(EnvelopeBinSpec.create "x" (pick numeric) (1 + draw 3))
 
         let verbs = shapes.Length
 
@@ -2980,7 +2985,7 @@ module SchemaWalkReadsConformance =
     /// one step of the verb its place in a fixed cycle names (every verb of `Transform`, read off an
     /// exhaustive match, so none is missed and a new one does not compile until it is generated), with
     /// its columns, its join kind and its fit, prediction, clustering or resampling output drawn and its
-    /// window function the cycle's round over every one (so a run of 228 iterations, nineteen verbs by
+    /// window function the cycle's round over every one (so a run of 252 iterations, twenty-one verbs by
     /// twelve functions, draws each), and evaluates the step behind a `Define` the step may
     /// call. Only steps the evaluator accepts over the whole input are judged: one it refuses there has
     /// no reads to be right or wrong about. It certifies:

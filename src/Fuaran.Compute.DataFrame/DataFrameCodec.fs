@@ -1057,6 +1057,16 @@ module DataFrameCodec =
         @ (spec.Level |> Option.map (fun l -> "level", JFloat l) |> Option.toList)
         @ [ "output", JStr(DataFrame.bootstrapOutputTag spec.Output) ]
 
+    /// Phase 852 (`D852.1`): a downsampling's members, `withheld` only where the spec names a column.
+    let private downsampleFields
+        (x: string)
+        (y: string)
+        (count: string * JVal)
+        (withheld: string option)
+        : (string * JVal) list =
+        [ "x", JStr x; "y", JStr y; count ]
+        @ (withheld |> Option.map (fun w -> "withheld", JStr w) |> Option.toList)
+
     let encodeTransform (t: Transform) : JVal =
         match t with
         | Filter pred -> Canonical.typed "filter" [ "pred", encodeExpr pred ]
@@ -1125,6 +1135,14 @@ module DataFrameCodec =
         | Fit spec -> Canonical.typed "fit" (fitFields spec)
         | KMeans spec -> Canonical.typed "kmeans" (kmeansFields spec)
         | Bootstrap spec -> Canonical.typed "bootstrap" (bootstrapFields spec)
+        | Lttb spec ->
+            Canonical.typed
+                "lttb"
+                (downsampleFields spec.X spec.Y ("threshold", slotJson JInt spec.Threshold) spec.Withheld)
+        | EnvelopeBin spec ->
+            Canonical.typed
+                "envelopeBin"
+                (downsampleFields spec.X spec.Y ("buckets", slotJson JInt spec.Buckets) spec.Withheld)
         // Phase 597 (D56): the model's spec as the fit step's members, the model's source, the scale,
         // and `interval` only where the spec carries one.
         | Predict spec ->
@@ -1423,6 +1441,23 @@ module DataFrameCodec =
                                       Aggregates = aggregates
                                       Level = level
                                       Output = output })))))))
+
+    /// Phase 852 (`D852.1`): a downsampling's members — `x`, `y` and its count are required, `withheld`
+    /// may be absent. `count` names the count's member, and `verb` its slot beside it.
+    let private downsampleOf
+        (verb: string)
+        (count: string)
+        (el: JVal)
+        : Result<string * string * Slot<int> * string option, ColumnError> =
+        field "x" el
+        |> Result.bind strOf
+        |> Result.bind (fun x ->
+            field "y" el
+            |> Result.bind strOf
+            |> Result.bind (fun y ->
+                field count el
+                |> Result.bind (slotOf intOf (verb + " " + count))
+                |> Result.bind (fun n -> optionalField "withheld" strOf el |> Result.map (fun w -> x, y, n, w))))
 
     /// A predict step's spec (Phase 597, D56): `fit` (a fit step's members), `model`, `scale` and an
     /// optional `interval`.
@@ -1739,6 +1774,22 @@ module DataFrameCodec =
                 | "predict" -> predictSpecOf el |> Result.map Predict
                 | "kmeans" -> kmeansSpecOf el |> Result.map KMeans
                 | "bootstrap" -> bootstrapSpecOf el |> Result.map Bootstrap
+                | "lttb" ->
+                    downsampleOf "lttb" "threshold" el
+                    |> Result.map (fun (x, y, threshold, withheld) ->
+                        Lttb
+                            { X = x
+                              Y = y
+                              Threshold = threshold
+                              Withheld = withheld })
+                | "envelopeBin" ->
+                    downsampleOf "envelopeBin" "buckets" el
+                    |> Result.map (fun (x, y, buckets, withheld) ->
+                        EnvelopeBin
+                            { X = x
+                              Y = y
+                              Buckets = buckets
+                              Withheld = withheld })
                 | other ->
                     Error(
                         WireRefusal.unknownTag (
@@ -1761,7 +1812,9 @@ module DataFrameCodec =
                               "fit"
                               "predict"
                               "kmeans"
-                              "bootstrap" ]
+                              "bootstrap"
+                              "lttb"
+                              "envelopeBin" ]
                         )
                     ))
 

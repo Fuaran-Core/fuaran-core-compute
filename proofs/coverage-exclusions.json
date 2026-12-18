@@ -408,6 +408,21 @@
     },
     {
       "members": [
+        "EnvelopeBinSpec.create",
+        "EnvelopeBinSpec.slotParams",
+        "EnvelopeBinSpec.substituteSlots",
+        "LttbSpec.create",
+        "LttbSpec.slotParams",
+        "LttbSpec.substituteSlots",
+        "Transform.EnvelopeBin",
+        "Transform.Lttb"
+      ],
+      "class": "measured-elsewhere",
+      "reason": "An ordered series reduced to some of its rows (Phase 852, D852.1). The model carries no downsampling; the kept rows of both steps are held to rows worked by hand over monotone series, a spike narrower than a bucket, repeated orderings, gaps, withheld rows, small inputs and area ties, a reference written apart from the evaluator agrees row for row over generated series, the refusals, the slots, the wire round trip, the static walk, the planner's reads and the incremental seam are tested, and the transform law vectors carry both shapes under .NET and node.",
+      "standIn": "tests/Fuaran.Core.Compute.Tests/DataFrameTests.fs"
+    },
+    {
+      "members": [
         "Slot.isParam",
         "Slot.paramName",
         "Slot.tryLit"
