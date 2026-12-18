@@ -11,7 +11,8 @@
 - **What a card states is the evaluator's.** Each function card's answer type, by its argument's type, is read
   from the evaluator. Each card names every refusal the evaluator answers for its member over a wide sweep, and the
   suite goes red on one it leaves out or names in vain, and on any exception. The limits a card states (the float
-  window totals past the range, stddev's and effective-n's lower ends) are pinned from both sides.
+  window totals past the range, stddev's and effective-n's lower ends) are pinned from both sides. Every keyed
+  step is evaluated repeatedly in one process and must give one answer.
 - **Four answers corrected in `Fuaran.Compute.DataFrame`.** No member's signature moves (the surface guard reads the
   assembly unchanged), and every input whose arithmetic stayed in the float range answers the same bits:
   - `round` of 0.49999999999999994 answers 0 (it answered 1), of its negative -0 (it answered -1), and of an odd
@@ -26,12 +27,6 @@
 - **A committed card document.** `conformance/cards/compute-pipeline-cards.json` is written by `--emit-laws`, with
   the extract of law vectors the examples are drawn from, and held fresh by the suite. The format's schemas are pinned
   beside it at `method-card-v1/`.
-
-- **No partitioned window answered wrongly.** A report that `Window` partitioned by a key answered differently
-  between calls in `0.54.0` traced to how its probe built the key column, not to the evaluator: on 64-bit ARM the
-  .NET 10 JIT's optimised code for `Int(k % 2)` inside a list expression can answer -1 for an odd `k`. A consumer on
-  `0.54.0` need not act on the evaluator's account; one that builds cells that way on ARM64 should check its own
-  data. The suite now evaluates every keyed step thousands of times in one process and requires one answer.
 
 **What a consumer does.** Nothing, unless it wants the cards: then it references the new package. No member of an
 existing package and no wire byte moves. A consumer that recorded one of the four corrected answers above records

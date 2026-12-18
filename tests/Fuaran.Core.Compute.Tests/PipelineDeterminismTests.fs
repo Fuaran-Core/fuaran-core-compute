@@ -3,17 +3,17 @@ module Fuaran.Compute.Tests.PipelineDeterminismTests
 // ---------------------------------------------------------------------------
 // Phase 623 (D623.1 item 11): one step over one table answers one table, call after call.
 //
-// A review of this phase saw a partitioned window answer differently between calls in one process,
-// about one call in 400. The cause was the table, not the step: the probe built its key column as
-// `[ for k in 1..n -> Int(k % 2) ]`, and on 64-bit ARM the .NET 10 JIT's optimised code for that
-// expression reads the sign of `k` from condition flags it has not yet set, so the column held
-// 1 or -1 on an odd row from call to call. Every answer was right for the table it was given.
+// A test harness saw a partitioned window answer differently between calls in one process, about
+// one call in 400. The cause was the table, not the step: the harness built its key column as
+// `[ for k in 1..n -> Int(k % 2) ]`, and on one 64-bit ARM machine (.NET 10.0.11 and 10.0.16) the
+// optimised code generated for that expression read the sign of `k` from condition flags not yet
+// set, so the column held 1 or -1 on an odd row. Every answer was right for the table it was given.
 //
-// This holds the evaluator to the property the review tested: every step kind that keys rows,
+// This holds the evaluator to that property: every step kind that keys rows,
 // over key columns of every type (and a composite key), evaluated thousands of times in one
 // process, answers one table, and so do the incremental refresh and the row form of a window. The
 // tables are built from literal cells, once. A go-red case runs the same check over an evaluation
-// that answers differently one call in 400, the rate the review measured.
+// that answers differently one call in 400, the rate the harness saw.
 // ---------------------------------------------------------------------------
 
 open System
@@ -60,8 +60,8 @@ let private fingerprint (r: Result<Table, EvalError>) : string =
         schema + "#" + cells
     | Error e -> sprintf "refused %A" e
 
-/// The review's table: four rows, the key 1, 0, 1, 0 written out.
-let private reviewTable =
+/// The four-row table: the key 1, 0, 1, 0 written out.
+let private fourRowTable =
     tableOf
         [ "o", IntType, [ Int 1; Int 2; Int 3; Int 4 ]
           "g", IntType, [ Int 1; Int 0; Int 1; Int 0 ]
@@ -245,7 +245,7 @@ let private divergence (times: int) (evaluate: unit -> string) : int * string li
 /// Every case: a name, and the evaluation it repeats.
 let private cases () : (string * (unit -> string)) list =
     [ yield
-          "the review's case: cumulSum partitioned by an int key over four rows",
+          "cumulSum partitioned by an int key over four rows",
           fun () ->
               DataFrame.evalPipeline
                   [ Window
@@ -254,7 +254,7 @@ let private cases () : (string * (unit -> string)) list =
                           Fn = WindowFn.CumulSum
                           Of = "x"
                           As = "r" } ]
-                  reviewTable
+                  fourRowTable
               |> fingerprint
 
       for keyName, table in keyColumns do
@@ -320,12 +320,12 @@ let private cases () : (string * (unit -> string)) list =
                   | Ok(_, rows) -> rows |> List.map (List.map cellText >> String.concat ",") |> String.concat "|"
                   | Error e -> sprintf "refused %A" e ]
 
-/// Calls per case. The review's case runs `reviewTimes`, where a fault of one call in 400 goes unseen
+/// Calls per case. The four-row case runs `fourRowTimes`, where a fault of one call in 400 goes unseen
 /// with probability e^-12.5. Every other case runs `times`: a fault of that rate on a path the cases
 /// share (the key coding every keyed step reads) meets some 45 of their 18,180 calls, and goes unseen
 /// with probability e^-45.
 let private times = 20
-let private reviewTimes = 5000
+let private fourRowTimes = 5000
 
 [<Tests>]
 let tests =
@@ -338,7 +338,7 @@ let tests =
 
               let diverging =
                   [ for i, (name, evaluate) in List.indexed all do
-                        let off, answers = divergence (if i = 0 then reviewTimes else times) evaluate
+                        let off, answers = divergence (if i = 0 then fourRowTimes else times) evaluate
 
                         if off > 0 then
                             yield sprintf "%s: %d calls differed (%d answers)" name off answers.Length ]
@@ -351,12 +351,12 @@ let tests =
               let good = (List.head (cases ())) |> snd
               let right = good ()
 
-              // A fault at the review's rate: the 400th call, and each 400th after it, answers the
-              // review's wrong table (row 3 as if it opened a partition of its own).
+              // A fault at the harness's rate: the 400th call, and each 400th after it, answers a
+              // wrong table (row 3 as if it opened a partition of its own).
               let flaky () =
                   calls <- calls + 1
                   if calls % 400 = 0 then right + "#row 3 alone" else good ()
 
-              let off, answers = divergence reviewTimes flaky
+              let off, answers = divergence fourRowTimes flaky
               Expect.isGreaterThan off 0 "a fault of one call in 400 is seen"
               Expect.equal answers.Length 2 "and the wrong answer is reported beside the right one" ]
