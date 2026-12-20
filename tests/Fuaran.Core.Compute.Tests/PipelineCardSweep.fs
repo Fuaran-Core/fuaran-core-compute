@@ -2023,6 +2023,30 @@ let private limitTests =
               Expect.equal (decimals ("1" + String('0', 300))) (Ok [ Float 2.0 ]) "a decimal in the float range"
               Expect.equal (decimals ("1" + String('0', 400))) (Error "OverflowError") "a decimal past it"
 
+          testCase "the weighted aggregates refuse a decimal past the float range and answer one inside it"
+          <| fun () ->
+              let weighted (fn: AggFn) (v: string) =
+                  answer
+                      [ GroupBy(
+                            [],
+                            [ { Name = "r"
+                                Fn = fn
+                                Of = "x"
+                                Weight = Some "w" } ]
+                        ) ]
+                      (tableOf
+                          [ "x", DecimalType, [ Decimal v; Decimal "1" ]
+                            "w", FloatType, [ Float 1.0; Float 1.0 ] ])
+                      "r"
+
+              for fn in [ AggFn.WeightedSum; AggFn.WeightedMean; AggFn.WeightedVariance ] do
+                  Expect.isOk (weighted fn ("1" + String('0', 100))) (sprintf "%A over a decimal of 1e100" fn)
+
+                  Expect.equal
+                      (weighted fn ("1" + String('0', 400)))
+                      (Error "OverflowError")
+                      (sprintf "%A over a decimal of 1e400" fn)
+
           testCase "the weighted mean and variance are refused where an intermediate leaves the range"
           <| fun () ->
               Expect.equal

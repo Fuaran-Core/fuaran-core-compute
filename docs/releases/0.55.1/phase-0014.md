@@ -15,8 +15,9 @@
   With theta fixed this is the behaviour of `0.57.0` too. A fit whose counts all lie below `2^10` answers the same bits as before, and a fit holding a
   larger count answers slightly differently.
 - **Method cards.** `compute.agg-fn.stddev`, `compute.agg-fn.effective-n` and `compute.fit-family.negative-binomial`
-  state the corrected behaviour and its limits; `conformance/cards/compute-pipeline-cards.json` is re-exported. Every
-  card example reproduces unchanged.
+  state the corrected behaviour and its limits, and `compute.agg-fn.weighted-sum`, `compute.agg-fn.weighted-mean` and
+  `compute.agg-fn.weighted-variance` now name the refusal of a decimal value past the float range, which they already
+  made; `conformance/cards/compute-pipeline-cards.json` is re-exported. Every card example reproduces unchanged.
 - **Parity vectors.** `conformance/laws/dataframe-parity.json` gains `stddev-small-values` and
   `effectiven-small-weights`, appended after every earlier vector, which is byte-identical. `transform-laws.json` does
   not move.

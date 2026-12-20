@@ -780,7 +780,7 @@ module internal PipelineTexts =
               "What is the weighted total in each group?"
               true
           |> weightedRefusals
-              "A product of a value and its weight, or the running total of the products, leaves the float range while every value is finite."
+              "A product of a value and its weight, or the running total of the products, leaves the float range while every value is finite; or a value is a decimal past the float range, which the float answer cannot read."
           |> reads weightedReads [] []
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
 
@@ -790,7 +790,7 @@ module internal PipelineTexts =
               "What is the weighted average in each group?"
               true
           |> weightedRefusals
-              "The total of the products of values and weights leaves the float range while every value is finite, though the mean may be in range: weights of 1e300 over values of 1e10 are refused."
+              "The total of the products of values and weights leaves the float range while every value is finite, though the mean may be in range: weights of 1e300 over values of 1e10 are refused; or a value is a decimal past the float range, which the float answer cannot read."
           |> reads weightedReads [ "{name} is the mean of {of} weighted by the weight column." ] []
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
 
@@ -800,7 +800,7 @@ module internal PipelineTexts =
               "How spread out are the values in each group, weighted?"
               true
           |> weightedRefusals
-              "An intermediate of its two passes leaves the float range while every value is finite (the total of weights times values, a squared deviation from the weighted mean, a weight times it, or their total), though the variance may be in range: weights of 1e290 over deviations of 1e10 are refused, and the variance is 1e20."
+              "An intermediate of its two passes leaves the float range while every value is finite (the total of weights times values, a squared deviation from the weighted mean, a weight times it, or their total), though the variance may be in range: weights of 1e290 over deviations of 1e10 are refused, and the variance is 1e20; or a value is a decimal past the float range, which the float answer cannot read."
           |> reads
               (weightedReads
                @ [ "It divides by the total weight: the population form, with no degrees-of-freedom correction." ])
