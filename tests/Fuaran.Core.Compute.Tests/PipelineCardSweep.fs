@@ -872,17 +872,16 @@ let private fitProbes () : Probe seq =
         for family in families do
             for link in nullary<FitLink> () do
                 for response in responses do
-                    // An estimated theta adds one term per unit of each count, every iteration: responses
-                    // near the float range never answer (D623.1's finding), so the sweep does not ask.
-                    if not (family = FitFamily.NegativeBinomial None && response = "huge") then
-                        yield
-                            { Cards = [ step "fit"; familyId family; linkId link ]
-                              What = sprintf "fit %A under %A of %s" family link response
-                              Steps =
-                                [ Fit
-                                      { fitSpec family link with
-                                          Response = response } ]
-                              Input = fitTable }
+                    // An estimated theta answers or is refused in bounded time at any count (D14.1), so
+                    // the sweep asks it of responses near the float range too.
+                    yield
+                        { Cards = [ step "fit"; familyId family; linkId link ]
+                          What = sprintf "fit %A under %A of %s" family link response
+                          Steps =
+                            [ Fit
+                                  { fitSpec family link with
+                                      Response = response } ]
+                          Input = fitTable }
 
         // What the fit and predict steps refuse of their own.
         let own card what steps =
@@ -1989,42 +1988,40 @@ let private limitTests =
                   (Ok(Float 1.7e308))
                   "the same values, reordered"
 
-          testCase "effective-n is refused past both ends of the weights' range"
+          testCase
+              "effective-n answers across the weights' whole range, and is refused only for a decimal past the float range"
           <| fun () ->
-              Expect.equal
-                  (aggOf AggFn.EffectiveN (Some [ 6e153; 6e153 ]) [ 1.0; 2.0 ])
-                  (Ok(Float 2.0))
-                  "a total weight of 1.2e154"
+              for ws, what in
+                  [ [ 1.0; 1.0 ], "weights of 1"
+                    [ 6e153; 6e153 ], "a total weight of 1.2e154"
+                    [ 1e154; 1e154 ], "a total of 2e154, whose square leaves the range"
+                    [ Double.MaxValue; Double.MaxValue ], "a total past the range"
+                    [ 1e-150; 1e-150 ], "weights of 1e-150"
+                    [ 1.6e-162; 1.6e-162 ], "weights of 1.6e-162, whose squares are subnormal"
+                    [ 1e-200; 1e-200 ], "weights of 1e-200, whose squares are zero"
+                    [ 5e-324; 5e-324 ], "the least subnormal weights" ] do
+                  Expect.equal (aggOf AggFn.EffectiveN (Some ws) [ 1.0; 2.0 ]) (Ok(Float 2.0)) what
 
-              Expect.equal
-                  (aggOf AggFn.EffectiveN (Some [ 1e154; 1e154 ]) [ 1.0; 2.0 ])
-                  (Error "OverflowError")
-                  "a total of 2e154"
+              match aggOf AggFn.EffectiveN (Some [ 1e-200; 3e-200 ]) [ 1.0; 2.0 ] with
+              | Ok c -> Expect.floatClose Accuracy.veryHigh (asFloat c) 1.6 "small weights answer what their ratio does"
+              | Error e -> failtestf "weights of 1e-200 and 3e-200 are refused %s" e
 
-              Expect.equal
-                  (aggOf AggFn.EffectiveN (Some [ 1e200; 1e200 ]) [ 1.0; 2.0 ])
-                  (Error "OverflowError")
-                  "weights of 1e200"
+              let decimals (v: string) =
+                  answer
+                      [ GroupBy(
+                            [],
+                            [ { Name = "r"
+                                Fn = AggFn.EffectiveN
+                                Of = "x"
+                                Weight = Some "w" } ]
+                        ) ]
+                      (tableOf
+                          [ "x", DecimalType, [ Decimal v; Decimal "1" ]
+                            "w", FloatType, [ Float 1.0; Float 1.0 ] ])
+                      "r"
 
-              Expect.equal
-                  (aggOf AggFn.EffectiveN (Some [ 1.6e-162; 1.6e-162 ]) [ 1.0; 2.0 ])
-                  (Ok(Float 1.0))
-                  "weights of 1.6e-162 answer, and lose precision: 1, not 2"
-
-              Expect.equal
-                  (aggOf AggFn.EffectiveN (Some [ 1e-150; 1e-150 ]) [ 1.0; 2.0 ])
-                  (Ok(Float 2.0))
-                  "weights of 1e-150"
-
-              Expect.equal
-                  (aggOf AggFn.EffectiveN (Some [ 1.57e-162; 1.57e-162 ]) [ 1.0; 2.0 ])
-                  (Error "OverflowError")
-                  "1.57e-162"
-
-              Expect.equal
-                  (aggOf AggFn.EffectiveN (Some [ 1e-200; 1e-200 ]) [ 1.0; 2.0 ])
-                  (Error "OverflowError")
-                  "weights of 1e-200"
+              Expect.equal (decimals ("1" + String('0', 300))) (Ok [ Float 2.0 ]) "a decimal in the float range"
+              Expect.equal (decimals ("1" + String('0', 400))) (Error "OverflowError") "a decimal past it"
 
           testCase "the weighted mean and variance are refused where an intermediate leaves the range"
           <| fun () ->
@@ -2048,22 +2045,52 @@ let private limitTests =
                   (Error "OverflowError")
                   "deviations of 1e10, though the variance is 1e20"
 
-          testCase "stddev loses a deviation's square below 2^-511, and answers zero at or below about 1.57e-162"
+          testCase "stddev keeps a small deviation's bits, and rounds only an answer below the least float"
           <| fun () ->
               let sd s =
                   aggOf AggFn.StdDev None [ s; 3.0 * s ] |> Result.map asFloat
 
-              let near (x: float) s =
+              for s in [ 1e-150; 2e-154; 1e-160; 1.6e-162; 1.5e-162; 1e-200; 1e-300; 5e-324 ] do
                   match sd s with
-                  | Ok v -> abs (v - x) <= 1e-12 * abs x
-                  | Error _ -> false
+                  | Ok v ->
+                      Expect.isLessThanOrEqual
+                          (abs (v - s))
+                          (4.0 * Double.Epsilon + 4.0 * 2.2e-16 * s)
+                          (sprintf "%g and three times it answer %g within four units in the last place" s s)
+                  | Error e -> failtestf "%g and three times it are refused %s" s e
 
-              Expect.isTrue (near 1e-150 1e-150) "1e-150 and 3e-150 answer 1e-150"
-              Expect.isTrue (near 2e-154 2e-154) "2e-154 and 6e-154 answer 2e-154"
-              Expect.isFalse (near 1e-160 1e-160) "1e-160 and 3e-160 lose precision"
-              Expect.notEqual (sd 1.6e-162) (Ok 0.0) "1.6e-162 is not yet zero"
-              Expect.equal (sd 1.5e-162) (Ok 0.0) "1.5e-162 is zero"
-              Expect.equal (sd 1e-200) (Ok 0.0) "1e-200 and 3e-200 answer 0"
+              Expect.equal (aggOf AggFn.StdDev None [ 1e-200; 1e-200 ]) (Ok(Float 0.0)) "equal values answer zero"
+
+              Expect.equal
+                  (aggOf AggFn.StdDev None [ 5e-324; 0.0 ])
+                  (Ok(Float 0.0))
+                  "an answer of half the least float rounds to zero"
+
+              Expect.equal
+                  (aggOf AggFn.StdDev None [ 1.7e308; -1.7e308 ])
+                  (Ok(Float 1.7e308))
+                  "deviations past the range answer"
+
+          testCase "the negative binomial with theta estimated answers or is refused by name at any count"
+          <| fun () ->
+              let fitAt (scale: float) =
+                  let t =
+                      tableOf
+                          [ "x", FloatType, [ for k in 1..8 -> Float(float k) ]
+                            "y",
+                            FloatType,
+                            [ 2.0; 3.0; 5.0; 4.0; 7.0; 8.0; 8.0; 11.0 ]
+                            |> List.map (fun v -> Float(v * scale)) ]
+
+                  match DataFrame.evalPipeline [ Fit(fitSpec (FitFamily.NegativeBinomial None) FitLink.Log) ] t with
+                  | Ok _ -> "ok"
+                  | Error e -> caseName e
+
+              Expect.equal (fitAt 1e3) "ok" "counts near 1e3"
+              Expect.equal (fitAt 1e6) "ok" "counts near 1e6"
+              Expect.equal (fitAt 1e9) "FitError" "counts near 1e9: the deviance is below its rounding"
+              Expect.equal (fitAt 1e20) "FitError" "counts past 2^53"
+              Expect.equal (fitAt 1e300) "OverflowError" "counts near 1e300"
 
           testCase
               "the float window totals answer infinity past the range, a cumulative one stays there, and a rolling mean answers its mean"

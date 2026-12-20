@@ -743,7 +743,8 @@ module internal PipelineTexts =
               [ skipsNulls
                 "It divides by the count, not the count less one: the population form."
                 "The answer is a float; NaN or an infinity answers NaN."
-                "Each deviation from the mean is squared as a float: a deviation below 2^-511 (about 1.49e-154) has a subnormal square and the answer loses precision, and one at or below about 1.57e-162 squares to zero, so 1e-200 and 3e-200 answer 0, not 1e-200." ]
+                "Each deviation from the mean is squared as a float. Where the mean of the squares falls below the normal range (2^-1022, about 2.2e-308), the same formula runs again over the values scaled by a power of two and its answer is scaled back, rounding once: 1e-200 and 3e-200 answer 1e-200, and equal values answer 0."
+                "An answer below the least positive float (about 4.9e-324) rounds to it or to zero: 5e-324 and 0 answer 0." ]
               [ "{name} is the population standard deviation of {of}." ]
               [ "That it is the sample standard deviation: it divides by the count." ]
           |> example "groupby-median-stddev" "Median and standard deviation" "The median and the spread of each group."
@@ -813,11 +814,11 @@ module internal PipelineTexts =
               "How many equally weighted observations are these weights worth?"
               true
           |> weightedRefusals
-              "The square of the total weight, or the total of the squared weights, is not a finite number or is zero: a total weight above about 1.34e154 (whose square leaves the range), or weights so small every square is zero (each at or below about 1.57e-162)."
+              "A value is a decimal past the float range: the values are read as floats, though only whether each is present counts."
           |> reads
               (weightedReads
                @ [ "Only the weights of rows whose value is present are read."
-                   "The answer is the total weight squared over the total of the squared weights, each a float: below about 1.49e-154 a weight's square is subnormal and the answer loses precision (two weights of 1.6e-162 answer 1, not 2)." ])
+                   "The answer is the total weight squared over the total of the squared weights, each a float. Where the total of the squares falls below the normal range, or the squared total leaves the range, the same fold runs again over the weights scaled by a power of two, which the ratio does not see: two weights of 1e-200, or of 1e300, answer 2." ])
               []
               [ "That it counts rows." ]
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights." ]
@@ -1254,7 +1255,8 @@ module internal PipelineTexts =
               "A negative binomial fit"
               "Theta estimated beside the coefficients."
           |> warns
-              [ "With theta estimated, every iteration adds one term per unit of each count: the work grows with the counts, and nothing bounds it. Counts near 1e6 take seconds, counts near 1e10 answered nothing within twenty seconds, and a count above 2^53 never answers, since the term's counter stops growing there. It is not refused." ] ]
+              [ "With theta estimated, a count below 2^10 is summed a term per unit, and a larger one in closed form past its first sixteen terms, within about twenty units in the last place: a fit answers, or is refused by name, in bounded time at any count."
+                "From counts near 1e9 the deviance is below its own rounding and the fit is refused FitError (not converged), with theta fixed or estimated; near 1e300 the mean leaves the float range and the fit is refused OverflowError." ] ]
 
     let private link (token: string) (summary: string) =
         card (sprintf "FitLink.%s" token) summary "How does the linear predictor map to the mean?" []

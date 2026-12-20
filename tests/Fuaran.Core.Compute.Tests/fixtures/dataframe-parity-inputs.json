@@ -300,6 +300,16 @@
       "id": "kmeans-standardised-past-range",
       "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true],\"values\":[9E+307,9E+307,1,2]}},\"schema\":[{\"name\":\"a\",\"type\":\"float\"}]}",
       "pipeline": "[{\"$type\":\"kmeans\",\"features\":[{\"expr\":{\"$type\":\"col\",\"name\":\"a\"},\"name\":\"a\"}],\"groupBy\":[],\"k\":2,\"maxIterations\":25,\"output\":\"assignments\",\"restarts\":1,\"seed\":\"11\",\"silhouette\":false,\"standardise\":true}]"
+    },
+    {
+      "id": "stddev-small-values",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"a\",\"a\",\"b\",\"b\",\"c\",\"c\"]},\"y\":{\"validity\":[true,true,true,true,true,true],\"values\":[1E-200,3E-200,2E-310,6E-310,1,3]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"y\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"stddev\",\"name\":\"sd\",\"of\":\"y\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "effectiven-small-weights",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[\"a\",\"a\",\"a\",\"b\",\"b\",\"c\",\"c\"]},\"w\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[1E-200,1E-200,1E-200,1E-200,3E-200,1,3]},\"x\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[1,2,3,4,5,6,7]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"float\"},{\"name\":\"w\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"effectiveN\",\"name\":\"n\",\"of\":\"x\",\"weight\":\"w\"}],\"keys\":[\"k\"]}]"
     }
   ]
 }
