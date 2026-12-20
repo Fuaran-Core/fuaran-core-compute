@@ -1257,7 +1257,7 @@ module internal PipelineTexts =
           |> warns
               [ "With theta estimated, theta's step reads three sums per count: below 2^10 one term per unit, and from 2^10 sixteen terms and then a closed form, each sum within 20 units of 2^-53 of its exact value. The work a count costs is bounded, so a fit answers, or is refused by name, in bounded time at any count."
                 "That bound is on the sums, not on the fit: theta and the coefficients are fixed only to the iteration's stopping rules, and the coefficients stop on a relative change of the deviance, so they hold to about the square root of its tolerance."
-                "At large counts a fit can be refused: eight counts scaled to near 1e9 or 1e20 under the log link are refused FitError, and near 1e300, where the mean leaves the float range, OverflowError. Where the refusals begin depends on the data and the link." ] ]
+                "At large counts a fit can be refused FitError (not converged), with theta fixed or estimated: from counts near 1e7, sooner at a small theta, and not steadily, so a larger count may answer where a smaller one is refused (eight counts near 1e7 are refused at theta 2 and answer at theta 50, and near 3e7 answer at theta 2). Where the mean leaves the float range, near 1e300, the fit is refused OverflowError." ] ]
 
     let private link (token: string) (summary: string) =
         card (sprintf "FitLink.%s" token) summary "How does the linear predictor map to the mean?" []

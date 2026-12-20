@@ -10,8 +10,9 @@
   answer the plain formula gave inside the normal range keeps its bits.
 - **`FuaranComputeMathVersion` rises from `0.57.0` to `0.57.1`.** The negative binomial with theta estimated answers,
   or is refused by name, in bounded time at any count. A fit at counts near `1e6` took seconds, and one near `1e10`
-  never answered. At large counts a fit can be refused by name: eight counts scaled to near `1e9` under the log link
-  are refused `FitError`, and near `1e300` `OverflowError`; where the refusals begin depends on the data and the link. A fit whose counts all lie below `2^10` answers the same bits as before, and a fit holding a
+  never answered. At large counts a fit can be refused `FitError` (not converged), with theta fixed or estimated: from
+  counts near `1e7`, sooner at a small theta, and not steadily in the counts; near `1e300` it is refused `OverflowError`.
+  With theta fixed this is the behaviour of `0.57.0` too. A fit whose counts all lie below `2^10` answers the same bits as before, and a fit holding a
   larger count answers slightly differently.
 - **Method cards.** `compute.agg-fn.stddev`, `compute.agg-fn.effective-n` and `compute.fit-family.negative-binomial`
   state the corrected behaviour and its limits; `conformance/cards/compute-pipeline-cards.json` is re-exported. Every

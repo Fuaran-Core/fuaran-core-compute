@@ -1168,8 +1168,8 @@ let private tableProbes () : Probe seq =
 
 // ── seeded random inputs, by class ─────────────────────────────────────────────────────────────────
 
-/// Fits under every admitted family and link (a fixed theta: an estimated one is unbounded work over
-/// large counts, D623.1), over seven rows whose predictor and response are drawn at magnitudes from the
+/// Fits under every admitted family and link (a fixed theta: an estimated one at large counts is held by
+/// its own limit test, which also pins the not-converged refusals with theta fixed), over seven rows whose predictor and response are drawn at magnitudes from the
 /// least subnormal to the largest float in both directions, with and without weights, offsets and an
 /// intercept, under every output and either standard error. A predict refits a third of them.
 let private randomFitProbes () : Probe list =
@@ -2071,9 +2071,9 @@ let private limitTests =
                   (Ok(Float 1.7e308))
                   "deviations past the range answer"
 
-          testCase "the negative binomial with theta estimated answers or is refused by name at any count"
+          testCase "the negative binomial answers or is refused by name at any count, and not steadily in the counts"
           <| fun () ->
-              let fitAt (scale: float) =
+              let fitWith (theta: float option) (scale: float) =
                   let t =
                       tableOf
                           [ "x", FloatType, [ for k in 1..8 -> Float(float k) ]
@@ -2082,15 +2082,22 @@ let private limitTests =
                             [ 2.0; 3.0; 5.0; 4.0; 7.0; 8.0; 8.0; 11.0 ]
                             |> List.map (fun v -> Float(v * scale)) ]
 
-                  match DataFrame.evalPipeline [ Fit(fitSpec (FitFamily.NegativeBinomial None) FitLink.Log) ] t with
+                  match DataFrame.evalPipeline [ Fit(fitSpec (FitFamily.NegativeBinomial theta) FitLink.Log) ] t with
                   | Ok _ -> "ok"
                   | Error e -> caseName e
+
+              let fitAt = fitWith None
 
               Expect.equal (fitAt 1e3) "ok" "counts near 1e3"
               Expect.equal (fitAt 1e6) "ok" "counts near 1e6"
               Expect.equal (fitAt 1e9) "FitError" "counts near 1e9: the deviance is below its rounding"
               Expect.equal (fitAt 1e20) "FitError" "counts past 2^53"
               Expect.equal (fitAt 1e300) "OverflowError" "counts near 1e300"
+              // With theta fixed the not-converged refusal comes sooner, at a small theta first, and not steadily.
+              Expect.equal (fitWith (Some 2.0) 3e6) "ok" "theta 2, counts near 3e6"
+              Expect.equal (fitWith (Some 2.0) 1e7) "FitError" "theta 2, counts near 1e7"
+              Expect.equal (fitWith (Some 50.0) 1e7) "ok" "theta 50, counts near 1e7"
+              Expect.equal (fitWith (Some 2.0) 3e7) "ok" "theta 2, counts near 3e7: a larger count answers"
 
           testCase
               "the float window totals answer infinity past the range, a cumulative one stays there, and a rolling mean answers its mean"
