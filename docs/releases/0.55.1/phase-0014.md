@@ -6,7 +6,7 @@
   where the mean of the squared deviations falls below the normal range, the same formula runs again over the values
   scaled by a power of two. `1e-200` and `3e-200` answer `1e-200`, where they answered `0`. The `effectiveN` aggregate
   answers across the weights' whole range: two weights of `1e-200`, or of `1e300`, answer `2`, where both were
-  refused `OverflowError`. Its only remaining refusal past the range is a decimal value past the float range. Every
+  refused `OverflowError`. Its only remaining refusal past the range is a decimal weight past the float range. Every
   answer the plain formula gave inside the normal range keeps its bits.
 - **`FuaranComputeMathVersion` rises from `0.57.0` to `0.57.1`.** The negative binomial with theta estimated answers,
   or is refused by name, in bounded time at any count. A fit at counts near `1e6` took seconds, and one near `1e10`

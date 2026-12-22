@@ -646,8 +646,8 @@ let private slotProbes () : Probe seq =
 // ── the aggregates ─────────────────────────────────────────────────────────────────────────────────
 
 /// Four rows: a value column of every type and its extremes, the weights a weighted aggregate may
-/// read (ordinary, negative, huge, tiny, not finite, of another type, all zero, all null), a group,
-/// a pivot key and an order.
+/// read (ordinary, negative, huge, tiny, not finite, of another type, a decimal past the float range,
+/// all zero, all null), a group, a pivot key and an order.
 let private aggTable =
     let f xs =
         xs |> List.map (fun (x: float) -> Float x)
@@ -689,6 +689,7 @@ let private weightColumns =
       Some "wnan"
       Some "wi"
       Some "wz"
+      Some "m"
       Some "s"
       Some "z" ]
 
@@ -1741,6 +1742,17 @@ let private aggOf (fn: AggFn) (weights: float list option) (xs: float list) =
         "r"
     |> Result.map List.head
 
+let private effectiveNOf: Agg =
+    { Name = "r"
+      Fn = AggFn.EffectiveN
+      Of = "x"
+      Weight = Some "w" }
+
+/// The effective sample size of one group, its values and its weights each a type and its cells.
+let private effectiveN (xt: ColumnType, xs: Cell list) (wt: ColumnType, ws: Cell list) =
+    answer [ GroupBy([], [ effectiveNOf ]) ] (tableOf [ "x", xt, xs; "w", wt, ws ]) "r"
+    |> Result.map List.head
+
 let private windowOf (f: WindowFn) (t: Table) =
     let n = Table.rowCount t
 
@@ -1989,7 +2001,7 @@ let private limitTests =
                   "the same values, reordered"
 
           testCase
-              "effective-n answers across the weights' whole range, and is refused only for a decimal past the float range"
+              "effective-n answers across the weights' whole range and over a decimal value of any size, and is refused for a decimal weight past the float range"
           <| fun () ->
               for ws, what in
                   [ [ 1.0; 1.0 ], "weights of 1"
@@ -2006,22 +2018,57 @@ let private limitTests =
               | Ok c -> Expect.floatClose Accuracy.veryHigh (asFloat c) 1.6 "small weights answer what their ratio does"
               | Error e -> failtestf "weights of 1e-200 and 3e-200 are refused %s" e
 
-              let decimals (v: string) =
-                  answer
-                      [ GroupBy(
-                            [],
-                            [ { Name = "r"
-                                Fn = AggFn.EffectiveN
-                                Of = "x"
-                                Weight = Some "w" } ]
-                        ) ]
-                      (tableOf
-                          [ "x", DecimalType, [ Decimal v; Decimal "1" ]
-                            "w", FloatType, [ Float 1.0; Float 1.0 ] ])
-                      "r"
+              let inside = Decimal("1" + String('0', 300))
+              let past = Decimal("1" + String('0', 400))
+              let ones = FloatType, [ Float 1.0; Float 1.0 ]
+              let decimals (c: Cell) = DecimalType, [ c; Decimal "1" ]
 
-              Expect.equal (decimals ("1" + String('0', 300))) (Ok [ Float 2.0 ]) "a decimal in the float range"
-              Expect.equal (decimals ("1" + String('0', 400))) (Error "OverflowError") "a decimal past it"
+              Expect.equal (effectiveN (decimals inside) ones) (Ok(Float 2.0)) "a decimal value in the float range"
+              Expect.equal (effectiveN (decimals past) ones) (Ok(Float 2.0)) "a decimal value of 401 digits"
+              Expect.equal (effectiveN ones (decimals inside)) (Ok(Float 1.0)) "a decimal weight in the float range"
+              Expect.equal (effectiveN ones (decimals past)) (Error "OverflowError") "a decimal weight of 401 digits"
+
+              // The remedy the card gives: one factor over every weight leaves the answer as it was.
+              Expect.equal
+                  (answer
+                      [ Derive("w", Binary(Mul, Col "w", Lit(Decimal("0." + String('0', 399) + "1"))))
+                        GroupBy([], [ effectiveNOf ]) ]
+                      (tableOf [ "x", FloatType, snd ones; "w", DecimalType, [ past; past ] ])
+                      "r")
+                  (Ok [ Float 2.0 ])
+                  "two weights of 401 digits, scaled by one factor"
+
+          testCase
+              "effective-n is refused for decimal text that is not a decimal, a column of no numbers, and a bad weight in any row"
+          <| fun () ->
+              let two = FloatType, [ Float 1.0; Float 2.0 ]
+              let malformed = DecimalType, [ Decimal "abc"; Decimal "1" ]
+              let refused = Error "AggError"
+
+              Expect.equal (effectiveN malformed two) refused "a value whose text is not a decimal"
+              Expect.equal (effectiveN two malformed) refused "a weight whose text is not a decimal"
+
+              for t, c in
+                  [ StringType, Str "a"
+                    BoolType, Bool true
+                    DateType, Date "2020-01-01"
+                    TimestampType TimeUnit.Seconds, Timestamp "2020-01-01T00:00:00Z" ] do
+                  Expect.equal (effectiveN (t, [ c; c ]) two) refused (sprintf "values of type %A" t)
+                  Expect.equal (effectiveN two (t, [ c; c ])) refused (sprintf "weights of type %A" t)
+
+              for w in [ -1.0; nan; infinity ] do
+                  let weights = FloatType, [ Float w; Float 1.0 ]
+                  Expect.equal (effectiveN two weights) refused (sprintf "a weight of %f" w)
+
+                  Expect.equal
+                      (effectiveN (FloatType, [ Null; Float 1.0 ]) weights)
+                      refused
+                      (sprintf "a weight of %f beside a null value" w)
+
+              Expect.equal
+                  (answer [ GroupBy([], [ { effectiveNOf with Weight = None } ]) ] (floatTable [ 1.0 ]) "r")
+                  refused
+                  "no weight column named"
 
           testCase "the weighted aggregates refuse a decimal past the float range and answer one inside it"
           <| fun () ->

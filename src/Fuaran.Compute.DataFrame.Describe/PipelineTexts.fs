@@ -663,11 +663,12 @@ module internal PipelineTexts =
           "A row whose value is null is skipped with its weight; a group whose weights are all zero answers null."
           "A pivot refuses it: a pivot carries no weight." ]
 
+    /// What every weighted aggregate refuses of its columns, whatever it computes.
+    let private weightedColumns =
+        "The column is not a number; the aggregate names no weight column; or a weight is negative, not a finite number, or of a type that is not a number."
+
     let private weightedRefusals (overflowWhen: string) =
-        refuses
-            [ aggError
-                  "The column is not a number; the aggregate names no weight column; or a weight is negative, not a finite number, or of a type that is not a number."
-              overflow overflowWhen ]
+        refuses [ aggError weightedColumns; overflow overflowWhen ]
 
     let private aggregates: CardText list =
         [ aggregate "sum" "The total of a group's values." "What do the values add up to in each group?" false
@@ -813,11 +814,18 @@ module internal PipelineTexts =
               "Kish's effective sample size: the squared total weight over the total of squared weights."
               "How many equally weighted observations are these weights worth?"
               true
-          |> weightedRefusals
-              "A value is a decimal past the float range: the values are read as floats, though only whether each is present counts."
+          |> refuses
+              [ aggError (
+                    weightedColumns
+                    + " A decimal column, of values or of weights, that holds text which is not a decimal is refused too."
+                )
+                ("OverflowError",
+                 "A weight is a decimal past the float range: the weights are read as floats.",
+                 "Multiply every weight by one factor that brings them into the float range before the step: the answer is a ratio, and does not depend on the factor.") ]
           |> reads
               (weightedReads
-               @ [ "Only the weights of rows whose value is present are read."
+               @ [ "The values are read for presence only, whatever their size: a decimal past the float range counts as any other value does."
+                   "Only the weights of rows whose value is present count, but every row's weight is checked: a bad one beside a null value is refused."
                    "The answer is the total weight squared over the total of the squared weights, each a float. Where the total of the squares falls below the normal range, or the squared total leaves the range, the same fold runs again over the weights scaled by a power of two, which the ratio does not see: two weights of 1e-200, or of 1e300, answer 2." ])
               []
               [ "That it counts rows." ]

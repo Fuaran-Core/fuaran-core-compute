@@ -3,7 +3,7 @@
     <!-- ONE property for every Fuaran.Core package this repository pins: they are produced by one
          repository at one version, so one number is the only honest way to name them. Raise it in
          one edit, and only to a version the public registry serves. -->
-    <FuaranCoreVersion>0.49.1</FuaranCoreVersion>
+    <FuaranCoreVersion>0.49.2</FuaranCoreVersion>
     <!-- Phase 806 (D806.1): ONE property for the pinned mathematics, produced by its own repository
          (fuaran-compute-math) on its own version line. Raise it to a version the public registry serves. -->
     <FuaranComputeMathVersion>0.57.1</FuaranComputeMathVersion>
