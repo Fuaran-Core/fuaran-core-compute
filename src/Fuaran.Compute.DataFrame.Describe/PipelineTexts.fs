@@ -84,8 +84,16 @@ module internal PipelineTexts =
     let private typeError what =
         "TypeError", what, "Change the step so each column it reads has a type the step admits."
 
+    /// An integer's overflow: a wider type holds it. A float's or a decimal's needs its own remedy
+    /// (`overflowWith`): no cast widens a float, and the cast of a decimal past its range is refused.
     let private overflow what =
         "OverflowError", what, "Cast the column to a wider type (float, or int64) before the step."
+
+    let private overflowWith what remedy = "OverflowError", what, remedy
+
+    /// What a step carrying an aggregate advises, whichever of them overflows.
+    let private aggregateOverflowRemedy =
+        "Cast an integer column to a wider type before the step; multiply a float or a decimal column by one positive factor that brings it into the float range, as the aggregate's own card states."
 
     let private unbound =
         "UnboundParam",
@@ -100,7 +108,7 @@ module internal PipelineTexts =
     let private aggError what =
         "AggError",
         what,
-        "Aggregate a column of a type the aggregate reads, and give a weighted aggregate its weight column."
+        "Aggregate a column of a type the aggregate reads, correct any decimal text that is not a decimal, and give a weighted aggregate its weight column."
 
     let private table = [ "table" ]
 
@@ -216,8 +224,9 @@ module internal PipelineTexts =
           |> refuses
               [ aggError
                     "An aggregate reads a column of a type it does not take, a weighted aggregate has no weight or an invalid one, or another names a weight."
-                overflow
+                overflowWith
                     "An aggregate's answer leaves its range: an int32 sum's total, an int64 or float sum's running total, a weighted aggregate's intermediate, or a decimal too large to read as a float."
+                    aggregateOverflowRemedy
                 typeError "An output column is named twice, or named as a key." ]
           |> gives "One row per group: the key columns, then each aggregate's column." []
           |> reads
@@ -287,7 +296,9 @@ module internal PipelineTexts =
                 "values", "The column the aggregate reads." ]
           |> refuses
               [ aggError "The aggregate is a weighted one, or reads a column of a type it does not take."
-                overflow "A cell's aggregate leaves its range, as the aggregate's own card states."
+                overflowWith
+                    "A cell's aggregate leaves its range, as the aggregate's own card states."
+                    aggregateOverflowRemedy
                 typeError
                     "An index column is named twice, or a value of the pivot column, as text, names an index column: an output would be named twice." ]
           |> gives "One row per index value, then one column per value of the pivot column, in ascending order." []
@@ -443,7 +454,9 @@ module internal PipelineTexts =
                 "FitError",
                 "The spec cannot be fitted as written, a row is refused, or an iterative fit did not converge.",
                 "Correct the spec or the data, or raise the iteration bound."
-                overflow "A fitted mean leaves its range (a separation), or an expression's integer arithmetic does."
+                overflowWith
+                    "A fitted mean leaves its range (a separation), or an expression's integer arithmetic does."
+                    "Scale the responses or the predictors towards one, or drop a predictor that separates the responses; where an expression's integer arithmetic overflows, cast its column to a wider type (float, or int64)."
                 typeError
                     "A predictor has a type the fit does not code, an expression applies an operator to a type it does not take, or a slot is bound to a value of another type." ]
               @ [ arityError
@@ -569,7 +582,9 @@ module internal PipelineTexts =
                 typeError
                     "An aggregate answers a type a summary does not state (only int32, float and decimal), or a slot is bound to a value of another type."
                 aggError "An aggregate reads a column of a type it does not take, or a weight it may not."
-                overflow "An aggregate's answer leaves its range, as the aggregate's own card states."
+                overflowWith
+                    "An aggregate's answer leaves its range, as the aggregate's own card states."
+                    aggregateOverflowRemedy
                 unbound ]
           |> gives
               "The replicates (one row per group and replicate) or the summary (one row per group and aggregate)."
@@ -647,13 +662,16 @@ module internal PipelineTexts =
 
     let private numericOnly =
         aggError
-            "The column is not int32, int64, float or decimal, or a weight column is named: this aggregate reads none."
+            "The column is not int32, int64, float or decimal, or holds decimal text that is not a decimal; or a weight column is named: this aggregate reads none."
 
     let private noWeight =
-        aggError "A weight column is named: this aggregate reads none."
+        aggError
+            "A weight column is named: this aggregate reads none; or a decimal column holds text that is not a decimal."
 
     let private pastFloat =
-        overflow "A decimal value lies past the float range, which the float answer cannot read."
+        overflowWith
+            "A decimal value lies past the float range, which the float answer cannot read."
+            "Multiply the column by one positive decimal factor that brings every value into the float range before the step: the answer is multiplied by the same factor. A cast to float is refused for such a value."
 
     let private skipsNulls =
         "Nulls are skipped; a group whose values are all null answers null."
@@ -665,17 +683,23 @@ module internal PipelineTexts =
 
     /// What every weighted aggregate refuses of its columns, whatever it computes.
     let private weightedColumns =
-        "The column is not a number; the aggregate names no weight column; or a weight is negative, not a finite number, or of a type that is not a number."
+        "The column is not a number; the aggregate names no weight column; or a weight is negative, not a finite number, or of a type that is not a number. A decimal column, of values or of weights, that holds text which is not a decimal is refused too."
 
-    let private weightedRefusals (overflowWhen: string) =
-        refuses [ aggError weightedColumns; overflow overflowWhen ]
+    let private weightedRefusals (overflowWhen: string) (remedy: string) =
+        refuses
+            [ aggError weightedColumns
+              overflowWith
+                  (overflowWhen
+                   + "; or a value or a weight is a decimal past the float range: both are read as floats.")
+                  (remedy + " A cast to float is refused for a decimal past the float range.") ]
 
     let private aggregates: CardText list =
         [ aggregate "sum" "The total of a group's values." "What do the values add up to in each group?" false
           |> refuses
               [ numericOnly
-                overflow
-                    "An int32 total leaves the int32 range; or an int64 or float group's running total, added in row order, leaves its range (for a float, while every value is finite), though the total itself may be in range." ]
+                overflowWith
+                    "An int32 total leaves the int32 range; or an int64 or float group's running total, added in row order, leaves its range (for a float, while every value is finite), though the total itself may be in range."
+                    "Cast an int32 column to int64, or an int64 column to decimal, which sums exactly, before the step; multiply a float column by one positive factor that keeps its running total in range, and the total is multiplied by the same factor." ]
           |> reads
               [ skipsNulls
                 "An int32 or decimal column sums exactly, and an int32 one is refused only where the total leaves the int32 range; NaN propagates."
@@ -781,7 +805,8 @@ module internal PipelineTexts =
               "What is the weighted total in each group?"
               true
           |> weightedRefusals
-              "A product of a value and its weight, or the running total of the products, leaves the float range while every value is finite; or a value is a decimal past the float range, which the float answer cannot read."
+              "A product of a value and its weight, or the running total of the products, leaves the float range while every value is finite"
+              "Multiply the values, or the weights, by one positive factor that brings them and their products into the float range before the step: the answer is multiplied by the same factor."
           |> reads weightedReads [] []
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
 
@@ -791,7 +816,8 @@ module internal PipelineTexts =
               "What is the weighted average in each group?"
               true
           |> weightedRefusals
-              "The total of the products of values and weights leaves the float range while every value is finite, though the mean may be in range: weights of 1e300 over values of 1e10 are refused; or a value is a decimal past the float range, which the float answer cannot read."
+              "The total of the products of values and weights leaves the float range while every value is finite, though the mean may be in range: weights of 1e300 over values of 1e10 are refused"
+              "Multiply every weight by one positive factor that brings them and the products into the float range before the step: the mean does not depend on it. Where a value itself is past the range, multiply the values by one factor: the mean is multiplied by it."
           |> reads weightedReads [ "{name} is the mean of {of} weighted by the weight column." ] []
           |> example "transform-201-weighted-ones" "Weighted aggregates" "The weighted aggregates over unit weights."
 
@@ -801,7 +827,8 @@ module internal PipelineTexts =
               "How spread out are the values in each group, weighted?"
               true
           |> weightedRefusals
-              "An intermediate of its two passes leaves the float range while every value is finite (the total of weights times values, a squared deviation from the weighted mean, a weight times it, or their total), though the variance may be in range: weights of 1e290 over deviations of 1e10 are refused, and the variance is 1e20; or a value is a decimal past the float range, which the float answer cannot read."
+              "An intermediate of its two passes leaves the float range while every value is finite (the total of weights times values, a squared deviation from the weighted mean, a weight times it, or their total), though the variance may be in range: weights of 1e290 over deviations of 1e10 are refused, and the variance is 1e20"
+              "Multiply every weight by one positive factor that brings them and the intermediates into the float range before the step: the variance does not depend on it. Where a value itself or a squared deviation is past the range, multiply the values by one factor: the variance is multiplied by its square."
           |> reads
               (weightedReads
                @ [ "It divides by the total weight: the population form, with no degrees-of-freedom correction." ])
@@ -815,13 +842,10 @@ module internal PipelineTexts =
               "How many equally weighted observations are these weights worth?"
               true
           |> refuses
-              [ aggError (
-                    weightedColumns
-                    + " A decimal column, of values or of weights, that holds text which is not a decimal is refused too."
-                )
+              [ aggError weightedColumns
                 ("OverflowError",
                  "A weight is a decimal past the float range: the weights are read as floats.",
-                 "Multiply every weight by one factor that brings them into the float range before the step: the answer is a ratio, and does not depend on the factor.") ]
+                 "Multiply every weight by one positive factor that brings them into the float range before the step: the answer is a ratio, and does not depend on the factor.") ]
           |> reads
               (weightedReads
                @ [ "The values are read for presence only, whatever their size: a decimal past the float range counts as any other value does."
@@ -1189,7 +1213,9 @@ module internal PipelineTexts =
           |> refuses
               [ typeError "The unit is not one of the five, or the value is neither a date nor an instant."
                 "ArityError", "The function is not applied to two arguments.", "Pass the unit and the date."
-                overflow "The week of the first two days a date holds begins before them." ]
+                overflowWith
+                    "The week of the first two days a date holds begins before them."
+                    "Truncate to the month, quarter or year, or filter those two days (0000-01-01 and 0000-01-02) out." ]
           |> reads
               [ nullIn
                 "A week begins on the Monday on or before the day; an instant is read as its UTC day." ]
@@ -1200,8 +1226,9 @@ module internal PipelineTexts =
 
     /// A fitted mean or linear predictor past the float range.
     let private fitOverflow =
-        overflow
+        overflowWith
             "A fitted mean, a linear predictor or a coefficient leaves the float range: under a separation, or over responses or predictors near either end of the range (counts of zero over predictors near 1e99 under the log link, responses of 5e-324 over predictors near 1e-101 under the identity link)."
+            "Scale the responses or the predictors towards one, or drop a predictor that separates the responses."
 
     let private family (token: string) (summary: string) (args: (string * string) list) =
         card (sprintf "FitFamily.%s" token) summary "Which distribution does the response follow?" args

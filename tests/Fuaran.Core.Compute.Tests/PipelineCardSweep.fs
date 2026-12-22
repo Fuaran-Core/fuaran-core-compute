@@ -1742,11 +1742,13 @@ let private aggOf (fn: AggFn) (weights: float list option) (xs: float list) =
         "r"
     |> Result.map List.head
 
-let private effectiveNOf: Agg =
+let private weightedAgg (fn: AggFn) : Agg =
     { Name = "r"
-      Fn = AggFn.EffectiveN
+      Fn = fn
       Of = "x"
       Weight = Some "w" }
+
+let private effectiveNOf = weightedAgg AggFn.EffectiveN
 
 /// The effective sample size of one group, its values and its weights each a type and its cells.
 let private effectiveN (xt: ColumnType, xs: Cell list) (wt: ColumnType, ws: Cell list) =
@@ -2070,29 +2072,161 @@ let private limitTests =
                   refused
                   "no weight column named"
 
-          testCase "the weighted aggregates refuse a decimal past the float range and answer one inside it"
+          testCase
+              "the weighted aggregates refuse a decimal value or weight past the float range, and the remedies answer"
           <| fun () ->
-              let weighted (fn: AggFn) (v: string) =
-                  answer
-                      [ GroupBy(
-                            [],
-                            [ { Name = "r"
-                                Fn = fn
-                                Of = "x"
-                                Weight = Some "w" } ]
-                        ) ]
-                      (tableOf
-                          [ "x", DecimalType, [ Decimal v; Decimal "1" ]
-                            "w", FloatType, [ Float 1.0; Float 1.0 ] ])
-                      "r"
+              let decimals cs = DecimalType, cs |> List.map Decimal
+              let floats xs = FloatType, xs |> List.map Float
+              let past = "1" + String('0', 400)
+              let inside = "1" + String('0', 100)
+              let factor = Lit(Decimal("0." + String('0', 399) + "1"))
 
-              for fn in [ AggFn.WeightedSum; AggFn.WeightedMean; AggFn.WeightedVariance ] do
-                  Expect.isOk (weighted fn ("1" + String('0', 100))) (sprintf "%A over a decimal of 1e100" fn)
+              let after steps fn (xt, xs) (wt, ws) =
+                  answer (steps @ [ GroupBy([], [ weightedAgg fn ]) ]) (tableOf [ "x", xt, xs; "w", wt, ws ]) "r"
+                  |> Result.map List.head
+
+              let scaled c =
+                  after [ Derive(c, Binary(Mul, Col c, factor)) ]
+
+              for fn, valuesScaled, weightsScaled in
+                  [ AggFn.WeightedSum, 4.0, 4.0
+                    AggFn.WeightedMean, 2.0, 2.0
+                    AggFn.WeightedVariance, 1.0, 1.0 ] do
+                  let ones = floats [ 1.0; 1.0 ]
+                  let what = sprintf "%A: %s" fn
+                  let overflows = Error "OverflowError"
+                  Expect.isOk (after [] fn (decimals [ inside; "1" ]) ones) (what "a decimal value in range")
+                  Expect.isOk (after [] fn ones (decimals [ inside; "1" ])) (what "a decimal weight in range")
+                  Expect.equal (after [] fn (decimals [ past; "1" ]) ones) overflows (what "a value of 401 digits")
+                  Expect.equal (after [] fn ones (decimals [ past; "1" ])) overflows (what "a weight of 401 digits")
+
+                  // The remedies the cards give: one factor over the values, or over the weights.
+                  Expect.equal
+                      (scaled "x" fn (decimals [ past; "3" + String('0', 400) ]) ones)
+                      (Ok(Float valuesScaled))
+                      (what "values of 401 digits, scaled")
 
                   Expect.equal
-                      (weighted fn ("1" + String('0', 400)))
-                      (Error "OverflowError")
-                      (sprintf "%A over a decimal of 1e400" fn)
+                      (scaled "w" fn (floats [ 1.0; 3.0 ]) (decimals [ past; past ]))
+                      (Ok(Float weightsScaled))
+                      (what "weights of 401 digits, scaled")
+
+                  for cast in [ "x"; "w" ] do
+                      let column c =
+                          if c = cast then decimals [ past; "1" ] else ones
+
+                      Expect.equal
+                          (after [ Derive(cast, Cast(FloatType, Col cast)) ] fn (column "x") (column "w"))
+                          (Error "TypeError")
+                          (what (sprintf "the cast of %s to float is refused" cast))
+
+              // The factor the mean and the variance do not depend on, where only an intermediate leaves the range.
+              for fn, w in [ AggFn.WeightedMean, 1e300; AggFn.WeightedVariance, 1e290 ] do
+                  let xs = floats [ -1e10; 1e10 ]
+
+                  let xs =
+                      if fn = AggFn.WeightedMean then
+                          floats [ 1e10; 1e10 ]
+                      else
+                          xs
+
+                  let ws = floats [ w; w ]
+                  let unit = after [] fn xs (floats [ 1.0; 1.0 ])
+                  Expect.equal (after [] fn xs ws) (Error "OverflowError") (sprintf "%A under weights of %g" fn w)
+
+                  Expect.equal
+                      (after [ Derive("w", Binary(Mul, Col "w", Lit(Float(1.0 / w)))) ] fn xs ws)
+                      unit
+                      (sprintf "%A, its weights scaled" fn)
+
+          testCase "every aggregate refuses decimal text that is not a decimal, of values or of weights"
+          <| fun () ->
+              let malformed = DecimalType, [ Decimal "abc"; Decimal "1" ]
+              let two = FloatType, [ Float 1.0; Float 2.0 ]
+              let refused = Error "AggError"
+
+              for fn in
+                  [ AggFn.WeightedSum
+                    AggFn.WeightedMean
+                    AggFn.WeightedVariance
+                    AggFn.EffectiveN ] do
+                  let over (xt, xs) (wt, ws) =
+                      answer [ GroupBy([], [ weightedAgg fn ]) ] (tableOf [ "x", xt, xs; "w", wt, ws ]) "r"
+
+                  Expect.equal (over malformed two) refused (sprintf "%A: a value" fn)
+                  Expect.equal (over two malformed) refused (sprintf "%A: a weight" fn)
+
+              for fn in
+                  [ AggFn.Sum
+                    AggFn.Mean
+                    AggFn.Min
+                    AggFn.Max
+                    AggFn.Count
+                    AggFn.Median
+                    AggFn.StdDev
+                    AggFn.First
+                    AggFn.Last
+                    AggFn.CountDistinct ] do
+                  Expect.equal
+                      (answer
+                          [ GroupBy([], [ { weightedAgg fn with Weight = None } ]) ]
+                          (tableOf [ "x", fst malformed, snd malformed ])
+                          "r")
+                      refused
+                      (sprintf "%A" fn)
+
+          testCase "the remedies for an overflow answer: a decimal scaled, an integer widened, a date truncated further"
+          <| fun () ->
+              let past = "1" + String('0', 400)
+
+              let decimals =
+                  tableOf [ "x", DecimalType, [ Decimal past; Decimal("3" + String('0', 400)) ] ]
+
+              let after steps fn t =
+                  answer (steps @ [ GroupBy([], [ { weightedAgg fn with Weight = None } ]) ]) t "r"
+                  |> Result.map List.head
+
+              let scale =
+                  Derive("x", Binary(Mul, Col "x", Lit(Decimal("0." + String('0', 399) + "1"))))
+
+              let cast ty = Derive("x", Cast(ty, Col "x"))
+
+              for fn, expected in [ AggFn.Mean, 2.0; AggFn.Median, 2.0; AggFn.StdDev, 1.0 ] do
+                  Expect.equal (after [] fn decimals) (Error "OverflowError") (sprintf "%A of 401 digits" fn)
+                  Expect.equal (after [ cast FloatType ] fn decimals) (Error "TypeError") (sprintf "%A, cast" fn)
+                  Expect.equal (after [ scale ] fn decimals) (Ok(Float expected)) (sprintf "%A, scaled" fn)
+
+              Expect.equal
+                  (after [ cast Int64Type ] AggFn.Sum (tableOf [ "x", IntType, [ Int Int32.MaxValue; Int 1 ] ]))
+                  (Ok(Int64 2147483648L))
+                  "an int32 sum, cast to int64"
+
+              Expect.equal
+                  (after [ cast DecimalType ] AggFn.Sum (tableOf [ "x", Int64Type, [ Int64 Int64.MaxValue; Int64 1L ] ]))
+                  (Ok(Decimal "9223372036854775808"))
+                  "an int64 sum, cast to decimal"
+
+              Expect.equal
+                  (after
+                      [ Derive("x", Binary(Mul, Col "x", Lit(Float 0.25))) ]
+                      AggFn.Sum
+                      (floatTable [ 1.7e308; 1.7e308; -1.7e308 ]))
+                  (Ok(Float(1.7e308 * 0.25)))
+                  "a float sum, scaled"
+
+              for day in [ "0000-01-01"; "0000-01-02" ] do
+                  let trunc unit =
+                      scalarOf ScalarFn.DateTrunc [ Str unit; Date day ]
+
+                  Expect.equal (trunc "week") (Error "OverflowError") (sprintf "the week of %s" day)
+
+                  for unit in [ "month"; "quarter"; "year" ] do
+                      Expect.equal (trunc unit) (Ok(Date "0000-01-01")) (sprintf "the %s of %s" unit day)
+
+              Expect.equal
+                  (scalarOf ScalarFn.DateTrunc [ Str "week"; Date "0000-01-03" ])
+                  (Ok(Date "0000-01-03"))
+                  "the first Monday"
 
           testCase "the weighted mean and variance are refused where an intermediate leaves the range"
           <| fun () ->
