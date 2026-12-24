@@ -10422,3 +10422,103 @@ let downsampleTests =
               for _ in 1..5 do
                   Expect.equal (DataFrame.evalPipeline p t) first "one answer"
           } ]
+
+// ---- text read as an int answers alike under every culture ----
+
+/// Runs `body` with `culture` current, on a thread of its own so no other test sees the culture, and
+/// restores it before the thread ends. A failure in `body` is raised on the calling thread.
+let private underCulture (culture: System.Globalization.CultureInfo) (body: unit -> unit) : unit =
+    let mutable failure: exn option = None
+
+    let thread =
+        System.Threading.Thread(fun () ->
+            let before = System.Globalization.CultureInfo.CurrentCulture
+
+            try
+                try
+                    System.Globalization.CultureInfo.CurrentCulture <- culture
+                    body ()
+                with e ->
+                    failure <- Some e
+            finally
+                System.Globalization.CultureInfo.CurrentCulture <- before)
+
+    thread.Start()
+    thread.Join()
+
+    match failure with
+    | Some e -> System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e).Throw()
+    | None -> ()
+
+/// Each culture, a text it reads as an integer differently from the invariant culture, and what it
+/// answers for that text: `None` where it refuses it.
+let private signCultures: (string * (string * int option) list) list =
+    [ "ar-SA", [ "-5", None; "+5", None ]
+      "fa-IR", [ "-5", None; "+5", None ]
+      "sv-SE", [ "\u22125", Some -5 ] ]
+
+/// The culture `name`, once the runtime is seen to hold its signs. A runtime in invariant-globalization
+/// mode does not, and a test there would pass whatever the evaluator did, so it fails here instead.
+let private cultureWithItsSigns (name: string) (own: (string * int option) list) : System.Globalization.CultureInfo =
+    let culture = System.Globalization.CultureInfo.GetCultureInfo name
+    let integer = System.Globalization.NumberStyles.Integer
+
+    Expect.notEqual culture.NumberFormat.NegativeSign "-" (name + " has a minus sign of its own on this runtime")
+
+    for text, expected in own do
+        let read =
+            match System.Int32.TryParse(text, integer, culture) with
+            | true, v -> Some v
+            | _ -> None
+
+        Expect.equal read expected (sprintf "%s reads '%s' by its own signs on this runtime" name text)
+
+    culture
+
+/// `expr` over a one-row string column `s` holding `text`, through a pipeline and through the row
+/// evaluator, both held to `expected`.
+let private overText (expr: ColExpr) (text: string) (expected: Result<Cell, EvalError>) (label: string) =
+    let schema = [ Field.create "s" StringType ]
+    let t = tbl schema [ column "s" StringType [ Str text ] ]
+
+    Expect.equal
+        (DataFrame.evalPipeline [ Derive("v", expr) ] t
+         |> Result.map (fun out -> List.head (cellsOf "v" out)))
+        expected
+        (label + ", in a pipeline")
+
+    Expect.equal (DataFrame.evalExprInRow Map.empty schema [ Str text ] expr) expected (label + ", over a row")
+
+[<Tests>]
+let cultureTests =
+    testList
+        "DataFrame.Culture"
+        [ for name, own in signCultures do
+              testCase (sprintf "a cast of text to int under %s answers as the invariant culture does" name)
+              <| fun _ ->
+                  underCulture (cultureWithItsSigns name own) (fun () ->
+                      for text, expected in
+                          [ "-5", Ok(Int -5)
+                            "+5", Ok(Int 5)
+                            "5", Ok(Int 5)
+                            "\u22125", Error(TypeError "cannot cast '\u22125' to int") ] do
+                          overText (cast IntType (col "s")) text expected (sprintf "'%s' under %s" text name))
+
+              testCase (sprintf "datePart of text under %s answers as the invariant culture does" name)
+              <| fun _ ->
+                  let unparseable text =
+                      Error(TypeError("datePart: unparseable component in '" + text + "'"))
+
+                  underCulture (cultureWithItsSigns name own) (fun () ->
+                      for part, text, expected in
+                          [ "month", "2024--5-01", Ok(Int -5)
+                            "month", "2024-+5-01", Ok(Int 5)
+                            "month", "2024-05-01", Ok(Int 5)
+                            "month", "2024-\u22125-01", unparseable "2024-\u22125-01"
+                            "year", "-024-05-01", Ok(Int -24)
+                            "day", "2024-05-\u22121", unparseable "2024-05-\u22121" ] do
+                          overText
+                              (ApplyFn(DatePart, [ litStr part; col "s" ]))
+                              text
+                              expected
+                              (sprintf "the %s of '%s' under %s" part text name)) ]

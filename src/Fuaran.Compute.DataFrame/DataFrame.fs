@@ -856,6 +856,21 @@ module DataFrame =
 
             (DecimalArith.mul (string (int64 k)) scale).Value
 
+    /// The int32 a text holds by the invariant rules: an optional `-` or `+` and ASCII digits, spaces
+    /// allowed around them. The culture is named because the platform's default is the machine's: under
+    /// some cultures it refuses `-5`, and under others it reads a U+2212 minus. The one integer reading of
+    /// text here, which `Cast` to int and `DatePart` both call.
+    let private tryInvariantInt (s: string) : int option =
+        match
+            System.Int32.TryParse(
+                s,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture
+            )
+        with
+        | true, i -> Some i
+        | _ -> None
+
     let private castCell (ty: ColumnType) (c: Cell) : Result<Cell, EvalError> =
         match c with
         | Null -> Ok Null
@@ -921,9 +936,9 @@ module DataFrame =
                         Error(OverflowError("int64→int cast out of int32 range: " + string v))
                 | Bool b -> Ok(Int(if b then 1 else 0))
                 | Str s ->
-                    match System.Int32.TryParse s with
-                    | true, i -> Ok(Int i)
-                    | _ -> Error(TypeError("cannot cast '" + s + "' to int"))
+                    match tryInvariantInt s with
+                    | Some i -> Ok(Int i)
+                    | None -> Error(TypeError("cannot cast '" + s + "' to int"))
                 | _ -> Error(TypeError "cannot cast to int")
             | BoolType ->
                 match c with
@@ -1357,9 +1372,9 @@ module DataFrame =
                     // ISO-8601: YYYY-MM-DD[Thh:mm:ss]. Slice the requested part.
                     let slice (lo: int) (len: int) =
                         if s.Length >= lo + len then
-                            match System.Int32.TryParse(s.Substring(lo, len)) with
-                            | true, v -> Ok(Int v)
-                            | _ -> Error(TypeError("datePart: unparseable component in '" + s + "'"))
+                            match tryInvariantInt (s.Substring(lo, len)) with
+                            | Some v -> Ok(Int v)
+                            | None -> Error(TypeError("datePart: unparseable component in '" + s + "'"))
                         else
                             Error(TypeError("datePart: '" + s + "' too short for " + part))
 
