@@ -345,6 +345,11 @@
       "id": "groupby-sum-int-at-each-end",
       "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true],\"values\":[\"a\",\"a\",\"b\",\"b\"]},\"x\":{\"validity\":[true,true,true,true],\"values\":[2147483646,1,-2147483647,-1]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"int\"}]}",
       "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "groupby-sum-int-past-then-back",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"a\",\"a\",\"a\",\"b\",\"b\",\"b\"]},\"x\":{\"validity\":[true,true,true,true,true,true],\"values\":[2147483647,1,-2,-2147483648,-1,2]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"int\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
     }
   ]
 }

@@ -1098,7 +1098,8 @@ let tests =
           <| fun _ ->
               // A parity `error` vector names no class, so the file alone cannot say WHY the reference
               // refused. This holds each refusal to the overflow, and each finite answer to a group
-              // whose plain total leaves the float range: a host on the plain formula must fail it.
+              // whose plain total leaves the float range: a host on the plain formula must fail it. An
+              // int `sum` is held on its final total: one whose running total alone leaves int32 is answered.
               match parseVectors (LawVectorExport.renderParityVectors ()) with
               | Error m -> failtest m
               | Ok vectors ->
@@ -1153,6 +1154,23 @@ let tests =
                           (cells "m" (Option.get v.Table) |> List.map number)
                           Double.IsFinite
                           (id + " answers a finite value for every group")
+
+                  let returning = vector "groupby-sum-int-past-then-back"
+                  Expect.equal returning.Verdict "ok" (returning.Id + " is answered")
+
+                  let int64s =
+                      cells "x" returning.Source
+                      |> List.map (function
+                          | Int x -> int64 x
+                          | other -> failtestf "%A is not an int" other)
+
+                  for key, rows in List.zip (cells "k" returning.Source) int64s |> List.groupBy fst do
+                      let leaves =
+                          rows
+                          |> List.scan (fun total (_, x) -> total + x) 0L
+                          |> List.exists (fun total -> total > int64 Int32.MaxValue || total < int64 Int32.MinValue)
+
+                      Expect.isTrue leaves (sprintf "%s: the running total of %A leaves int32" returning.Id key)
 
           testCase
               "the corpus copy of laws/transform-laws.json is fresh — always checked; FUARAN_CORE_CORPUS_FRESHNESS decides only whether a finding is fatal"
