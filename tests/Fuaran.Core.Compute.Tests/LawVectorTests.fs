@@ -1094,6 +1094,67 @@ let tests =
                           "the committed conformance/laws/dataframe-parity.json is not what this kit renders"
 
           testCase
+              "the parity vectors pin an aggregate past its range: each refusal is the overflow, and each answer is one the plain formula loses (Phase 25)"
+          <| fun _ ->
+              // A parity `error` vector names no class, so the file alone cannot say WHY the reference
+              // refused. This holds each refusal to the overflow, and each finite answer to a group
+              // whose plain total leaves the float range: a host on the plain formula must fail it.
+              match parseVectors (LawVectorExport.renderParityVectors ()) with
+              | Error m -> failtest m
+              | Ok vectors ->
+                  let vector id =
+                      vectors |> List.find (fun v -> v.Id = id)
+
+                  for id in
+                      [ "err-groupby-sum-float-past-greatest"
+                        "err-groupby-sum-float-past-least"
+                        "err-groupby-sum-int-past-greatest"
+                        "err-groupby-sum-int-past-least" ] do
+                      let v = vector id
+                      Expect.equal v.Verdict "error" (id + " is refused")
+
+                      Expect.isNone
+                          (checkVector { v with Error = Some "OverflowError" })
+                          (id + " is refused as the overflow")
+
+                  let cells (name: string) (wire: string) =
+                      match ColumnCodec.decode wire with
+                      | Ok(Embedded t) ->
+                          let column = t.Columns |> List.find (fun c -> c.Name = name)
+                          [ for i in 0 .. Column.length column - 1 -> Column.cell i column ]
+                      | other -> failtestf "not an embedded table: %A" other
+
+                  let number (cell: Cell) =
+                      match cell with
+                      | Float x -> x
+                      | other -> failtestf "%A is not a float" other
+
+                  let middlePair (xs: float list) =
+                      xs |> List.sort |> List.skip (List.length xs / 2 - 1) |> List.take 2
+
+                  // What the plain formula adds before it divides, and the groups whose sum of it leaves
+                  // the range; the rest are in-range neighbours.
+                  for id, added, overflowing in
+                      [ "groupby-mean-past-range", id, [ "a"; "b"; "c" ]
+                        "groupby-median-past-range", middlePair, [ "a"; "b" ] ] do
+                      let v = vector id
+                      Expect.equal v.Verdict "ok" (id + " is answered")
+
+                      let lost =
+                          List.zip (cells "k" v.Source) (cells "x" v.Source |> List.map number)
+                          |> List.groupBy fst
+                          |> List.filter (fun (_, rows) ->
+                              rows |> List.map snd |> added |> List.sum |> Double.IsInfinity)
+                          |> List.map fst
+
+                      Expect.equal lost (overflowing |> List.map Str) (id + ": the groups the plain formula loses")
+
+                      Expect.all
+                          (cells "m" (Option.get v.Table) |> List.map number)
+                          Double.IsFinite
+                          (id + " answers a finite value for every group")
+
+          testCase
               "the corpus copy of laws/transform-laws.json is fresh — always checked; FUARAN_CORE_CORPUS_FRESHNESS decides only whether a finding is fatal"
           <| fun _ ->
               // Phase 130 decided that an absent corpus FAILS where the leg was asked for; Phase

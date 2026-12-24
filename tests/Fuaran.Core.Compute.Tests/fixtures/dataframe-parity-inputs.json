@@ -310,6 +310,41 @@
       "id": "effectiven-small-weights",
       "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[\"a\",\"a\",\"a\",\"b\",\"b\",\"c\",\"c\"]},\"w\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[1E-200,1E-200,1E-200,1E-200,3E-200,1,3]},\"x\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[1,2,3,4,5,6,7]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"float\"},{\"name\":\"w\",\"type\":\"float\"}]}",
       "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"effectiveN\",\"name\":\"n\",\"of\":\"x\",\"weight\":\"w\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "err-groupby-sum-float-past-greatest",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true],\"values\":[\"a\",\"a\"]},\"x\":{\"validity\":[true,true],\"values\":[1.7E+308,1.7E+308]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "err-groupby-sum-float-past-least",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true],\"values\":[\"a\",\"a\"]},\"x\":{\"validity\":[true,true],\"values\":[-1.7E+308,-1.7E+308]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "groupby-mean-past-range",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true,true,true,true,true,true,true],\"values\":[\"a\",\"a\",\"a\",\"b\",\"b\",\"b\",\"c\",\"c\",\"d\",\"d\"]},\"x\":{\"validity\":[true,true,true,true,true,true,true,true,true,true],\"values\":[1.6853373139334212E+308,1.348269851146737E+308,1.6853373139334212E+308,-1.6853373139334212E+308,-1.6853373139334212E+308,-1.348269851146737E+308,1.7E+308,1.7E+308,1,3]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"mean\",\"name\":\"m\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "groupby-median-past-range",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true,true,true,true,true,true,true],\"values\":[\"a\",\"a\",\"a\",\"a\",\"b\",\"b\",\"b\",\"b\",\"c\",\"c\"]},\"x\":{\"validity\":[true,true,true,true,true,true,true,true,true,true],\"values\":[1.6853373139334212E+308,1,1.7415152243978685E+308,1.348269851146737E+308,-1.348269851146737E+308,-1.7415152243978685E+308,-1,-1.6853373139334212E+308,1,3]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"median\",\"name\":\"m\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "err-groupby-sum-int-past-greatest",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true],\"values\":[\"a\",\"a\"]},\"x\":{\"validity\":[true,true],\"values\":[2147483647,1]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"int\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "err-groupby-sum-int-past-least",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true],\"values\":[\"a\",\"a\"]},\"x\":{\"validity\":[true,true],\"values\":[-2147483648,-1]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"int\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "groupby-sum-int-at-each-end",
+      "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true],\"values\":[\"a\",\"a\",\"b\",\"b\"]},\"x\":{\"validity\":[true,true,true,true],\"values\":[2147483646,1,-2147483647,-1]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"int\"}]}",
+      "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
     }
   ]
 }
