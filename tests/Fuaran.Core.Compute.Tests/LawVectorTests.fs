@@ -1173,6 +1173,47 @@ let tests =
                       Expect.isTrue leaves (sprintf "%s: the running total of %A leaves int32" returning.Id key)
 
           testCase
+              "the parity vectors pin what a cast refuses: each refusal is one row and one cast, and is held to its class (Phase 29)"
+          <| fun _ ->
+              // The file names no class, so this says WHY the reference refused: a number outside int32
+              // is the overflow, and every other refused cast is the type error. One row and one step
+              // leave a host nothing else to refuse.
+              match parseVectors (LawVectorExport.renderParityVectors ()) with
+              | Error m -> failtest m
+              | Ok vectors ->
+                  let overflowing =
+                      [ "err-derive-cast-float-int-past-greatest"
+                        "err-derive-cast-float-int-past-least"
+                        "err-derive-cast-float-int-fraction-past-greatest"
+                        "err-derive-cast-float-int-fraction-past-least"
+                        "err-derive-cast-decimal-int-past-greatest"
+                        "err-derive-cast-decimal-int-past-least" ]
+
+                  let refused =
+                      vectors
+                      |> List.filter (fun v -> v.Id.StartsWith("err-derive-cast-", StringComparison.Ordinal))
+
+                  let ofClass name =
+                      refused
+                      |> List.filter (fun v -> (checkVector { v with Error = Some name }).IsNone)
+                      |> List.map _.Id
+
+                  Expect.equal (ofClass "OverflowError") overflowing "the casts refused as the overflow"
+
+                  Expect.equal
+                      (ofClass "TypeError")
+                      (refused |> List.map _.Id |> List.except overflowing)
+                      "every other refused cast is the type error"
+
+                  for v in refused do
+                      Expect.equal v.Verdict "error" (v.Id + " is refused")
+
+                      match ColumnCodec.decode v.Source, DataFrameCodec.decodePipeline v.Pipeline with
+                      | Ok(Embedded t), Ok [ Derive(_, Cast _) ] ->
+                          Expect.equal (t.Columns |> List.map Column.length) [ 1 ] (v.Id + " is one row of one column")
+                      | other -> failtestf "%s is not one cast over an embedded table: %A" v.Id other
+
+          testCase
               "the corpus copy of laws/transform-laws.json is fresh — always checked; FUARAN_CORE_CORPUS_FRESHNESS decides only whether a finding is fatal"
           <| fun _ ->
               // Phase 130 decided that an absent corpus FAILS where the leg was asked for; Phase

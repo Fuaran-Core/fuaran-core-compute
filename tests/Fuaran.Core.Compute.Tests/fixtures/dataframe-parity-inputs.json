@@ -350,6 +350,221 @@
       "id": "groupby-sum-int-past-then-back",
       "source": "{\"columns\":{\"k\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"a\",\"a\",\"a\",\"b\",\"b\",\"b\"]},\"x\":{\"validity\":[true,true,true,true,true,true],\"values\":[2147483647,1,-2,-2147483648,-1,2]}},\"schema\":[{\"name\":\"k\",\"type\":\"string\"},{\"name\":\"x\",\"type\":\"int\"}]}",
       "pipeline": "[{\"$type\":\"groupBy\",\"aggs\":[{\"fn\":\"sum\",\"name\":\"total\",\"of\":\"x\"}],\"keys\":[\"k\"]}]"
+    },
+    {
+      "id": "derive-cast-float-int",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,false],\"values\":[2147483647,-2147483648,1.9,-1.9,0]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-float-int-past-greatest",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[2147483648]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-float-int-past-least",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[-2147483649]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-float-int-fraction-past-greatest",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[2147483647.5]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-float-int-fraction-past-least",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[-2147483648.5]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-float-int-infinity",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[1E+308]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"col\",\"name\":\"x\"}}},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-float-int-negative-infinity",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[-1E+308]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"col\",\"name\":\"x\"}}},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-float-int-nan",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[1E+308]}},\"schema\":[{\"name\":\"x\",\"type\":\"float\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"binary\",\"left\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"col\",\"name\":\"x\"}}},\"op\":\"sub\",\"right\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"binary\",\"left\":{\"$type\":\"col\",\"name\":\"x\"},\"op\":\"add\",\"right\":{\"$type\":\"col\",\"name\":\"x\"}}}},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-decimal-int",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true],\"values\":[\"2147483647\",\"-2147483648\",\"2147483647.5\",\"-2147483648.9\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"decimal\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-decimal-int-past-greatest",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2147483648\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"decimal\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-decimal-int-past-least",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"-2147483649\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"decimal\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-int",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true,true,true],\"values\":[\"2147483647\",\"-2147483648\",\"  12  \",\"+5\",\"-5\",\"007\",\"-0\",\"\\u00097\\u000a\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-past-greatest",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2147483648\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-past-least",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"-2147483649\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-underscore",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"1_000\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-comma",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"1,000\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-decimal-point",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"1.0\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-exponent",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"1e3\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-empty",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-sign-alone",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"-\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-space-after-sign",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"- 5\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-no-break-space",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\u00a07\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-arabic-indic-digit",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\u0661\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-date",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"2024-01-05\",\"2024-02-29\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-date-no-such-day",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2023-02-29\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-date-unpadded",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-1-5\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-date-trailing-space",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05 \"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-date-instant",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05T00:00:00Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-date-no-date",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"not a date\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-timestamp",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05T10:20:30Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-timestamp-finer",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05T10:20:30.123Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-timestamp-ms",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"2024-01-05T10:20:30.123Z\",\"2024-01-05T10:20:30Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp_ms\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-timestamp-ms-finer",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05T10:20:30.123456Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp_ms\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-timestamp-us",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"2024-01-05T10:20:30.123456Z\",\"2024-01-05T10:20:30Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp_us\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-timestamp-us-finer",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05T10:20:30.123456789Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp_us\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-timestamp-ns",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"2024-01-05T10:20:30.123456789Z\",\"2024-01-05T10:20:30Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp_ns\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-timestamp-space-for-t",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05 10:20:30Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-timestamp-offset",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2024-01-05T10:20:30+01:00\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-timestamp-no-instant",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"not an instant\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"timestamp\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-timestamp-date",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59Z\",\"2024-01-05T23:59:59Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"timestamp\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-timestamp-ms-date",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59.999Z\",\"2024-01-05T23:59:59.999Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"timestamp_ms\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-timestamp-us-date",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59.999999Z\",\"2024-01-05T23:59:59.999999Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"timestamp_us\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-timestamp-ns-date",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59.999999999Z\",\"2024-01-05T23:59:59.999999999Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"timestamp_ns\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
     }
   ]
 }
