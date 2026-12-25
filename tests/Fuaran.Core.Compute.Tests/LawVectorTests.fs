@@ -542,6 +542,40 @@ let private expectFresh (committed: string) (rendered: string) (what: string) =
             (shown d.Rendered)
             emitHere
 
+/// The refused vectors whose id starts with `prefix`, each held to one row and one derive of one
+/// expression, so that a host has nothing else in it to refuse. `columnsRead` says how many columns
+/// the expected expression reads, and `None` for any other expression.
+let private singleRefusals
+    (prefix: string)
+    (columnsRead: ColExpr -> int option)
+    (vectors: ParsedVector list)
+    : ParsedVector list =
+    let refused =
+        vectors
+        |> List.filter (fun v -> v.Id.StartsWith(prefix, StringComparison.Ordinal))
+
+    for v in refused do
+        Expect.equal v.Verdict "error" (v.Id + " is refused")
+
+        match ColumnCodec.decode v.Source, DataFrameCodec.decodePipeline v.Pipeline with
+        | Ok(Embedded t), Ok [ Derive(_, e) ] ->
+            match columnsRead e with
+            | Some n ->
+                Expect.equal
+                    (t.Columns |> List.map Column.length)
+                    (List.replicate n 1)
+                    (v.Id + " is one row of the columns it reads")
+            | None -> failtestf "%s is another expression: %A" v.Id e
+        | other -> failtestf "%s is not one derive over an embedded table: %A" v.Id other
+
+    refused
+
+/// The ids of the vectors the reference refuses with the class `name`, which the file does not say.
+let private idsOfClass (name: string) (vectors: ParsedVector list) : string list =
+    vectors
+    |> List.filter (fun v -> (checkVector { v with Error = Some name }).IsNone)
+    |> List.map _.Id
+
 [<Tests>]
 let tests =
     testList
@@ -1155,28 +1189,44 @@ let tests =
                         "err-derive-cast-decimal-int-past-least" ]
 
                   let refused =
-                      vectors
-                      |> List.filter (fun v -> v.Id.StartsWith("err-derive-cast-", StringComparison.Ordinal))
+                      singleRefusals
+                          "err-derive-cast-"
+                          (function
+                          | Cast _ -> Some 1
+                          | _ -> None)
+                          vectors
 
-                  let ofClass name =
-                      refused
-                      |> List.filter (fun v -> (checkVector { v with Error = Some name }).IsNone)
-                      |> List.map _.Id
-
-                  Expect.equal (ofClass "OverflowError") overflowing "the casts refused as the overflow"
+                  Expect.equal (idsOfClass "OverflowError" refused) overflowing "the casts refused as the overflow"
 
                   Expect.equal
-                      (ofClass "TypeError")
+                      (idsOfClass "TypeError" refused)
                       (refused |> List.map _.Id |> List.except overflowing)
                       "every other refused cast is the type error"
 
-                  for v in refused do
-                      Expect.equal v.Verdict "error" (v.Id + " is refused")
+          testCase
+              "the parity vectors pin what dateDiffDays and datePart refuse in a text: each refusal is one row and one call, and is a type error (Phase 31)"
+          <| fun _ ->
+              match parseVectors (LawVectorExport.renderParityVectors ()) with
+              | Error m -> failtest m
+              | Ok vectors ->
+                  for prefix, count, columnsRead in
+                      [ "err-derive-date-diff-days-",
+                        44,
+                        (function
+                        | ApplyFn(DateDiffDays, [ Col _; Col _ ]) -> Some 2
+                        | _ -> None)
+                        "err-derive-date-part-",
+                        31,
+                        (function
+                        | ApplyFn(DatePart, [ Lit(Str("year" | "month" | "day")); Col _ ]) -> Some 1
+                        | _ -> None) ] do
+                      let refused = singleRefusals prefix columnsRead vectors
+                      Expect.equal (List.length refused) count (prefix + ": every refusal is here")
 
-                      match ColumnCodec.decode v.Source, DataFrameCodec.decodePipeline v.Pipeline with
-                      | Ok(Embedded t), Ok [ Derive(_, Cast _) ] ->
-                          Expect.equal (t.Columns |> List.map Column.length) [ 1 ] (v.Id + " is one row of one column")
-                      | other -> failtestf "%s is not one cast over an embedded table: %A" v.Id other
+                      Expect.equal
+                          (idsOfClass "TypeError" refused)
+                          (refused |> List.map _.Id)
+                          (prefix + ": every refusal is the type error")
 
           testCase
               "the corpus copy of laws/transform-laws.json is fresh — always checked; FUARAN_CORE_CORPUS_FRESHNESS decides only whether a finding is fatal"

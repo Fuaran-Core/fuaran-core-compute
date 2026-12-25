@@ -680,6 +680,506 @@
       "id": "err-derive-cast-string-int-nul-ending",
       "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"5\\u0000\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
       "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-date-date",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01\",\"2026-12-25\",\"2026-07-18\",\"1969-12-30\",\"1970-01-02\",\"\",\"2026-01-01\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25\",\"2026-01-01\",\"2026-07-18\",\"1970-01-02\",\"1969-12-30\",\"2026-01-01\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"date\"},{\"name\":\"b\",\"type\":\"date\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-date-timestamp",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01\",\"2026-12-25\",\"2026-07-18\",\"1969-12-30\",\"1970-01-02\",\"\",\"2026-01-01\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25T00:00:00Z\",\"2026-01-01T00:00:00Z\",\"2026-07-18T00:00:00Z\",\"1970-01-02T00:00:00Z\",\"1969-12-30T00:00:00Z\",\"2026-01-01T00:00:00Z\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"date\"},{\"name\":\"b\",\"type\":\"timestamp\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-date-string",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01\",\"2026-12-25\",\"2026-07-18\",\"1969-12-30\",\"1970-01-02\",\"\",\"2026-01-01\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25\",\"2026-01-01\",\"2026-07-18\",\"1970-01-02\",\"1969-12-30\",\"2026-01-01\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"date\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-timestamp-date",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01T23:59:59Z\",\"2026-12-25T23:59:59Z\",\"2026-07-18T23:59:59Z\",\"1969-12-30T23:59:59Z\",\"1970-01-02T23:59:59Z\",\"\",\"2026-01-01T23:59:59Z\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25\",\"2026-01-01\",\"2026-07-18\",\"1970-01-02\",\"1969-12-30\",\"2026-01-01\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"timestamp\"},{\"name\":\"b\",\"type\":\"date\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-timestamp-timestamp",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01T23:59:59Z\",\"2026-12-25T23:59:59Z\",\"2026-07-18T23:59:59Z\",\"1969-12-30T23:59:59Z\",\"1970-01-02T23:59:59Z\",\"\",\"2026-01-01T23:59:59Z\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25T00:00:00Z\",\"2026-01-01T00:00:00Z\",\"2026-07-18T00:00:00Z\",\"1970-01-02T00:00:00Z\",\"1969-12-30T00:00:00Z\",\"2026-01-01T00:00:00Z\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"timestamp\"},{\"name\":\"b\",\"type\":\"timestamp\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-timestamp-string",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01T23:59:59Z\",\"2026-12-25T23:59:59Z\",\"2026-07-18T23:59:59Z\",\"1969-12-30T23:59:59Z\",\"1970-01-02T23:59:59Z\",\"\",\"2026-01-01T23:59:59Z\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25\",\"2026-01-01\",\"2026-07-18\",\"1970-01-02\",\"1969-12-30\",\"2026-01-01\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"timestamp\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-string-date",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01\",\"2026-12-25\",\"2026-07-18\",\"1969-12-30\",\"1970-01-02\",\"\",\"2026-01-01\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25\",\"2026-01-01\",\"2026-07-18\",\"1970-01-02\",\"1969-12-30\",\"2026-01-01\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"date\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-string-timestamp",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01\",\"2026-12-25\",\"2026-07-18\",\"1969-12-30\",\"1970-01-02\",\"\",\"2026-01-01\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25T00:00:00Z\",\"2026-01-01T00:00:00Z\",\"2026-07-18T00:00:00Z\",\"1970-01-02T00:00:00Z\",\"1969-12-30T00:00:00Z\",\"2026-01-01T00:00:00Z\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"timestamp\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-string-string",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,false,true],\"values\":[\"2026-01-01\",\"2026-12-25\",\"2026-07-18\",\"1969-12-30\",\"1970-01-02\",\"\",\"2026-01-01\"]},\"b\":{\"validity\":[true,true,true,true,true,true,false],\"values\":[\"2026-12-25\",\"2026-01-01\",\"2026-07-18\",\"1970-01-02\",\"1969-12-30\",\"2026-01-01\",\"\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-timestamp-ms-date",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59.999Z\",\"2026-01-01T23:59:59.999Z\"]},\"b\":{\"validity\":[true,true],\"values\":[\"1970-01-01\",\"2026-01-02\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"timestamp_ms\"},{\"name\":\"b\",\"type\":\"date\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-timestamp-us-date",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59.999999Z\",\"2026-01-01T23:59:59.999999Z\"]},\"b\":{\"validity\":[true,true],\"values\":[\"1970-01-01\",\"2026-01-02\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"timestamp_us\"},{\"name\":\"b\",\"type\":\"date\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-timestamp-ns-date",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59.999999999Z\",\"2026-01-01T23:59:59.999999999Z\"]},\"b\":{\"validity\":[true,true],\"values\":[\"1970-01-01\",\"2026-01-02\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"timestamp_ns\"},{\"name\":\"b\",\"type\":\"date\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-string-leap-day",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"2024-02-29\",\"2024-02-28\",\"2000-02-29\",\"2024-02-28\",\"2023-02-28\",\"1900-02-28\"]},\"b\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"2024-03-01\",\"2024-02-29\",\"2000-03-01\",\"2024-03-01\",\"2023-03-01\",\"1900-03-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-string-longer-than-a-day",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,true,true,true,true,true],\"values\":[\"2026-12-25T23:59:59Z\",\"2026-12-25 and more\",\"2026-12-255\",\"2026-12-25\\u00e9\",\"2026-12-25\\ud83d\\ude00\",\"2026-12-24\",\"2026-12-24\",\"2026-12-24\",\"2026-12-24\",\"2026-12-24\"]},\"b\":{\"validity\":[true,true,true,true,true,true,true,true,true,true],\"values\":[\"2026-12-26\",\"2026-12-26\",\"2026-12-26\",\"2026-12-26\",\"2026-12-26\",\"2026-12-25T23:59:59Z\",\"2026-12-25 and more\",\"2026-12-255\",\"2026-12-25\\u00e9\",\"2026-12-25\\ud83d\\ude00\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-string-ends",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"0000-01-01\",\"0001-01-01\",\"9999-12-31\",\"1970-01-01\",\"0000-01-01\",\"9999-12-31\"]},\"b\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"1970-01-01\",\"1970-01-01\",\"1970-01-01\",\"9999-12-31\",\"9999-12-31\",\"0000-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-diff-days-date-ends",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"0000-01-01\",\"0001-01-01\",\"9999-12-31\",\"1970-01-01\",\"0000-01-01\",\"9999-12-31\"]},\"b\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"1970-01-01\",\"1970-01-01\",\"1970-01-01\",\"9999-12-31\",\"9999-12-31\",\"0000-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"date\"},{\"name\":\"b\",\"type\":\"date\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-february-31",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-02-31\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-february-31",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-02-31\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-leap-february-30",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2024-02-30\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-leap-february-30",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2024-02-30\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-common-february-29",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2023-02-29\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-common-february-29",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2023-02-29\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-month-13",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-13-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-month-13",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-13-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-month-0",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-00-10\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-month-0",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-00-10\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-day-0",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-00\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-day-0",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-00\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-day-32",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-32\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-day-32",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-32\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-century-february-29",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"1900-02-29\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-april-31",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-04-31\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-year-10000",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"10000-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-february-31-instant",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-02-31T00:00:00Z\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-year-plus",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"+026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-year-plus",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"+026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-year-minus",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"-026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-year-space",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\" 026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-month-plus",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-+1-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-month-minus",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026--1-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-month-space",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026- 1-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-month-space",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026- 1-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-day-plus",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-+1\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-day-minus",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01--1\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-day-space",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01- 1\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-day-space-after",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-1 \"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-leading-space",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\" 2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-empty",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-year-alone",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-day-unpadded",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-1\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-day-unpadded",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-1\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-month-day-unpadded",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-1-1\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-no-separators",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"20260101\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-slashes",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026/01/01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-second-slashes",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026/01/01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-second-slash",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-01/01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-first-slash",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026/01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-no-break-hyphen",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026\\u201101-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-arabic-indic-digit",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"2026-0\\u0661-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-diff-days-first-year-letter",
+      "source": "{\"columns\":{\"a\":{\"validity\":[true],\"values\":[\"202\\u00e9-01-01\"]},\"b\":{\"validity\":[true],\"values\":[\"2026-01-01\"]}},\"schema\":[{\"name\":\"a\",\"type\":\"string\"},{\"name\":\"b\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"dateDiffDays\",\"args\":[{\"$type\":\"col\",\"name\":\"a\"},{\"$type\":\"col\",\"name\":\"b\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-year-two-byte",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[\"2026\\u00e912-25\",\"2026-1\\u00e9-25\",\"2026-\\u00e9-25\",\"2026-12\\u00e925\",\"2026-12-2\\u00e9\",\"2026-12-\\u00e9\",\"2026-12-25\\u00e9\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-two-byte-before",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\\u00e92026-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-two-byte-in-year",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"202\\u00e9-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-two-byte-for-two-year-digits",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"20\\u00e9-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-month-two-byte",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"202\\u00e9-12-25\",\"2026\\u00e912-25\",\"2026-12\\u00e925\",\"2026-12-2\\u00e9\",\"2026-12-\\u00e9\",\"2026-12-25\\u00e9\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-two-byte-for-two-year-digits",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"20\\u00e9-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-two-byte-in-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-1\\u00e9-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-two-byte-for-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-\\u00e9-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-day-two-byte",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true],\"values\":[\"202\\u00e9-12-25\",\"2026\\u00e912-25\",\"2026-1\\u00e9-25\",\"2026-12\\u00e925\",\"2026-12-25\\u00e9\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-two-byte-for-two-year-digits",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"20\\u00e9-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-two-byte-for-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-\\u00e9-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-two-byte-in-day",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-12-2\\u00e9\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-two-byte-for-day",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-12-\\u00e9\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-year-three-byte",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[\"2026\\u20ac12-25\",\"2026-1\\u20ac-25\",\"2026-\\u20ac-25\",\"2026-12\\u20ac25\",\"2026-12-2\\u20ac\",\"2026-12-\\u20ac\",\"2026-12-25\\u20ac\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-three-byte-before",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\\u20ac2026-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-three-byte-in-year",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"202\\u20ac-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-three-byte-for-two-year-digits",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"20\\u20ac-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-month-three-byte",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"202\\u20ac-12-25\",\"2026\\u20ac12-25\",\"2026-12\\u20ac25\",\"2026-12-2\\u20ac\",\"2026-12-\\u20ac\",\"2026-12-25\\u20ac\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-three-byte-for-two-year-digits",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"20\\u20ac-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-three-byte-in-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-1\\u20ac-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-three-byte-for-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-\\u20ac-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-day-three-byte",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true],\"values\":[\"202\\u20ac-12-25\",\"2026\\u20ac12-25\",\"2026-1\\u20ac-25\",\"2026-12\\u20ac25\",\"2026-12-25\\u20ac\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-three-byte-for-two-year-digits",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"20\\u20ac-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-three-byte-for-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-\\u20ac-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-three-byte-in-day",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-12-2\\u20ac\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-three-byte-for-day",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-12-\\u20ac\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-year-astral",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[\"2026\\ud83d\\ude0012-25\",\"2026-1\\ud83d\\ude00-25\",\"2026-\\ud83d\\ude00-25\",\"2026-12\\ud83d\\ude0025\",\"2026-12-2\\ud83d\\ude00\",\"2026-12-\\ud83d\\ude00\",\"2026-12-25\\ud83d\\ude00\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-astral-before",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\\ud83d\\ude002026-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-astral-in-year",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"202\\ud83d\\ude00-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-year-astral-for-two-year-digits",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"20\\ud83d\\ude00-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"year\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-month-astral",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true],\"values\":[\"20\\ud83d\\ude00-12-25\",\"2026-12\\ud83d\\ude0025\",\"2026-12-2\\ud83d\\ude00\",\"2026-12-\\ud83d\\ude00\",\"2026-12-25\\ud83d\\ude00\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-astral-before",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\\ud83d\\ude002026-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-astral-for-first-separator",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026\\ud83d\\ude0012-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-astral-in-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-1\\ud83d\\ude00-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-month-astral-for-month",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-\\ud83d\\ude00-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"month\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-date-part-day-astral",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true],\"values\":[\"20\\ud83d\\ude00-12-25\",\"2026-\\ud83d\\ude00-25\",\"2026-12-25\\ud83d\\ude00\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-astral-before",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\\ud83d\\ude002026-12-25\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-astral-for-second-separator",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-12\\ud83d\\ude0025\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-astral-in-day",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-12-2\\ud83d\\ude00\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-date-part-day-astral-for-day",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"2026-12-\\ud83d\\ude00\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"apply\",\"fn\":\"datePart\",\"args\":[{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"day\"}},{\"$type\":\"col\",\"name\":\"x\"}]},\"name\":\"y\"}]"
     }
   ]
 }
