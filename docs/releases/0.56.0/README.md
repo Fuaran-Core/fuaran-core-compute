@@ -1,4 +1,4 @@
-## 0.56.0 — DRAFT
+## 0.56.0 — released 2026-12-25 as `v0.56.0`
 
 `0.55.2` is tagged, and this slot stands at the next minor because Phase 30 refuses text that `0.55.2` accepted: text
 that ends in U+0000 is no longer read as the number before it, by a cast to int, by a cast to float or by `datePart`
