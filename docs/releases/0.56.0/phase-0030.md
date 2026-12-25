@@ -20,11 +20,12 @@ range is an infinity and one below it is zero. Spaces and U+0009 to U+000D may s
 **The vectors.** `conformance/laws/dataframe-parity.json` gains 23 vectors, appended after every earlier one, which is
 byte-identical. Six are answered text to float (`derive-cast-string-float-decimal`, `-white-space`, `-nearest`,
 `-infinity`, `-negative-infinity`, `-nan`), 15 are refused text to float and two are refused text to int, each refusal
-in a vector of its own. `transform-laws.json` does not move. The suite now runs every pipeline of both files in the
-JavaScript build and holds each verdict, table and refusal class to .NET's.
+in a vector of its own. `transform-laws.json` moves in its version stamp only. The suite now runs every
+pipeline of both files in the JavaScript build and holds each verdict, table and refusal class to .NET's.
 
 **The class.** No public signature, wire byte or refusal text moves, and `api/` is unchanged. What a consumer can
 observe is a refusal of text that was accepted: a `behaviour` change, the class of Phases 412, 441, 450 and 468.
+`0.55.2` is tagged, so the slot advanced to `0.56.0`.
 
 **What a consumer does.** Strip U+0000 from the end of a text before the cast, where the source pads with it. A consumer
 of the JavaScript build that relied on `1_000` or `0x10` being read rewrites the text first. A host certifying against
