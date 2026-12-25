@@ -18,7 +18,7 @@ and `+`, sees no change.
 
 **The note beside this one.** [Phase 29's entry](phase-0029.md) and `docs/decisions/D0029.1.md` describe text to int as
 read by the invariant rules. That is the rule, and the answer on a machine with neutral settings. It holds on every
-machine only from this fix on.
+machine only from this fix on, and in the JavaScript build only from [Phase 30](phase-0030.md).
 
 **Class.** Patch: no `api/` row, wire byte, refusal text or conformance vector moves. An answer moves only on a machine
 whose culture has other signs, and it moves to the one the vectors already state. The `DataFrame.Culture` tests run

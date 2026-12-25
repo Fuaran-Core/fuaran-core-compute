@@ -133,14 +133,6 @@ module LawVectorExport =
         |> List.filter (fun c -> c.Exactness = Exactness.HostRounded)
         |> List.map _.Name
 
-    /// An `EvalError`'s class, spelled as its case is named: the token a vector's `expected.error`
-    /// carries, and the vocabulary every host's evaluator already mirrors.
-    let errorClass (e: EvalError) : string =
-        let case, _ =
-            Microsoft.FSharp.Reflection.FSharpValue.GetUnionFields(e, typeof<EvalError>)
-
-        case.Name
-
     /// The refusal class a shape's vector names, for the shape families that name one: the int32
     /// overflow (Phase 572, `DECISIONS.md` D45), `OverflowError`; an ordering key that names no
     /// column (Phase 584, D46), `UnknownColumn`; a union pair with no type join, `TypeError`, and a
@@ -239,7 +231,7 @@ module LawVectorExport =
             []
         else
             match r, refusalClassOf shape with
-            | Error e, Some named when errorClass e = named -> [ "error", str named ]
+            | Error e, Some named when LawVectorFile.errorClass e = named -> [ "error", str named ]
             | Ok _, None -> []
             | other, _ -> failwithf "shape %s: the reference answered %A" shape other
 
@@ -437,7 +429,7 @@ module LawVectorExport =
 
             let refusal =
                 match result with
-                | Error e -> [ "error", str (errorClass e) ]
+                | Error e -> [ "error", str (LawVectorFile.errorClass e) ]
                 | Ok _ -> []
 
             { Id = sprintf "list-params-%d-%s" i name

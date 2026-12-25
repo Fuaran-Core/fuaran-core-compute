@@ -20,6 +20,10 @@
     <Compile Include="..\TransformVectorSample.fs" Link="TransformVectorSample.fs" />
     <!-- Phase 604: the declared pipelines the pipeline hash is held to on both hosts. -->
     <Compile Include="..\PipelineHashSample.fs" Link="PipelineHashSample.fs" />
+    <!-- Phase 30: the committed vector files, read and evaluated the same way on both hosts. -->
+    <Compile Include="..\LawVectorFile.fs" Link="LawVectorFile.fs" />
+    <!-- Phase 30: texts read as a number, held to one answer on both hosts. -->
+    <Compile Include="..\TextNumberSample.fs" Link="TextNumberSample.fs" />
     <Compile Include="..\PreparedResultLaw.fs" Link="PreparedResultLaw.fs" />
     <Compile Include="..\MorselHandOffLaw.fs" Link="MorselHandOffLaw.fs" />
     <Compile Include="..\PooledLaw.fs" Link="PooledLaw.fs" />

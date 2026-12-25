@@ -5,7 +5,7 @@
 /// names. It also holds the fallback: with `crossOriginIsolated` false, or no `SharedArrayBuffer`,
 /// the opt-in answers `false` and the asynchronous entry point answers as the synchronous one does.
 ///
-///   dotnet fable PooledLawNode.fsproj -o <out>; node <out>/PooledLawNode.js
+///   dotnet fable PooledLawNode.fsproj -o <out>; node <out>/PooledLawNode.js <conformance/laws>
 ///
 /// Prints "pooled laws under node: held" and exits 0 when every law held; exits 1 otherwise.
 module Fuaran.Compute.Tests.PooledLawNode
@@ -26,6 +26,13 @@ let private workerData: obj = jsNative
 
 [<Import("Worker", "node:worker_threads")>]
 let private workerClass: obj = jsNative
+
+[<Import("readFileSync", "node:fs")>]
+let private readFile (path: string) (encoding: string) : string = jsNative
+
+/// The directory of the committed vector files: the command line's one argument.
+[<Emit("process.argv[2]")>]
+let private lawDirectory: string = jsNative
 
 [<Emit("new $0(new URL(import.meta.url), { workerData: $1 })")>]
 let private spawn (cls: obj) (data: string) : obj = jsNative
@@ -95,32 +102,31 @@ let private fallback () : Async<bool> =
         return ok.Value
     }
 
-// Phase 592 — the regression vectors' answers under this host, between marker lines; the suite holds them
-// to the .NET render line for line.
+/// What this host answers for one family, between marker lines; the suite holds it to the .NET render line
+/// for line.
+let private printVectors (family: string) (render: unit -> string) : unit =
+    printfn "BEGIN %s" family
+    printfn "%s" (render ())
+    printfn "END %s" family
+
 if isMainThread then
-    printfn "BEGIN fit-vectors"
-    printfn "%s" (TransformVectorSample.fitRender ())
-    printfn "END fit-vectors"
-    // Phase 621 — and the seeded steps' vectors, the same way.
-    printfn "BEGIN seeded-vectors"
-    printfn "%s" (TransformVectorSample.seededRender ())
-    printfn "END seeded-vectors"
-    // Phase 895 - and the 64-bit integer vectors, where an int64 is a BigInt, the same way.
-    printfn "BEGIN int64-vectors"
-    printfn "%s" (TransformVectorSample.int64Render ())
-    printfn "END int64-vectors"
-    // Phase 852 - and the downsampling vectors, where every area and span is a float, the same way.
-    printfn "BEGIN downsample-vectors"
-    printfn "%s" (TransformVectorSample.downsampleRender ())
-    printfn "END downsample-vectors"
-    // Phase 604 - and the pipeline hash of every declared pipeline, the same way.
-    printfn "BEGIN pipeline-hash"
-    printfn "%s" (PipelineHashSample.render ())
-    printfn "END pipeline-hash"
-    // Phase 603 — and the pipeline tree's law document, the same way.
-    printfn "BEGIN pipeline-tree-vectors"
-    printfn "%s" (PipelineTreeVectors.render ())
-    printfn "END pipeline-tree-vectors"
+    // Phase 592 — the regression vectors.
+    printVectors "fit-vectors" TransformVectorSample.fitRender
+    // Phase 621 — the seeded steps' vectors.
+    printVectors "seeded-vectors" TransformVectorSample.seededRender
+    // Phase 895 - the 64-bit integer vectors, where an int64 is a BigInt.
+    printVectors "int64-vectors" TransformVectorSample.int64Render
+    // Phase 852 - the downsampling vectors, where every area and span is a float.
+    printVectors "downsample-vectors" TransformVectorSample.downsampleRender
+    // Phase 604 - the pipeline hash of every declared pipeline.
+    printVectors "pipeline-hash" PipelineHashSample.render
+    // Phase 603 — the pipeline tree's law document.
+    printVectors "pipeline-tree-vectors" PipelineTreeVectors.render
+    // Phase 30 - texts read as a number.
+    printVectors "text-numbers" TextNumberSample.render
+    // Phase 30 - the committed vector files, read from the directory the command line names.
+    for file in [ "dataframe-parity.json"; "transform-laws.json" ] do
+        printVectors file (fun () -> LawVectorFile.render (readFile (lawDirectory + "/" + file) "utf8"))
 
 if isMainThread then
     Async.StartWithContinuations(

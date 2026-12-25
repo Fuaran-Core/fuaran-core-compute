@@ -40,6 +40,87 @@ let private run (fileName: string) (arguments: string) (cwd: string) : int * str
     p.WaitForExit()
     p.ExitCode, out + err.Result
 
+/// The lines the node leg printed for one family.
+let private underNode (transcript: string[]) (family: string) : string[] =
+    let first = Array.IndexOf(transcript, "BEGIN " + family)
+    let last = Array.IndexOf(transcript, "END " + family)
+    Expect.isTrue (first >= 0 && last > first) ("the node leg printed " + family)
+    transcript[first + 1 .. last - 1]
+
+/// The node leg's lines for each family are the ones beside it, which .NET rendered, line for line. Every
+/// line of every family that differs is named, so a red says all that is wrong and not the first of it.
+let private answersAlike (transcript: string[]) (families: (string * string) list) : unit =
+    let differing =
+        [ for family, rendered in families do
+              let onDotnet = rendered.Replace("\r\n", "\n").Split('\n')
+              let underNode = underNode transcript family
+
+              Expect.equal
+                  underNode.Length
+                  onDotnet.Length
+                  (family + ": the node leg printed a line for each of .NET's")
+
+              for here, there in Array.zip onDotnet underNode do
+                  if here <> there then
+                      sprintf "%s\n  .NET  %s\n  node  %s" family here there ]
+
+    if not differing.IsEmpty then
+        failtestf "%d answers differ under node\n%s" differing.Length (String.Join("\n", differing))
+
+/// Every pipeline of a family round-trips its wire.
+let private roundTrips (family: string) (rendered: string) : unit =
+    Expect.all
+        (rendered.Split '\n')
+        (fun line -> line.Contains " round-trips ")
+        (sprintf "every %s pipeline round-trips its wire on .NET" family)
+
+/// The committed vector files the node leg runs, each with the entries that are no pipeline and why. An
+/// entry is named here or it runs: one that is neither is red.
+let private vectorFiles: (string * string list) list =
+    [ "dataframe-parity.json", []
+      "transform-laws.json",
+      // A `columnOp` entry holds a column operation, which `ColumnOps` applies and no pipeline step does.
+      [ "column-op-0-setCell-decimal"
+        "column-op-1-setCell-int-into-decimal"
+        "column-op-2-setCell-int-into-float"
+        "column-op-3-setCell-float-into-decimal-refused"
+        "column-op-4-setCell-decimal-into-float-refused"
+        "column-op-5-setCell-decimal-into-int-refused"
+        "column-op-6-setColumn-decimal"
+        "column-op-7-insertColumn-decimal"
+        "column-op-8-appendRows-decimal"
+        // A `delta` entry holds two tables and the difference between them, and nothing to evaluate.
+        "delta-0-decimal-edit"
+        "delta-1-decimal-key-removed-and-added"
+        "delta-2-null-filled-with-a-decimal"
+        "delta-3-quiet" ] ]
+
+/// The node leg ran every entry of a vector file but the ones named as no pipeline. The ids are counted here
+/// from the file by another reader, so an entry the leg lost is red though both hosts lost it alike.
+let private everyEntryRan (json: string) (notPipelines: string list) (underNode: string[]) : unit =
+    use file = Text.Json.JsonDocument.Parse json
+
+    let ids =
+        [ for v in file.RootElement.GetProperty("vectors").EnumerateArray() -> v.GetProperty("id").GetString() ]
+
+    let named (kind: string) =
+        [ for line in underNode do
+              if line.StartsWith(kind + " ", StringComparison.Ordinal) then
+                  line.Split(' ')[1] ]
+
+    Expect.equal (named "not-a-pipeline") notPipelines "the entries the node leg did not run are the ones named here"
+    Expect.equal (named "run") (ids |> List.except notPipelines) "the node leg ran every other entry"
+
+    Expect.isEmpty
+        (underNode
+         |> Array.filter (fun line -> line.EndsWith(" UNREADABLE", StringComparison.Ordinal)))
+        "every entry's input was read"
+
+    Expect.equal
+        (Array.last underNode)
+        (sprintf "count: %d run, %d not a pipeline" (ids.Length - notPipelines.Length) notPipelines.Length)
+        "the node leg's count"
+
 [<Tests>]
 let tests =
     testSequenced
@@ -66,6 +147,7 @@ let tests =
           testCase "the pool's laws hold under node, over worker_threads (Fable)"
           <| fun () ->
               let root = Snapshots.repoFile ""
+              let laws = Path.Combine(OwnedConformance.root (), "laws")
 
               let project =
                   Path.Combine(root, "tests", "Fuaran.Core.Compute.Tests", "Node", "PooledLawNode.fsproj")
@@ -95,95 +177,46 @@ let tests =
                   Expect.equal code 0 ("the Fable compile of the node leg failed:\n" + transcript)
                   // The emitted modules are ECMAScript modules, whatever node version runs them.
                   File.WriteAllText(Path.Combine(scratch, "package.json"), "{ \"type\": \"module\" }")
-                  let code, transcript = run "node" "PooledLawNode.js" out
+                  let code, transcript = run "node" (sprintf "PooledLawNode.js \"%s\"" laws) out
                   Expect.equal code 0 ("the node leg's laws failed:\n" + transcript)
                   Expect.stringContains transcript "pooled laws under node: held" "the node leg ran to its end"
 
-                  // Phase 592 — the regression vectors' answers under node are this host's, line for
-                  // line: the estimates, the statistics, the decimal outputs and the refusals.
                   let lines = transcript.Replace("\r\n", "\n").Split('\n')
-                  let first = Array.IndexOf(lines, "BEGIN fit-vectors")
-                  let last = Array.IndexOf(lines, "END fit-vectors")
-                  Expect.isTrue (first >= 0 && last > first) "the node leg printed the fit vectors"
-                  let underNode = lines[first + 1 .. last - 1]
-                  let onDotnet = TransformVectorSample.fitRender().Split('\n')
-                  Expect.equal underNode.Length onDotnet.Length "one line per fit shape"
+                  let seeded = TransformVectorSample.seededRender ()
+                  let int64s = TransformVectorSample.int64Render ()
+                  roundTrips "seeded" seeded
+                  roundTrips "int64" int64s
 
-                  for i in 0 .. onDotnet.Length - 1 do
-                      Expect.equal underNode[i] onDotnet[i] (sprintf "under node, fit vector %d differs from .NET" i)
+                  let vectors =
+                      [ for file, notPipelines in vectorFiles do
+                            let json = File.ReadAllText(Path.Combine(laws, file))
+                            everyEntryRan json notPipelines (underNode lines file)
+                            file, LawVectorFile.render json ]
 
-                  // Phase 621 — and the seeded steps' vectors: every draw, assignment, centre, replicate
-                  // and interval under node is this host's, line for line.
-                  let first = Array.IndexOf(lines, "BEGIN seeded-vectors")
-                  let last = Array.IndexOf(lines, "END seeded-vectors")
-                  Expect.isTrue (first >= 0 && last > first) "the node leg printed the seeded vectors"
-                  let underNode = lines[first + 1 .. last - 1]
-                  let onDotnet = TransformVectorSample.seededRender().Split('\n')
-                  Expect.equal underNode.Length onDotnet.Length "one line per seeded shape"
-
-                  Expect.isTrue
-                      (onDotnet |> Array.forall (fun line -> line.Contains " round-trips "))
-                      "every seeded pipeline round-trips its wire on .NET"
-
-                  for i in 0 .. onDotnet.Length - 1 do
-                      Expect.equal underNode[i] onDotnet[i] (sprintf "under node, seeded vector %d differs from .NET" i)
-
-                  // Phase 895 - and the 64-bit integer vectors: under node an int64 is a BigInt, and every
-                  // cell, type and refusal is this host's, line for line.
-                  let first = Array.IndexOf(lines, "BEGIN int64-vectors")
-                  let last = Array.IndexOf(lines, "END int64-vectors")
-                  Expect.isTrue (first >= 0 && last > first) "the node leg printed the int64 vectors"
-                  let underNode = lines[first + 1 .. last - 1]
-                  let onDotnet = TransformVectorSample.int64Render().Split('\n')
-                  Expect.equal underNode.Length onDotnet.Length "one line per int64 shape"
-
-                  Expect.isTrue
-                      (onDotnet |> Array.forall (fun line -> line.Contains " round-trips "))
-                      "every int64 pipeline round-trips its wire on .NET"
-
-                  for i in 0 .. onDotnet.Length - 1 do
-                      Expect.equal underNode[i] onDotnet[i] (sprintf "under node, int64 vector %d differs from .NET" i)
-
-                  // Phase 852 - and the downsampling vectors: every kept row under node is this host's, line
-                  // for line, over the declared series and a long drawn one.
-                  let first = Array.IndexOf(lines, "BEGIN downsample-vectors")
-                  let last = Array.IndexOf(lines, "END downsample-vectors")
-                  Expect.isTrue (first >= 0 && last > first) "the node leg printed the downsampling vectors"
-                  let underNode = lines[first + 1 .. last - 1]
-                  let onDotnet = TransformVectorSample.downsampleRender().Split('\n')
-                  Expect.equal underNode.Length onDotnet.Length "one line per downsampling shape"
-
-                  for i in 0 .. onDotnet.Length - 1 do
-                      Expect.equal
-                          underNode[i]
-                          onDotnet[i]
-                          (sprintf "under node, downsampling vector %d differs from .NET" i)
-
-                  // Phase 604 - and the pipeline hash: every declared pipeline's hash, or its refusal,
-                  // under node is this host's, line for line (the corpus holds the same hashes).
-                  let first = Array.IndexOf(lines, "BEGIN pipeline-hash")
-                  let last = Array.IndexOf(lines, "END pipeline-hash")
-                  Expect.isTrue (first >= 0 && last > first) "the node leg printed the pipeline hashes"
-                  let underNode = lines[first + 1 .. last - 1]
-                  let onDotnet = PipelineHashSample.render().Split('\n')
-                  Expect.equal underNode.Length onDotnet.Length "one line per declared pipeline"
-
-                  for i in 0 .. onDotnet.Length - 1 do
-                      Expect.equal underNode[i] onDotnet[i] (sprintf "under node, pipeline hash %d differs from .NET" i)
-                  // Phase 603 — the pipeline tree's law document under node is this host's, line for line:
-                  // every lifted tree, content address, applied edit, refusal and derived script.
-                  let first = Array.IndexOf(lines, "BEGIN pipeline-tree-vectors")
-                  let last = Array.IndexOf(lines, "END pipeline-tree-vectors")
-                  Expect.isTrue (first >= 0 && last > first) "the node leg printed the pipeline-tree vectors"
-                  let underNode = lines[first + 1 .. last - 1]
-                  let onDotnet = PipelineTreeVectors.render().Replace("\r\n", "\n").Split('\n')
-                  Expect.equal underNode.Length onDotnet.Length "one line per document line"
-
-                  for i in 0 .. onDotnet.Length - 1 do
-                      Expect.equal
-                          underNode[i]
-                          onDotnet[i]
-                          (sprintf "under node, pipeline-tree line %d differs from .NET" i)
+                  answersAlike
+                      lines
+                      ([ // Phase 592 — the regression vectors: the estimates, the statistics, the decimal
+                         // outputs and the refusals.
+                         "fit-vectors", TransformVectorSample.fitRender ()
+                         // Phase 621 — the seeded steps' vectors: every draw, assignment, centre, replicate
+                         // and interval.
+                         "seeded-vectors", seeded
+                         // Phase 895 - the 64-bit integer vectors: under node an int64 is a BigInt.
+                         "int64-vectors", int64s
+                         // Phase 852 - every row a downsampling keeps, over the declared series and a long
+                         // drawn one.
+                         "downsample-vectors", TransformVectorSample.downsampleRender ()
+                         // Phase 604 - every declared pipeline's hash, or its refusal (the corpus holds the
+                         // same hashes).
+                         "pipeline-hash", PipelineHashSample.render ()
+                         // Phase 603 — the pipeline tree's law document: every lifted tree, content address,
+                         // applied edit, refusal and derived script.
+                         "pipeline-tree-vectors", PipelineTreeVectors.render ()
+                         // Phase 30 - texts read as a number, each answer held on .NET by `DataFrame.TextNumbers`.
+                         "text-numbers", TextNumberSample.render () ]
+                       // Phase 30 - every pipeline of the committed vector files: the verdict, the table and
+                       // the refusal's class.
+                       @ vectors)
               finally
                   try
                       Directory.Delete(scratch, true)

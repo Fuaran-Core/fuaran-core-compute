@@ -856,20 +856,144 @@ module DataFrame =
 
             (DecimalArith.mul (string (int64 k)) scale).Value
 
-    /// The int32 a text holds by the invariant rules: an optional `-` or `+` and ASCII digits, spaces
-    /// allowed around them. The culture is named because the platform's default is the machine's: under
-    /// some cultures it refuses `-5`, and under others it reads a U+2212 minus. The one integer reading of
-    /// text here, which `Cast` to int and `DatePart` both call.
+    // ---- text read as a number ----
+    //
+    // The form is checked here, on the text's own characters, and the platform's parser is asked only for
+    // the value of a text that has it. The parsers do not accept the same forms: the one the JavaScript
+    // build carries also reads `0x10`, `1_000` and a no-break space, and .NET's ignores U+0000 characters
+    // at the end. Each function below answers an index into the text, so a check allocates nothing.
+
+    /// The first index at or after `i` that holds none of the white space a number may stand in: a space, or
+    /// U+0009 to U+000D.
+    let private pastSpaces (s: string) (i: int) : int =
+        let mutable at = i
+
+        while at < s.Length && (s[at] = ' ' || (s[at] >= '\t' && s[at] <= '\r')) do
+            at <- at + 1
+
+        at
+
+    let private pastSign (s: string) (i: int) : int =
+        if i < s.Length && (s[i] = '-' || s[i] = '+') then
+            i + 1
+        else
+            i
+
+    /// The first index at or after `i` that holds no ASCII digit.
+    let private pastDigits (s: string) (i: int) : int =
+        let mutable at = i
+
+        while at < s.Length && s[at] >= '0' && s[at] <= '9' do
+            at <- at + 1
+
+        at
+
+    /// Whether `s` is an integer: an optional sign and ASCII digits, white space allowed around them.
+    let private isIntegerText (s: string) : bool =
+        let first = pastSign s (pastSpaces s 0)
+        let past = pastDigits s first
+        past > first && pastSpaces s past = s.Length
+
+    /// Whether `s` is a decimal number: an optional sign, ASCII digits with an optional point among or beside
+    /// them, and an optional exponent, white space allowed around them.
+    let private isNumberText (s: string) : bool =
+        let first = pastSign s (pastSpaces s 0)
+        let whole = pastDigits s first
+        let pointed = whole < s.Length && s[whole] = '.'
+        let mantissa = if pointed then pastDigits s (whole + 1) else whole
+        let digits = if pointed then mantissa - first - 1 else mantissa - first
+
+        let past =
+            if mantissa < s.Length && (s[mantissa] = 'e' || s[mantissa] = 'E') then
+                let power = pastSign s (mantissa + 1)
+                let past = pastDigits s power
+                if past > power then past else mantissa
+            else
+                mantissa
+
+        digits > 0 && pastSpaces s past = s.Length
+
+    /// The white space .NET trims from around `NaN` and `Infinity`, which is all of Unicode's and not the six
+    /// characters a number may stand in. Listed, because the JavaScript build's own trim takes another set.
+    let private isUnicodeSpace (c: char) : bool =
+        c = ' '
+        || (c >= '\t' && c <= '\r')
+        || (c >= '\u0085'
+            && (c = '\u0085'
+                || c = '\u00a0'
+                || c = '\u1680'
+                || (c >= '\u2000' && c <= '\u200a')
+                || c = '\u2028'
+                || c = '\u2029'
+                || c = '\u202f'
+                || c = '\u205f'
+                || c = '\u3000'))
+
+    /// Whether the characters of `s` from `first` up to `past` are `word`, in any case. `word` is lowercase
+    /// ASCII letters, so setting the bit that tells the cases apart matches its two cases and nothing else.
+    let private isWord (s: string) (first: int) (past: int) (word: string) : bool =
+        let mutable same = past - first = word.Length
+        let mutable k = 0
+
+        while same && k < word.Length do
+            same <- (int s[first + k] ||| 0x20) = int word[k]
+            k <- k + 1
+
+        same
+
+    /// The value of a text that is `NaN` or `Infinity`, in any case and with an optional sign, white space
+    /// allowed around it.
+    let private tryNonFinite (s: string) : float voption =
+        let mutable first = 0
+
+        while first < s.Length && isUnicodeSpace s[first] do
+            first <- first + 1
+
+        let mutable past = s.Length
+
+        while past > first && isUnicodeSpace s[past - 1] do
+            past <- past - 1
+
+        let word = pastSign s first
+
+        if isWord s word past "nan" then ValueSome nan
+        elif not (isWord s word past "infinity") then ValueNone
+        elif s[first] = '-' then ValueSome -infinity
+        else ValueSome infinity
+
+    /// The int32 a text holds, by the invariant rules on every host and machine: `None` where it is no
+    /// integer (`isIntegerText`) or one outside int32. The culture is named because the platform's default is
+    /// the machine's, and some cultures refuse `-5`. The one integer reading of text here, which `Cast` to
+    /// int and `DatePart` both call.
     let private tryInvariantInt (s: string) : int option =
-        match
-            System.Int32.TryParse(
-                s,
-                System.Globalization.NumberStyles.Integer,
-                System.Globalization.CultureInfo.InvariantCulture
-            )
-        with
-        | true, i -> Some i
-        | _ -> None
+        if not (isIntegerText s) then
+            None
+        else
+            match
+                System.Int32.TryParse(
+                    s,
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture
+                )
+            with
+            | true, i -> Some i
+            | _ -> None
+
+    /// The float a text holds, by the invariant rules on every host and machine: the nearest to a decimal
+    /// number (`isNumberText`), an infinity past the range and a zero below it, or a word (`tryNonFinite`).
+    let private tryInvariantFloat (s: string) : float voption =
+        if not (isNumberText s) then
+            tryNonFinite s
+        else
+            match
+                System.Double.TryParse(
+                    s,
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture
+                )
+            with
+            | true, f -> ValueSome f
+            | _ -> ValueNone
 
     let private castCell (ty: ColumnType) (c: Cell) : Result<Cell, EvalError> =
         match c with
@@ -895,15 +1019,9 @@ module DataFrame =
                         | Some f -> Ok(Float f)
                         | None -> Error(TypeError("cannot cast int64 '" + string v + "' to float"))
                     | Str s ->
-                        match
-                            System.Double.TryParse(
-                                s,
-                                System.Globalization.NumberStyles.Float,
-                                System.Globalization.CultureInfo.InvariantCulture
-                            )
-                        with
-                        | true, f -> Ok(Float f)
-                        | _ -> Error(TypeError("cannot cast '" + s + "' to float"))
+                        match tryInvariantFloat s with
+                        | ValueSome f -> Ok(Float f)
+                        | ValueNone -> Error(TypeError("cannot cast '" + s + "' to float"))
                     | _ -> Error(TypeError "cannot cast to float")
             | IntType ->
                 match c with

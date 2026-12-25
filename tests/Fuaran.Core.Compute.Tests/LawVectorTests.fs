@@ -5,6 +5,7 @@ open System.IO
 open Expecto
 open Fuaran.Core
 open Fuaran.Compute
+open Fuaran.Compute.Tests.LawVectorFile
 
 // ---------------------------------------------------------------------------
 //  The exported `transformLaws` reference vectors, checked from both ends.
@@ -29,16 +30,6 @@ open Fuaran.Compute
 //      renders now; otherwise a kit change silently leaves the corpus
 //      describing an evaluator that no longer exists.
 // ---------------------------------------------------------------------------
-
-let private field (name: string) (el: JVal) : JVal option =
-    match el with
-    | JObj ms -> ms |> List.tryPick (fun (k, v) -> if k = name then Some v else None)
-    | _ -> None
-
-let private str (name: string) (el: JVal) : string option =
-    match field name el with
-    | Some(JStr s) -> Some s
-    | _ -> None
 
 /// One parsed vector, reduced to the five things a check reads.
 type private ParsedVector =
@@ -130,12 +121,12 @@ let private checkVector (v: ParsedVector) : string option =
             | Error e, "error", _ ->
                 // Phase 572 (D45): where the vector names the class, the refusal must be that class.
                 match v.Error with
-                | Some named when named <> LawVectorExport.errorClass e ->
+                | Some named when named <> LawVectorFile.errorClass e ->
                     Some(
                         sprintf
                             "%s: the reference refused with %s, but the vector names %s"
                             v.Id
-                            (LawVectorExport.errorClass e)
+                            (LawVectorFile.errorClass e)
                             named
                     )
                 | _ -> None
@@ -208,35 +199,9 @@ let private checkWireVector (v: WireVector) : string option =
                     | r, verdict -> Some(sprintf "%s: the reference answered %A, the vector says %A" v.Id r verdict)
     // Phase 744: bind, compare the census and the substituted pipeline, then evaluate.
     | "listParams" ->
-        let all (results: Result<'a, string> list) : Result<'a list, string> =
-            List.foldBack
-                (fun r acc ->
-                    match r, acc with
-                    | Ok x, Ok xs -> Ok(x :: xs)
-                    | Error m, _
-                    | _, Error m -> Error m)
-                results
-                (Ok [])
-
-        let cellOf (n: string) (c: JVal) =
-            match DataFrameCodec.decodeExpr (JObj [ "$type", JStr "lit"; "cell", c ]) with
-            | Ok(Lit cell) -> Ok cell
-            | other -> Error(sprintf "%s: a %s element did not decode as a cell (%A)" v.Id n other)
-
-        let bindings =
-            match field "listParams" v.Input with
-            | Some(JObj members) ->
-                members
-                |> List.map (fun (n, cells) ->
-                    match cells with
-                    | JArr items -> items |> List.map (cellOf n) |> all |> Result.map (fun xs -> n, xs)
-                    | _ -> Error(sprintf "%s: input.listParams.%s is not an array" v.Id n))
-                |> all
-            | _ -> Error(v.Id + ": input.listParams is not an object")
-
-        match embedded "source" v (str "source" v.Input), str "pipeline" v.Input, bindings with
-        | Error m, _, _
-        | _, _, Error m -> Some m
+        match embedded "source" v (str "source" v.Input), str "pipeline" v.Input, listBindings v.Input with
+        | Error m, _, _ -> Some m
+        | _, _, Error m -> Some(v.Id + ": " + m)
         | _, None, _ -> Some(v.Id + ": input.pipeline missing")
         | Ok source, Some wire, Ok bindings ->
             match DataFrameCodec.decodePipeline wire with
@@ -259,7 +224,7 @@ let private checkWireVector (v: WireVector) : string option =
                         | Ok t, Some "ok" ->
                             disagree "the table" (ColumnCodec.encode (Embedded t)) (str "table" v.Expected)
                         | Error e, Some "error" ->
-                            disagree "the refusal" (LawVectorExport.errorClass e) (str "error" v.Expected)
+                            disagree "the refusal" (LawVectorFile.errorClass e) (str "error" v.Expected)
                         | r, verdict -> Some(sprintf "%s: the reference answered %A, the vector says %A" v.Id r verdict)
                 | other -> Some(sprintf "%s: paramsOf is %A, the vector records %A" v.Id names other)
     | _ ->

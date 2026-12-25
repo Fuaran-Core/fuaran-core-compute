@@ -565,6 +565,121 @@
       "id": "derive-cast-timestamp-ns-date",
       "source": "{\"columns\":{\"x\":{\"validity\":[true,true],\"values\":[\"1969-12-31T23:59:59.999999999Z\",\"2024-01-05T23:59:59.999999999Z\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"timestamp_ns\"}]}",
       "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"date\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-float-decimal",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true,true,true,true,true,true],\"values\":[\"1.5\",\"-1.5\",\"+1.5\",\"007.50\",\".5\",\"-.5\",\"5.\",\"1e3\",\"1E+3\",\"1.5e-3\",\"5.e1\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-float-white-space",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true],\"values\":[\"  1.5  \",\"\\t1.5\\n\",\"\\u000b1.5\\f\",\"\\r1.5\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-float-nearest",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true],\"values\":[\"1.7976931348623157e308\",\"4.9e-324\",\"2e-324\",\"1e-999\",\"9007199254740993\",\"0.1000000000000000055511151231257827\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-float-infinity",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true,true,true],\"values\":[\"Infinity\",\"infinity\",\"+INFINITY\",\" Infinity \",\"1e999\",\"1.7976931348623159e308\",\"1.7976931348623157e308\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"binary\",\"left\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"op\":\"gt\",\"right\":{\"$type\":\"lit\",\"cell\":{\"$type\":\"Float\",\"value\":1.7976931348623157E+308}}},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-float-negative-infinity",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true],\"values\":[\"-Infinity\",\"-infinity\",\"-1e999\",\"-1.7976931348623157e308\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"binary\",\"left\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"op\":\"lt\",\"right\":{\"$type\":\"lit\",\"cell\":{\"$type\":\"Float\",\"value\":-1.7976931348623157E+308}}},\"name\":\"y\"}]"
+    },
+    {
+      "id": "derive-cast-string-float-nan",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true,true,true,true,true],\"values\":[\"NaN\",\"nan\",\"-NaN\",\"+NAN\",\"Infinity\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"binary\",\"left\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"op\":\"gt\",\"right\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"lit\",\"cell\":{\"$type\":\"Str\",\"value\":\"Infinity\"}},\"type\":\"float\"}},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-underscore",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"1_000\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-hexadecimal",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"0x10\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-hexadecimal-float",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"0x1p3\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-binary",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"0b11\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-octal",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"0o17\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-inf",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"inf\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-comma",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"1,000\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-empty",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-sign-alone",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"-\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-space-after-sign",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"- 5\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-exponent-empty",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"1e\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-point-alone",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\".\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-no-break-space",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\\u00a07\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-arabic-indic-digit",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"\\u0661\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-float-nul-ending",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"5\\u0000\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"float\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-hexadecimal",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"0x10\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
+    },
+    {
+      "id": "err-derive-cast-string-int-nul-ending",
+      "source": "{\"columns\":{\"x\":{\"validity\":[true],\"values\":[\"5\\u0000\"]}},\"schema\":[{\"name\":\"x\",\"type\":\"string\"}]}",
+      "pipeline": "[{\"$type\":\"derive\",\"expr\":{\"$type\":\"cast\",\"expr\":{\"$type\":\"col\",\"name\":\"x\"},\"type\":\"int\"},\"name\":\"y\"}]"
     }
   ]
 }

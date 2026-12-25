@@ -10478,16 +10478,18 @@ let private cultureWithItsSigns (name: string) (own: (string * int option) list)
 /// `expr` over a one-row string column `s` holding `text`, through a pipeline and through the row
 /// evaluator, both held to `expected`.
 let private overText (expr: ColExpr) (text: string) (expected: Result<Cell, EvalError>) (label: string) =
+    let expected = TextNumberSample.describe expected
     let schema = [ Field.create "s" StringType ]
-    let t = tbl schema [ column "s" StringType [ Str text ] ]
 
     Expect.equal
-        (DataFrame.evalPipeline [ Derive("v", expr) ] t
-         |> Result.map (fun out -> List.head (cellsOf "v" out)))
+        (TextNumberSample.describe (TextNumberSample.inPipeline expr text))
         expected
         (label + ", in a pipeline")
 
-    Expect.equal (DataFrame.evalExprInRow Map.empty schema [ Str text ] expr) expected (label + ", over a row")
+    Expect.equal
+        (TextNumberSample.describe (DataFrame.evalExprInRow Map.empty schema [ Str text ] expr))
+        expected
+        (label + ", over a row")
 
 [<Tests>]
 let cultureTests =
@@ -10522,3 +10524,17 @@ let cultureTests =
                               text
                               expected
                               (sprintf "the %s of '%s' under %s" part text name)) ]
+
+[<Tests>]
+let textNumberTests =
+    testList
+        "DataFrame.TextNumbers"
+        [ testCase "each text answers its number, or is refused by name, in every read (Phase 30)"
+          <| fun _ ->
+              for read, text, expected in TextNumberSample.cases do
+                  let answer =
+                      match expected with
+                      | Some cell -> Ok cell
+                      | None -> Error(TextNumberSample.refusal read text)
+
+                  overText (TextNumberSample.expr read) text answer (sprintf "%A of %A" read text) ]

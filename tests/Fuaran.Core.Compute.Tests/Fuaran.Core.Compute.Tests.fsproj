@@ -23,6 +23,11 @@
     <!-- Phase 604 - the declared pipelines the pipeline hash is held to on both hosts (Fable-clean; the
          node leg links it). Before PooledLawTests.fs, which compares the node leg's hashes with these. -->
     <Compile Include="PipelineHashSample.fs" />
+    <!-- Phase 30 - a committed vector file read and evaluated as a host does it (Fable-clean; the node leg
+         links it). Before PooledLawTests.fs, which compares the node leg's answers with .NET's. -->
+    <Compile Include="LawVectorFile.fs" />
+    <!-- Phase 30 - texts read as a number, held to one answer on both hosts (Fable-clean; the node leg links it). -->
+    <Compile Include="TextNumberSample.fs" />
     <Compile Include="PreparedResultLaw.fs" />
     <Compile Include="DataFrameTests.fs" />
     <!-- Phase 626: the ColExpr authoring helpers build exactly the constructors' nodes. -->
