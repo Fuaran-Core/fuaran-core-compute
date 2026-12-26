@@ -183,20 +183,24 @@ let private codePoints: int list = [ 0..0x10FFFF ]
 
 /// A text mapped by the published pairs, read here apart from the evaluator's reader.
 let private expected (pairs: Map<int, int>) (text: string) : string =
-    let rec go (at: int) =
-        [ if at < text.Length then
-              let whole = Char.IsSurrogatePair(text, at) |> fun paired -> if paired then 2 else 1
+    let out = StringBuilder()
+    let mutable at = 0
 
-              let cp =
-                  if whole = 2 then
-                      Char.ConvertToUtf32(text, at)
-                  else
-                      int text[at]
+    while at < text.Length do
+        let paired = Char.IsSurrogatePair(text, at)
 
-              TextRuleSample.ofCodePoint (pairs |> Map.tryFind cp |> Option.defaultValue cp)
-              yield! go (at + whole) ]
+        let cp =
+            if paired then
+                Char.ConvertToUtf32(text, at)
+            else
+                int text[at]
 
-    go 0 |> String.concat ""
+        out.Append(TextRuleSample.ofCodePoint (pairs |> Map.tryFind cp |> Option.defaultValue cp))
+        |> ignore
+
+        at <- if paired then at + 2 else at + 1
+
+    out.ToString()
 
 /// The calls that would take a letter's case from the platform.
 let private platformCase =
