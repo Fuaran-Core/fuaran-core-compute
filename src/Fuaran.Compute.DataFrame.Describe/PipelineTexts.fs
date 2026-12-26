@@ -1066,7 +1066,7 @@ module internal PipelineTexts =
                 "Pass a string and two int32 numbers, with a start and an end that keep each character whole."
                 wrongArity ]
           |> reads
-              [ "A null string answers null; a null start or length is refused."
+              [ "A null string answers null, whatever the start and the length; a null start or length over one that is not null is refused."
                 "The start and the length count UTF-16 units, as length does: a character above U+FFFF is two."
                 "A start below zero reads as zero; a range past the end is cut at the end."
                 "A cut through a character above U+FFFF is refused, also where the length is zero." ]
@@ -1085,7 +1085,7 @@ module internal PipelineTexts =
                 "Name year, month or day, and pass a date, or a text that writes it as YYYY-MM-DD."
                 wrongArity ]
           |> reads
-              [ "A null date answers null, whatever the part; a null part is refused."
+              [ "A null date answers null, whatever the part; a null part over one that is not null is refused."
                 "Over a date that is not null, any part but year, month or day is refused."
                 "From a text, the part is the characters where YYYY-MM-DD writes it, and each must be an ASCII digit: a sign or a space is refused."
                 "A text is not checked to be a calendar date: the day of 2026-02-31 is 31." ]
@@ -1230,13 +1230,13 @@ module internal PipelineTexts =
               "When did this date's period begin?"
               "The unit (year, quarter, month, week or day), then a date or an instant."
           |> refuses
-              [ typeError "The unit is not one of the five, or the value is neither a date nor an instant."
+              [ typeError "The unit is null or is not one of the five, or the value is neither a date nor an instant."
                 "ArityError", "The function is not applied to two arguments.", "Pass the unit and the date."
                 overflowWith
                     "The week of the first two days a date holds begins before them."
                     "Truncate to the month, quarter or year, or filter those two days (0000-01-01 and 0000-01-02) out." ]
           |> reads
-              [ nullIn
+              [ "A null date or instant answers null, whatever the unit; a null unit over one that is not null is refused."
                 "A week begins on the Monday on or before the day; an instant is read as its UTC day." ]
               []
               [] ]

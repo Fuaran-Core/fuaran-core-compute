@@ -43,8 +43,9 @@ building anything.
 that calls it move ahead of a sort: the call can now fail, and moving a filter past it could hide the refusal.
 
 **The method cards.** `compute.scalar-fn.substr` and `compute.scalar-fn.date-part` state the new refusals under
-`TypeError`, with a remedy, and in their rules. They also say which null answers null and which is refused, which the
-evaluator does not change here. `conformance/cards/compute-pipeline-cards.json` is re-exported, and no other card moves.
+`TypeError`, with a remedy, and in their rules. They and `compute.scalar-fn.date-trunc` now also say which null answers
+null and which is refused; what the evaluator does with a null, and all that `dateTrunc` does, is unchanged. These three
+cards are the only ones that move in `conformance/cards/compute-pipeline-cards.json`.
 
 **The vectors.** `conformance/laws/dataframe-parity.json` gains 35 vectors, appended after every earlier one, which is
 byte-identical: 16 refusals of `datePart` and 7 of `substr`, each in a vector of its own, and 12 that are answered, six
