@@ -1,4 +1,4 @@
-## 0.57.0 — DRAFT
+## 0.57.0 — released 2026-12-26 as `v0.57.0`
 
 `0.56.1` is tagged, and this slot stands at the next minor because Phase 32 refuses text that `0.56.1` answered:
 `datePart` refuses a year, month or day that is not all digits, and `substr` refuses a cut through the middle of a
