@@ -42,6 +42,10 @@ building anything.
 **The planner.** A filter no longer moves ahead of a `derive` that calls `substr` with literal bounds, nor does a filter
 that calls it move ahead of a sort: the call can now fail, and moving a filter past it could hide the refusal.
 
+**The method cards.** `compute.scalar-fn.substr` and `compute.scalar-fn.date-part` state the new refusals under
+`TypeError`, with a remedy, and in their rules. `conformance/cards/compute-pipeline-cards.json` is re-exported, and no
+other card moves.
+
 **The vectors.** `conformance/laws/dataframe-parity.json` gains 35 vectors, appended after every earlier one, which is
 byte-identical: 16 refusals of `datePart` and 7 of `substr`, each in a vector of its own, and 12 that are answered, six
 of them for `upper` and `lower`. `transform-laws.json` moves in its version stamp only.

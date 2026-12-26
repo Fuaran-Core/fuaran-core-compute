@@ -979,13 +979,14 @@ module internal PipelineTexts =
 
     // ---- the scalar functions ----------------------------------------------------------------
 
+    let private wrongArity =
+        "ArityError",
+        "The function is applied to the wrong number of arguments.",
+        "Pass the arguments the function takes."
+
     let private scalar (fn: string) (summary: string) (answers: string) (args: string) =
         card (sprintf "ScalarFn.%s" fn) summary answers [ "args", args ]
-        |> refuses
-            [ typeError "An argument has a type the function does not take."
-              "ArityError",
-              "The function is applied to the wrong number of arguments.",
-              "Pass the arguments the function takes." ]
+        |> refuses [ typeError "An argument has a type the function does not take."; wrongArity ]
         |> gives "An expression's value, one per row, in the derive or filter that applies it." []
         |> shows table
 
@@ -1059,9 +1060,16 @@ module internal PipelineTexts =
               "A substring: from a start counted from zero, of a length."
               "What part of the string lies here?"
               "A string, a start counted from zero, and a length."
+          |> refuses
+              [ "TypeError",
+                "An argument has a type the function does not take, or the start or the end falls between the two halves of a character above U+FFFF, such as an emoji.",
+                "Pass a string and two int32 numbers, with a start and an end that keep each character whole."
+                wrongArity ]
           |> reads
               [ nullIn
-                "A start below zero reads as zero; a range past the end is cut at the end." ]
+                "The start and the length count UTF-16 units, as length does: a character above U+FFFF is two."
+                "A start below zero reads as zero; a range past the end is cut at the end."
+                "A cut through a character above U+FFFF is refused, also where the length is zero." ]
               []
               [ "That the start counts from one." ]
           |> example "apply-substr" "Substring" "A part of each string."
@@ -1071,7 +1079,18 @@ module internal PipelineTexts =
               "A part of a date: its year, month or day."
               "What year, month or day does the date fall in?"
               "The part's name (year, month or day), then a date."
-          |> reads [ nullIn; "Any other part is refused." ] [] []
+          |> refuses
+              [ "TypeError",
+                "An argument has a type the function does not take, the part's name is not year, month or day, or the date is a text whose part is missing or is not all ASCII digits.",
+                "Name year, month or day, and pass a date, or a text that writes it as YYYY-MM-DD."
+                wrongArity ]
+          |> reads
+              [ nullIn
+                "Any other part is refused."
+                "From a text, the part is the characters where YYYY-MM-DD writes it, and each must be an ASCII digit: a sign or a space is refused."
+                "A text is not checked to be a calendar date: the day of 2026-02-31 is 31." ]
+              []
+              []
           |> example "apply-datepart" "Date part" "Each date's year."
 
           scalar
