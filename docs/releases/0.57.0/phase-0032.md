@@ -21,10 +21,14 @@ half a character is cut as before.
 .NET and in the JavaScript build. Neither asks the machine. A letter outside the mapping is unchanged.
 
 - *On .NET*, `lower` of `İ` (U+0130) is now `i`, and `upper` of `ı` (U+0131) is now `I`; both were unchanged. The other
-  letters that move are ones whose answer already depended on the machine's Unicode data. Against a machine with
-  Unicode 15.1 data: `upper` of U+019B, U+0264, U+1C8A, U+A7CD, U+A7DB and U+10D70 to U+10D85, and `lower` of U+1C89,
-  U+A7CB, U+A7CC, U+A7DA, U+A7DC and U+10D50 to U+10D65, which were unchanged and are now mapped. Against the data .NET
-  carries itself, `upper` of `ſ` (U+017F) is now `S`.
+  letters that move are ones whose answer already depended on the machine's Unicode data, and they move both ways.
+  - On a machine with older data than 16.0, letters that were unchanged are now mapped. With Unicode 15 data, as on the
+    Windows machine measured, they are 27 for `upper` (U+019B, U+0264, U+1C8A, U+A7CD, U+A7DB and U+10D70 to U+10D85) and
+    27 for `lower` (U+1C89, U+A7CB, U+A7CC, U+A7DA, U+A7DC and U+10D50 to U+10D65).
+  - On a machine with newer data, letters that were mapped are now unchanged. With Unicode 17 data, as on the Linux
+    machine measured, they are 28 for `upper` (U+A7CF, U+A7D3, U+A7D5 and U+16EBB to U+16ED3) and 28 for `lower`
+    (U+A7CE, U+A7D2, U+A7D4 and U+16EA0 to U+16EB8).
+  - Where .NET answered from the data it carries itself, `upper` of `ſ` (U+017F) was unchanged and is now `S`.
 - *In the JavaScript build*, no letter becomes two, and none is read by its place in the word: `upper` of `straße` is
   `STRAßE` and was `STRASSE`, `ﬁ` stays `ﬁ`, and `lower` of `ΟΔΟΣ` ends in `σ` and ended in `ς`. A letter that only
   a Unicode version after 16.0 maps is unchanged, whatever the engine knows.
