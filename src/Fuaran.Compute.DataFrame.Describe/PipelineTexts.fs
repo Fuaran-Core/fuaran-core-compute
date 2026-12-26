@@ -1062,11 +1062,11 @@ module internal PipelineTexts =
               "A string, a start counted from zero, and a length."
           |> refuses
               [ "TypeError",
-                "An argument has a type the function does not take, or the start or the end falls between the two halves of a character above U+FFFF, such as an emoji.",
+                "An argument has a type the function does not take, the start or the length is null, or the start or the end falls between the two halves of a character above U+FFFF, such as an emoji.",
                 "Pass a string and two int32 numbers, with a start and an end that keep each character whole."
                 wrongArity ]
           |> reads
-              [ nullIn
+              [ "A null string answers null; a null start or length is refused."
                 "The start and the length count UTF-16 units, as length does: a character above U+FFFF is two."
                 "A start below zero reads as zero; a range past the end is cut at the end."
                 "A cut through a character above U+FFFF is refused, also where the length is zero." ]
@@ -1081,12 +1081,12 @@ module internal PipelineTexts =
               "The part's name (year, month or day), then a date."
           |> refuses
               [ "TypeError",
-                "An argument has a type the function does not take, the part's name is not year, month or day, or the date is a text whose part is missing or is not all ASCII digits.",
+                "An argument has a type the function does not take, the part's name is null or is not year, month or day, or the date is a text whose part is missing or is not all ASCII digits.",
                 "Name year, month or day, and pass a date, or a text that writes it as YYYY-MM-DD."
                 wrongArity ]
           |> reads
-              [ nullIn
-                "Any other part is refused."
+              [ "A null date answers null, whatever the part; a null part is refused."
+                "Over a date that is not null, any part but year, month or day is refused."
                 "From a text, the part is the characters where YYYY-MM-DD writes it, and each must be an ASCII digit: a sign or a space is refused."
                 "A text is not checked to be a calendar date: the day of 2026-02-31 is 31." ]
               []
