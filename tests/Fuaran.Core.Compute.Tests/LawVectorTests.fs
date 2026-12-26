@@ -1204,7 +1204,7 @@ let tests =
                       "every other refused cast is the type error"
 
           testCase
-              "the parity vectors pin what dateDiffDays and datePart refuse in a text: each refusal is one row and one call, and is a type error (Phase 31)"
+              "the parity vectors pin what dateDiffDays, datePart and substr refuse in a text: each refusal is one row and one call, and is a type error (Phases 31 and 32)"
           <| fun _ ->
               match parseVectors (LawVectorExport.renderParityVectors ()) with
               | Error m -> failtest m
@@ -1216,9 +1216,14 @@ let tests =
                         | ApplyFn(DateDiffDays, [ Col _; Col _ ]) -> Some 2
                         | _ -> None)
                         "err-derive-date-part-",
-                        31,
+                        47,
                         (function
                         | ApplyFn(DatePart, [ Lit(Str("year" | "month" | "day")); Col _ ]) -> Some 1
+                        | _ -> None)
+                        "err-derive-substr-",
+                        7,
+                        (function
+                        | ApplyFn(Substr, [ Col _; Lit(Int _); Lit(Int _) ]) -> Some 1
                         | _ -> None) ] do
                       let refused = singleRefusals prefix columnsRead vectors
                       Expect.equal (List.length refused) count (prefix + ": every refusal is here")

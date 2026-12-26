@@ -141,7 +141,15 @@ module internal Raw =
     /// `Array.sortInPlace` gives, where that compiles to a comparator sort under JavaScript.
     [<Fable.Core.Emit("$0.sort()")>]
     let sortFinite (a: float[]) : unit = Fable.Core.Util.jsNative
+
+    /// The UTF-16 unit at `i`, as an int (Phase 358): `charCodeAt`, where Fable compiles `s[i]` to
+    /// a one-character string first and reads its code from that.
+    [<Fable.Core.Emit("$0.charCodeAt($1)")>]
+    let unitAt (s: string) (i: int) : int = Fable.Core.Util.jsNative
 #else
+    /// The UTF-16 unit at `i`, as an int.
+    let inline unitAt (s: string) (i: int) : int = int s[i]
+
     /// `a[i]`; the runtime checks it, as it always did.
     let inline get (i: int) (a: 'T[]) : 'T = a[i]
 

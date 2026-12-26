@@ -90,16 +90,6 @@ module internal StateWire =
 
     let private hexChars = "0123456789abcdef"
 
-#if FABLE_COMPILER
-    /// The UTF-16 unit at `i`, as an int (Phase 358): `charCodeAt`, where Fable compiles `s[i]` to
-    /// a one-character string first and reads its code from that.
-    [<Fable.Core.Emit("$0.charCodeAt($1)")>]
-    let private unitAt (s: string) (i: int) : int = Fable.Core.Util.jsNative
-#else
-    /// The UTF-16 unit at `i`, as an int.
-    let inline private unitAt (s: string) (i: int) : int = int s[i]
-#endif
-
     /// One compression of the 64 bytes of `buf` from `off` into the state `h`, through the
     /// schedule `w`. Every index is proved by the caller: `w` is 64 long, `h` 8, `k` 64, and
     /// `off + 64` is at most `buf.Length`, so the accessors are the unchecked `Raw.get` / `Raw.set`.
@@ -203,7 +193,7 @@ module internal StateWire =
         let mutable i = 0
 
         while i < n do
-            let c = unitAt s i
+            let c = Raw.unitAt s i
 
             if c < 0x80 then
                 Raw.set buf fill (byte c)
@@ -216,9 +206,9 @@ module internal StateWire =
                 c >= 0xD800
                 && c <= 0xDBFF
                 && i + 1 < n
-                && (let lo = unitAt s (i + 1) in lo >= 0xDC00 && lo <= 0xDFFF)
+                && (let lo = Raw.unitAt s (i + 1) in lo >= 0xDC00 && lo <= 0xDFFF)
             then
-                let cp = 0x10000 + ((c - 0xD800) <<< 10) + (unitAt s (i + 1) - 0xDC00)
+                let cp = 0x10000 + ((c - 0xD800) <<< 10) + (Raw.unitAt s (i + 1) - 0xDC00)
                 Raw.set buf fill (byte (0xF0 ||| (cp >>> 18)))
                 Raw.set buf (fill + 1) (byte (0x80 ||| ((cp >>> 12) &&& 0x3F)))
                 Raw.set buf (fill + 2) (byte (0x80 ||| ((cp >>> 6) &&& 0x3F)))

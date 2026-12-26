@@ -101,10 +101,11 @@ let cases: (Read * string * Cell option) list =
 
       for part, text, value in
           [ "year", "2024-05-01", 2024
-            "year", "-024-05-01", -24
-            "month", "2024- 5-01", 5
-            "month", "2024--5-01", -5
-            "day", "2024-05-1 ", 1 ] do
+            "year", "0000-05-01", 0
+            // No calendar is asked for: a part is its digits.
+            "month", "2026-13-01", 13
+            "day", "2026-02-31", 31
+            "day", "2024/05/07 and more", 7 ] do
           Part part, text, Some(Int value)
 
       for part, text in
@@ -118,7 +119,23 @@ let cases: (Read * string * Cell option) list =
             "month", "2024-5\u0000-01"
             "day", "2024-05-1_"
             "day", "2024-05-\u00a01"
-            "day", "2024-05-1\u0000" ] do
+            "day", "2024-05-1\u0000"
+            // Phase 32: no sign, no white space, and no digit but ASCII's.
+            "year", "+024-05-01"
+            "year", "-024-05-01"
+            "year", " 024-05-01"
+            "month", "2024--5-01"
+            "month", "2024-+5-01"
+            "month", "2024- 5-01"
+            "month", "2024-5 -01"
+            "month", "2024-\t5-01"
+            "month", "2024-0\u0665-01"
+            "month", "\u00e92024-12-25"
+            "day", "\u20ac2024-12-25"
+            "day", "2024\U0001F60012-25"
+            "day", "2024-05-1 "
+            "day", "2024-05--1"
+            "day", "2024-05-\uff11\uff12" ] do
           Part part, text, None ]
 
 /// The read as an expression over the string column `s`.

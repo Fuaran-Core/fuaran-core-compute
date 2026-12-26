@@ -124,6 +124,9 @@ if isMainThread then
     printVectors "pipeline-tree-vectors" PipelineTreeVectors.render
     // Phase 30 - texts read as a number.
     printVectors "text-numbers" TextNumberSample.render
+    // Phase 32 - the substr cuts, and upper and lower over every code point.
+    printVectors "text-cuts" TextRuleSample.renderCuts
+    printVectors "text-cases" TextRuleSample.renderCases
     // Phase 30 - the committed vector files, read from the directory the command line names.
     for file in [ "dataframe-parity.json"; "transform-laws.json" ] do
         printVectors file (fun () -> LawVectorFile.render (readFile (lawDirectory + "/" + file) "utf8"))

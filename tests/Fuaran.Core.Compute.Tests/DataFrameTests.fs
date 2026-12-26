@@ -10513,12 +10513,14 @@ let cultureTests =
 
                   underCulture (cultureWithItsSigns name own) (fun () ->
                       for part, text, expected in
-                          [ "month", "2024--5-01", Ok(Int -5)
-                            "month", "2024-+5-01", Ok(Int 5)
-                            "month", "2024-05-01", Ok(Int 5)
-                            "month", "2024-\u22125-01", unparseable "2024-\u22125-01"
-                            "year", "-024-05-01", Ok(Int -24)
-                            "day", "2024-05-\u22121", unparseable "2024-05-\u22121" ] do
+                          [ "month", "2024-05-01", Ok(Int 5)
+                            for part, text in
+                                [ "month", "2024--5-01"
+                                  "month", "2024-+5-01"
+                                  "month", "2024-\u22125-01"
+                                  "year", "-024-05-01"
+                                  "day", "2024-05-\u22121" ] do
+                                part, text, unparseable text ] do
                           overText
                               (ApplyFn(DatePart, [ litStr part; col "s" ]))
                               text
@@ -10538,3 +10540,108 @@ let textNumberTests =
                       | None -> Error(TextNumberSample.refusal read text)
 
                   overText (TextNumberSample.expr read) text answer (sprintf "%A of %A" read text) ]
+
+// ---- the text rules hold on every path that evaluates a call (Phase 32) ----
+
+/// `expr` over the string column `s`, through every path of this package that evaluates a call, each held to
+/// `expected`: the pipeline, planned and as written; the row evaluator; the compiled expression; a morsel
+/// handed to a runner, held to the sequential step; and the incremental prime, and refresh from the row `before`, which the call answers.
+let private onEveryPath
+    (expr: ColExpr)
+    (before: string)
+    (text: string)
+    (expected: Result<Cell, EvalError>)
+    (label: string)
+    =
+    let over (s: string) =
+        { Schema = [ Field.create "k" IntType; Field.create "s" StringType ]
+          Columns =
+            [ KitColumn.create "k" IntType [ Int 1 ]
+              KitColumn.create "s" StringType [ Str s ] ] }
+
+    let pipeline = [ Derive("v", expr) ]
+    let table = over text
+
+    let valueOf (answer: Result<Table, EvalError>) =
+        answer
+        |> Result.map (fun t -> t |> Table.tryColumn "v" |> Option.get |> Column.toCells |> List.head)
+
+    let holds (path: string) (answer: Result<Cell, EvalError>) =
+        Expect.equal answer expected (label + ", " + path)
+
+    holds "in a pipeline" (valueOf (DataFrame.evalPipeline pipeline table))
+    holds "as written" (valueOf (DataFrame.evalPipelineAsWritten pipeline table))
+    holds "over a row" (DataFrame.evalExprInRow Map.empty table.Schema [ Int 1; Str text ] expr)
+
+    let resolved = DataFrame.resolveExpr Map.empty table.Schema expr
+    holds "compiled" (DataFrame.runCompiled (DataFrame.compileExpr (Frame.ofTable table) resolved) 0)
+
+    // A hand-off takes no text column and a typed root, so the text stands as a literal in a presence test. Half
+    // a surrogate pair is no wire, so a step that holds one is not handed off.
+    let overLiteral =
+        match expr with
+        | ApplyFn(fn, args) ->
+            ApplyFn(
+                fn,
+                args
+                |> List.map (function
+                    | Col "s" -> Lit(Str text)
+                    | arg -> arg)
+            )
+        | other -> other
+
+    let failures, handed =
+        MorselHandOffLaw.casesOf label Map.empty table [ Filter(IsNull overLiteral) ]
+        |> MorselHandOffLaw.disagreements MorselHandOffLaw.inOrder 1
+
+    let isWhole =
+        text.EnumerateRunes()
+        |> Seq.forall (fun rune -> rune <> System.Text.Rune.ReplacementChar)
+
+    Expect.isEmpty failures (label + ", handed off")
+    Expect.equal handed (if isWhole then 1 else 0) (label + ", is handed off")
+
+    let byKey = RowIdentity.byColumn "k"
+
+    holds "primed" (valueOf (Incremental.primeOn byKey pipeline table |> Result.map Incremental.result))
+
+    let source = over before
+
+    let state =
+        Incremental.primeOn byKey pipeline source |> Result.toOption |> Option.get
+
+    let delta = Delta.diff byKey source table |> Result.toOption |> Option.get
+
+    holds
+        "refreshed"
+        (valueOf (
+            Incremental.refreshOn byKey pipeline state delta table
+            |> Result.map Incremental.result
+        ))
+
+[<Tests>]
+let textRuleTests =
+    testList
+        "DataFrame.TextRules"
+        [ testCase "datePart answers a part of ASCII digits alone, on every path (Phase 32)"
+          <| fun _ ->
+              for read, text, expected in TextNumberSample.cases do
+                  match read with
+                  | TextNumberSample.Part _ ->
+                      let answer =
+                          match expected with
+                          | Some cell -> Ok cell
+                          | None -> Error(TextNumberSample.refusal read text)
+
+                      onEveryPath (TextNumberSample.expr read) "1999-12-31" text answer (sprintf "%A of %A" read text)
+                  | _ -> ()
+
+          testCase "substr refuses a cut between the halves of a character, on every path (Phase 32)"
+          <| fun _ ->
+              for text, start, length, answer in TextRuleSample.cuts do
+                  onEveryPath
+                      (TextRuleSample.expr start length)
+                      "before"
+                      text
+                      (TextRuleSample.expected answer)
+                      (sprintf "substr of %s from %d for %d" (TextRuleSample.units text) start length) ]

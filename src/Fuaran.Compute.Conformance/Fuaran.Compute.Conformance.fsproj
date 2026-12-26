@@ -39,6 +39,10 @@
     <PackageReference Include="FSharp.Core" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Phase 32 (D32.1) - the published case table and its checksum, for a host that builds nothing here. -->
+    <None Include="..\..\conformance\unicode\*.json" Pack="true" PackagePath="conformance/unicode/" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Phase 338 - the suite drives `DeriveTypingConformance.lawsWith` over perturbed evaluators,
          the go-red half of the family; it is internal so the roster's reflection over public law
          entry points sees one family, not two. -->

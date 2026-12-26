@@ -213,7 +213,12 @@ let tests =
                          // applied edit, refusal and derived script.
                          "pipeline-tree-vectors", PipelineTreeVectors.render ()
                          // Phase 30 - texts read as a number, each answer held on .NET by `DataFrame.TextNumbers`.
-                         "text-numbers", TextNumberSample.render () ]
+                         "text-numbers", TextNumberSample.render ()
+                         // Phase 32 - the substr cuts, each answer held on .NET by `DataFrame.TextRules`.
+                         "text-cuts", TextRuleSample.renderCuts ()
+                         // Phase 32 - upper and lower of every code point, each answer held on .NET to the
+                         // published table by `DataFrame.CaseTable`.
+                         "text-cases", TextRuleSample.renderCases () ]
                        // Phase 30 - every pipeline of the committed vector files: the verdict, the table and
                        // the refusal's class.
                        @ vectors)

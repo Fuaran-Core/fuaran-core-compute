@@ -153,6 +153,14 @@ let main argv =
                 printfn "Wrote %s" path
 
         0
+    // Phase 32 - write the published case table and the evaluator's copy of it from a copy of the Unicode data
+    // file it names:
+    //   dotnet run --project tests/Fuaran.Core.Compute.Tests -- --emit-case-table <UnicodeData.txt>
+    | [ "--emit-case-table"; unicodeData ] ->
+        for path in CaseTableExport.write unicodeData do
+            printfn "Wrote %s" path
+
+        0
     // Phase 604 - write the pipeline wire specification's corpus (`wire-fixtures/` and its manifest)
     // into a checkout of the specification, from the wire-surface harness's documents:
     //   dotnet run --project tests/Fuaran.Core.Compute.Tests -- --emit-pipeline-corpus <specification root>

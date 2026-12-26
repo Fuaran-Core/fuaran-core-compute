@@ -14,7 +14,7 @@
     <WarnOn>3390;$(WarnOn)</WarnOn>
     <!-- What each version changed, and the class it was cut as, is the release record:
          docs/releases/<version>/, a file per change, indexed by docs/releases/README.md. -->
-    <Version>0.56.1</Version>
+    <Version>0.57.0</Version>
     <Authors>Andrew J. Willshire</Authors>
     <Company>Diametrical Ltd</Company>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -53,6 +53,8 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(IsPackable)' == 'true'">
     <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
+    <!-- NOTICE carries the licence of the Unicode data the case table is made from, which asks to travel with it (Phase 32). -->
+    <None Include="$(MSBuildThisFileDirectory)NOTICE" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
   <!-- Fable source distribution. Every packable F# project ships its source + .fsproj under
        `fable/` in the package, so a Fable-compiled consumer compiles the package from source —

@@ -132,9 +132,9 @@ let planTests =
                   (total (ApplyFn(Substr, [ Col "s"; Col "i"; Lit(Int 2) ])))
                   "a substr start that may be null"
 
-              Expect.isTrue
+              Expect.isFalse
                   (total (ApplyFn(Substr, [ Col "s"; Lit(Int 0); Lit(Int 2) ])))
-                  "a substr with literal bounds"
+                  "a substr with literal bounds, which can split a character (Phase 32)"
 
               Expect.isFalse (total (ApplyFn(DatePart, [ Lit(Str "year"); Col "s" ]))) "a date that parses"
               Expect.isTrue (total (ApplyFn(Concat, [ Col "s"; Col "i" ]))) "concat stringifies anything"
@@ -365,6 +365,28 @@ let planTests =
               Expect.equal d.Planned stopped "the int derive declines; the string derive and the sort are never reached"
               Expect.equal (declinedClasses d) [ RewriteClass.FilterBeforeDerive ] "one decline, at the int derive"
               agree stopped sample
+
+          // Phase 32: a cut can be refused, so a filter that would drop the refused row stays behind the
+          // derive that cuts it, and one that cuts stays behind the sort.
+          testCase "a filter does not move ahead of a substr, and a substr filter does not move ahead of a sort"
+          <| fun _ ->
+              let split =
+                  table [ Some 1, None, Some "ab", None; Some 2, None, Some "a\U0001F600", None ]
+
+              let cut = ApplyFn(Substr, [ Col "s"; Lit(Int 0); Lit(Int 2) ])
+              let small = Filter(Binary(Lt, Col "i", Lit(Int 2)))
+
+              for pipeline in
+                  [ [ Derive("c", cut); small ]
+                    [ Derive("c", cut); Project [ "i", "i" ] ]
+                    [ Transform.sortBy [ "i", Desc ]; Filter(Binary(Eq, cut, Lit(Str "ab"))) ] ] do
+                  agree pipeline split
+
+                  Expect.isTrue
+                      (match DataFrame.evalPipeline pipeline split with
+                       | Error(TypeError _) -> true
+                       | _ -> false)
+                      (sprintf "the cut is refused by %A" pipeline)
 
           testCase "every rewrite composes: reorder, then prune, then the fused pair"
           <| fun _ ->

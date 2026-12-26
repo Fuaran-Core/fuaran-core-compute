@@ -963,8 +963,8 @@ module DataFrame =
 
     /// The int32 a text holds, by the invariant rules on every host and machine: `None` where it is no
     /// integer (`isIntegerText`) or one outside int32. The culture is named because the platform's default is
-    /// the machine's, and some cultures refuse `-5`. The one integer reading of text here, which `Cast` to
-    /// int and `DatePart` both call.
+    /// the machine's, and some cultures refuse `-5`. The reading `Cast` to int makes; `DatePart` reads digits
+    /// alone (`tryDigits`).
     let private tryInvariantInt (s: string) : int option =
         if not (isIntegerText s) then
             None
@@ -978,6 +978,18 @@ module DataFrame =
             with
             | true, i -> Some i
             | _ -> None
+
+    /// The number the `len` characters of `s` from `lo` write, where each is an ASCII digit: no sign and no
+    /// white space, which `tryInvariantInt` reads. The text holds those characters.
+    let private tryDigits (s: string) (lo: int) (len: int) : int option =
+        let mutable value = 0
+        let mutable at = lo
+
+        while at < lo + len && s[at] >= '0' && s[at] <= '9' do
+            value <- value * 10 + (int s[at] - int '0')
+            at <- at + 1
+
+        if at = lo + len then Some value else None
 
     /// The float a text holds, by the invariant rules on every host and machine: the nearest to a decimal
     /// number (`isNumberText`), an infinity past the range and a zero below it, or a word (`tryNonFinite`).
@@ -1453,12 +1465,12 @@ module DataFrame =
         | Lower ->
             unary (fun c ->
                 match c with
-                | Str s -> Ok(Str(s.ToLowerInvariant()))
+                | Str s -> Ok(Str(TextCase.lower s))
                 | _ -> Error(TypeError "lower of a non-string"))
         | Upper ->
             unary (fun c ->
                 match c with
-                | Str s -> Ok(Str(s.ToUpperInvariant()))
+                | Str s -> Ok(Str(TextCase.upper s))
                 | _ -> Error(TypeError "upper of a non-string"))
         | Substr ->
             arity 3
@@ -1469,7 +1481,21 @@ module DataFrame =
                     let start = max 0 start
                     let start = min start s.Length
                     let len = max 0 (min len (s.Length - start))
-                    Ok(Str(s.Substring(start, len)))
+
+                    // Half a surrogate pair is no text: the canonical wire refuses to read it back. So a cut
+                    // through one is refused (Phase 32), and half a pair the text already held is cut as is.
+                    let splits (at: int) =
+                        at > 0
+                        && at < s.Length
+                        && System.Char.IsHighSurrogate s[at - 1]
+                        && System.Char.IsLowSurrogate s[at]
+
+                    let refused (at: int) =
+                        Error(TypeError("substr: a cut at position " + string at + " splits a character above U+FFFF"))
+
+                    if splits start then refused start
+                    elif splits (start + len) then refused (start + len)
+                    else Ok(Str(s.Substring(start, len)))
                 | _ -> Error(TypeError "substr expects (string, int, int)"))
         | DatePart ->
             arity 2
@@ -1487,10 +1513,10 @@ module DataFrame =
                     | "day" -> Ok(Int civil.Day)
                     | other -> Error(TypeError("datePart: unknown part '" + other + "'"))
                 | Str part, (Date s | Timestamp s | Str s) ->
-                    // ISO-8601: YYYY-MM-DD[Thh:mm:ss]. Slice the requested part.
+                    // ISO-8601: YYYY-MM-DD[Thh:mm:ss]. Slice the requested part, which is digits alone.
                     let slice (lo: int) (len: int) =
                         if s.Length >= lo + len then
-                            match tryInvariantInt (s.Substring(lo, len)) with
+                            match tryDigits s lo len with
                             | Some v -> Ok(Int v)
                             | None -> Error(TypeError("datePart: unparseable component in '" + s + "'"))
                         else
@@ -2942,10 +2968,6 @@ module DataFrame =
             | Of BoolType -> true
             | _ -> false
 
-        /// A syntactically NON-NULL expression: a present literal, or the presence test, which is
-        /// total and always boolean. The typer types a column's present values and says nothing
-        /// about its nulls, so an argument the evaluator refuses when null (`Substr`'s start and
-        /// length) is admitted only in this shape.
         /// An operand a rounding admits (Phase 277): null, or exact.
         let private exactOrAbsent (t: Typing) : bool =
             match t with
@@ -2960,12 +2982,6 @@ module DataFrame =
             match r.Scale with
             | Slot.Lit n -> n >= 0 && n <= DecimalArith.maxScale
             | Slot.Param _ -> false
-
-        let private neverNull (e: ColExpr) : bool =
-            match e with
-            | Lit c -> not (Cell.isNull c)
-            | IsNull _ -> true
-            | _ -> false
 
         /// THE TOTALITY VERDICT over an expression: `true` only where evaluating `e` against ANY row
         /// of a table of schema `cols` (any cells, nulls included, that fit the schema) returns
@@ -3112,12 +3128,8 @@ module DataFrame =
                     | Lower
                     | Upper
                     | Trim -> arity 1 && isStr (List.head ts)
-                    | Substr ->
-                        arity 3
-                        && isStr (List.head ts)
-                        && (let a1 = List.item 1 args
-                            let a2 = List.item 2 args
-                            neverNull a1 && neverNull a2 && ty a1 = Of IntType && ty a2 = Of IntType)
+                    // Phase 32: a cut can fall inside a character, whatever its bounds.
+                    | Substr
                     // Both parse the date they are handed.
                     | DatePart
                     | DateDiffDays -> false

@@ -8,8 +8,9 @@ open Fuaran.Compute
 
 // What the reference evaluator and the files after it stand on: the error envelope (`EvalError`), the interpolated
 // curves (`Interpolation`), named-function expansion (`FnDef`), the change description an incremental evaluation
-// reads (`Change`), row-major access to a table (`RowAccess`) and the pinned decimal arithmetic (`DecimalArith`).
-// Moved out of `DataFrame.fs` unchanged by Phase 736 (`D736.1`). After `Algebra.fs`, whose types the envelope, the
+// reads (`Change`), row-major access to a table (`RowAccess`), the pinned decimal arithmetic (`DecimalArith`) and
+// upper and lower case by the fixed table (`TextCase`).
+// All but `TextCase` moved out of `DataFrame.fs` unchanged by Phase 736 (`D736.1`). After `Algebra.fs`, whose types the envelope, the
 // curves, the expansion and the decimal rounding read; before `DataFrame.fs`, which reads all of them but
 // `RowAccess` (`Delta.fs` and `Incremental.fs` read that one).
 
@@ -1028,3 +1029,143 @@ module internal DecimalArith =
             | true, v -> Some(if n then -v else v)
             | _ -> None
         | None -> None
+
+/// Phase 32 - upper and lower case from the fixed table (`CaseTable.fs`, D32.1): one character to one character,
+/// whatever stands beside it. No host asks its platform, whose answer moves with its Unicode data.
+module internal TextCase =
+
+    /// What is added to each code point, by page: `pages[cp >>> 8][cp &&& 0xFF]`. A page with no letter is shared.
+    let private pagesOf (runs: (int * int * int * int)[]) : int[][] =
+        let unmoved: int[] = Array.zeroCreate 0x100
+        let pages = Array.create 0x1100 unmoved
+
+        for first, last, step, delta in runs do
+            for cp in first..step..last do
+                let page = cp >>> 8
+
+                if System.Object.ReferenceEquals(pages[page], unmoved) then
+                    pages[page] <- Array.zeroCreate 0x100
+
+                pages[page][cp &&& 0xFF] <- delta
+
+        pages
+
+    let private upperPages = pagesOf CaseTable.upper
+    let private lowerPages = pagesOf CaseTable.lower
+
+#if FABLE_COMPILER
+    /// A plain array, which a call takes as its arguments faster than a typed one.
+    [<Fable.Core.Emit("new Array($0)")>]
+    let private unitsOf (length: int) : int[] = Fable.Core.Util.jsNative
+
+    let inline private unit (code: int) : int = code
+
+    [<Fable.Core.Emit("String.fromCharCode.apply(null, $0)")>]
+    let private piece (units: int[]) : string = Fable.Core.Util.jsNative
+
+    let private textOf (units: int[]) : string =
+        // In pieces, for a host bounds how many arguments a call takes.
+        if units.Length <= 1024 then
+            piece units
+        else
+            [ for from in 0..1024 .. units.Length - 1 -> piece (Array.sub units from (min 1024 (units.Length - from))) ]
+            |> String.concat ""
+#else
+    let private unitsOf (length: int) : char[] = Array.zeroCreate length
+    let inline private unit (code: int) : char = char code
+    let private textOf (units: char[]) : string = System.String units
+#endif
+
+    /// `s` with each character moved by `pages`, or `s` itself where none moves. A surrogate pair is one
+    /// character, and half of one is left alone. A letter and the one it maps to are as long as each other in
+    /// UTF-16, so the answer is as long as `s`.
+    let private byPages (pages: int[][]) (s: string) : string =
+        let units = unitsOf s.Length
+        let basic = pages[0]
+        let mutable moved = false
+        let mutable at = 0
+
+        while at < s.Length do
+            let code = Raw.unitAt s at
+
+            if code < 0x100 then
+                let delta = Raw.get code basic
+
+                if delta <> 0 then
+                    moved <- true
+
+                Raw.set units at (unit (code + delta))
+                at <- at + 1
+            else
+                let low =
+                    if code >= 0xD800 && code <= 0xDBFF && at + 1 < s.Length then
+                        Raw.unitAt s (at + 1)
+                    else
+                        0
+
+                if low >= 0xDC00 && low <= 0xDFFF then
+                    let cp = 0x10000 + ((code - 0xD800) <<< 10) + (low - 0xDC00)
+                    let delta = Raw.get (cp &&& 0xFF) (Raw.get (cp >>> 8) pages)
+
+                    if delta <> 0 then
+                        moved <- true
+
+                    let answer = cp + delta - 0x10000
+                    Raw.set units at (unit (0xD800 + (answer >>> 10)))
+                    Raw.set units (at + 1) (unit (0xDC00 + (answer &&& 0x3FF)))
+                    at <- at + 2
+                else
+                    let delta = Raw.get (code &&& 0xFF) (Raw.get (code >>> 8) pages)
+
+                    if delta <> 0 then
+                        moved <- true
+
+                    Raw.set units at (unit (code + delta))
+                    at <- at + 1
+
+        if moved then textOf units else s
+
+#if FABLE_COMPILER
+    // Over ASCII the reader above is already the quickest this host has: it looks each unit up in one array.
+    let upper (s: string) : string = byPages upperPages s
+    let lower (s: string) : string = byPages lowerPages s
+#else
+    /// Fills a text with an ASCII one, its 26 letters from `first` moved by `delta`, a block at a time.
+    let private asciiFill =
+        System.Buffers.SpanAction<char, struct (string * uint16 * uint16)>(fun out (struct (s, first, delta)) ->
+            let source =
+                System.Runtime.InteropServices.MemoryMarshal.Cast<char, uint16>(System.MemoryExtensions.AsSpan s)
+
+            let target = System.Runtime.InteropServices.MemoryMarshal.Cast<char, uint16> out
+            let width = System.Numerics.Vector<uint16>.Count
+            let mutable at = 0
+
+            if source.Length >= width then
+                let firsts = System.Numerics.Vector<uint16> first
+                let deltas = System.Numerics.Vector<uint16> delta
+                let count = System.Numerics.Vector<uint16> 26us
+
+                while at + width <= source.Length do
+                    let units = System.Numerics.Vector<uint16>(source.Slice(at, width))
+                    let isLetter = System.Numerics.Vector.LessThan(units - firsts, count)
+                    (units + (isLetter &&& deltas)).CopyTo(target.Slice(at, width))
+                    at <- at + width
+
+            while at < source.Length do
+                let unit = source[at]
+                target[at] <- if unit - first < 26us then unit + delta else unit
+                at <- at + 1)
+
+    let private mapped (first: char) (delta: int) (pages: int[][]) (s: string) : string =
+        let span = System.MemoryExtensions.AsSpan s
+
+        if not (System.Text.Ascii.IsValid span) then
+            byPages pages s
+        elif System.MemoryExtensions.IndexOfAnyInRange(span, first, char (int first + 25)) < 0 then
+            s
+        else
+            System.String.Create(s.Length, struct (s, uint16 first, uint16 delta), asciiFill)
+
+    let upper (s: string) : string = mapped 'a' -0x20 upperPages s
+    let lower (s: string) : string = mapped 'A' 0x20 lowerPages s
+#endif

@@ -2293,9 +2293,7 @@ let admit_cast (target:column_type) (t:typing) : Tot bool =
   | DecimalType, Of IntType | DecimalType, Of DecimalType -> true
   | _ -> false
 
-(* The `ApplyFn` clause's admission over the argument typings. `Substr`'s start and length
-   must also be non-null, which is a fact about the ARGUMENT EXPRESSIONS (`never_null`) rather
-   than their typings, and is checked in `expr_total` beside this. *)
+(* The `ApplyFn` clause's admission over the argument typings. *)
 noextract
 let admit_fn (fn:scalar_fn) (ts:list typing) : Tot bool =
   match fn with
@@ -2312,8 +2310,8 @@ let admit_fn (fn:scalar_fn) (ts:list typing) : Tot bool =
      | [a; b] -> numeric_t a && numeric_t b
      | _ -> false)
   | Length | Lower | Upper | Trim -> (match ts with [t] -> is_str t | _ -> false)
-  | Substr -> (match ts with [t0; Of IntType; Of IntType] -> is_str t0 | _ -> false)
-  | DatePart | DateDiffDays -> false
+  (* A cut can fall inside a character, whatever its bounds; the other two parse a date. *)
+  | Substr | DatePart | DateDiffDays -> false
   | Concat -> Cons? ts
   | Replace -> (match ts with [a; b; c] -> is_str a && is_str b && is_str c | _ -> false)
   | Least | Greatest ->
@@ -2336,21 +2334,6 @@ let scale_admitted (r:rounding) : Tot bool =
   | SlotLit n -> 0 <= n && n <= 1000
   | SlotParam _ -> false
 
-(* F#: `neverNull` — a present literal, or the presence test. *)
-noextract
-let never_null (x:col_expr) : Tot bool =
-  match x with
-  | Lit c -> not (Null? c)
-  | IsNull _ -> true
-  | _ -> false
-
-noextract
-let substr_args_never_null (fn:scalar_fn) (args:list col_expr) : Tot bool =
-  match fn, args with
-  | Substr, [_; a1; a2] -> never_null a1 && never_null a2
-  | Substr, _ -> false
-  | _ -> true
-
 (* THE VERDICT, F#: `Planner.exprTotal`. *)
 noextract
 let rec expr_total (cols:schema) (x:col_expr) : Tot bool (decreases x) =
@@ -2368,7 +2351,7 @@ let rec expr_total (cols:schema) (x:col_expr) : Tot bool (decreases x) =
   | InList a items ->
     expr_total cols a && all_total cols items && all_comparable (typing_of cols a) (typings_of cols items)
   | ApplyFn fn args ->
-    all_total cols args && admit_fn fn (typings_of cols args) && substr_args_never_null fn args
+    all_total cols args && admit_fn fn (typings_of cols args)
   | Quotient a b r ->
     expr_total cols a && expr_total cols b && scale_admitted r
     && exact_or_absent (typing_of cols a) && exact_or_absent (typing_of cols b)
@@ -2386,14 +2369,6 @@ and all_total_cases (cols:schema) (cases:list (col_expr & col_expr)) : Tot bool 
   | (w, t) :: rest -> expr_total cols w && expr_total cols t && all_total_cases cols rest
 
 (* ---- the assumption, in one place ---- *)
-
-(* `Substr`'s start and length present, where the function is `Substr`. *)
-noextract
-let substr_args_present (fn:scalar_fn) (cs:list cell) : Tot bool =
-  match fn, cs with
-  | Substr, [_; a1; a2] -> not (Null? a1) && not (Null? a2)
-  | Substr, _ -> false
-  | _ -> true
 
 (* Phase 557: where the verdict admits a power under a literal int exponent, the literal rule of
    `typing_of` and the general `typing_apply_fn` name one typing — the one pair they decide
@@ -2421,7 +2396,7 @@ noeq type admits (pr:prims) = {
                                | Ok r -> fits (typing_cast ty t) r
                                | Error _ -> False));
   apply_ok   : (fn:scalar_fn) -> (ts:list typing) -> (cs:list cell) ->
-               Lemma (requires admit_fn fn ts /\ cells_fit ts cs /\ substr_args_present fn cs)
+               Lemma (requires admit_fn fn ts /\ cells_fit ts cs)
                      (ensures (match pr.apply_fn fn cs with
                                | Ok r -> fits (typing_apply_fn fn ts) r
                                | Error _ -> False));
@@ -2482,26 +2457,6 @@ let rec typed_at (cols:schema) (row:list cell) (n:string)
   | [], [] -> ()
   | (m, _) :: ct, _ :: rt -> if m = n then () else typed_at ct rt n
 
-(* A never-null argument evaluates, when it evaluates, to a present cell. *)
-let never_null_sound (pr:prims) (env:param_env) (cols:schema) (row:row_of (len cols)) (x:col_expr)
-  : Lemma (requires never_null x)
-          (ensures (match eval_expr pr env cols row x with
-                    | Ok c -> not (Null? c)
-                    | Error _ -> True)) =
-  match x with
-  | Lit _ -> ()
-  | IsNull a -> ()
-
-(* `eval_args` over three arguments answers the three cells, one per argument. *)
-#push-options "--fuel 4"
-let eval_args_3 (pr:prims) (env:param_env) (cols:schema) (row:row_of (len cols)) (a0 a1 a2:col_expr)
-  : Lemma (ensures (match eval_args pr env cols row [a0; a1; a2] with
-                    | Ok [c0; c1; c2] ->
-                      eval_expr pr env cols row a1 == Ok c1 /\ eval_expr pr env cols row a2 == Ok c2
-                    | Ok _ -> False
-                    | Error _ -> True)) = ()
-#pop-options
-
 (* THE THEOREM. *)
 let rec verdict_sound (pr:prims) (h:admits pr) (env:param_env) (cols:schema) (row:row_of (len cols)) (x:col_expr)
   : Lemma (requires expr_total cols x /\ row_typed cols row)
@@ -2553,10 +2508,6 @@ let rec verdict_sound (pr:prims) (h:admits pr) (env:param_env) (cols:schema) (ro
     (match eval_args pr env cols row args with
      | Ok cs ->
        (match fn, args with
-        | Substr, [a0; a1; a2] ->
-          eval_args_3 pr env cols row a0 a1 a2;
-          never_null_sound pr env cols row a1;
-          never_null_sound pr env cols row a2
         (* Phase 557: the literal-exponent typing is the general one where the verdict admits. *)
         | Pow, [b; Lit (Int n)] -> pow_lit_admitted n (typing_of cols b)
         | _ -> ());

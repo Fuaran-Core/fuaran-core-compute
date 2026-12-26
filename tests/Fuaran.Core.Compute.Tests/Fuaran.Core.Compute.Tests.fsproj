@@ -28,14 +28,19 @@
     <Compile Include="LawVectorFile.fs" />
     <!-- Phase 30 - texts read as a number, held to one answer on both hosts (Fable-clean; the node leg links it). -->
     <Compile Include="TextNumberSample.fs" />
+    <!-- Phase 32 - the substr cuts and the case letters, held to one answer on both hosts (Fable-clean; the node leg links it). -->
+    <Compile Include="TextRuleSample.fs" />
+    <!-- Phase 32 - the generator of the dataframe package's case table, and the tests that hold the committed
+         table to its own data and to the running .NET. -->
+    <Compile Include="CaseTableExport.fs" />
     <Compile Include="PreparedResultLaw.fs" />
+    <!-- Phase 375: the step as data, held byte-identical to the sequential member. The law is
+         Fable-clean; the node harness under benchmarks/results/ compiles it too. -->
+    <Compile Include="MorselHandOffLaw.fs" />
     <Compile Include="DataFrameTests.fs" />
     <!-- Phase 626: the ColExpr authoring helpers build exactly the constructors' nodes. -->
     <Compile Include="SyntaxTests.fs" />
     <Compile Include="ConcurrentPipelinesTests.fs" />
-    <!-- Phase 375: the step as data, held byte-identical to the sequential member. The law is
-         Fable-clean; the node harness under benchmarks/results/ compiles it too. -->
-    <Compile Include="MorselHandOffLaw.fs" />
     <Compile Include="MorselHandOffTests.fs" />
     <!-- Phase 603: the pipeline-tree law vectors (Fable-clean; the node leg compiles them too), before
          PooledLawTests.fs, which holds the node leg's render of them, and LawVectorExport.fs, which

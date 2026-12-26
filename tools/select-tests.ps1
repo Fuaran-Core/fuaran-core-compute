@@ -153,7 +153,7 @@ $packageTestFiles = @{
         'FitGeneralTests.fs', 'PredictTests.fs', 'SeededStepsTests.fs', 'WeightedAggregateTests.fs',
         'IncrementalGroupByTests.fs', 'IncrementalRefreshCostTests.fs', 'IncrementalStateCodecTests.fs',
         'IncrementalWindowTests.fs', 'PreparedEditRefreshTests.fs', 'PropagationCompositionTests.fs',
-        'LawVectorTests.fs', 'ProofOracleTests.fs', 'ProofsLadderTests.fs'
+        'LawVectorTests.fs', 'ProofOracleTests.fs', 'ProofsLadderTests.fs', 'CaseTableExport.fs'
     )
     'Fuaran.Compute.ColumnOps'           = @('ColumnOpsTests.fs', 'DecimalStrandTests.fs', 'ProofOracleTests.fs', 'ProofsLadderTests.fs')
     'Fuaran.Compute.PipelineQuery'       = @('PipelineQueryTests.fs', 'PipelineSpecTests.fs')
@@ -167,8 +167,9 @@ $helperTestFiles = @{
     'PipelineHashSample.fs'        = @('PooledLawTests.fs', 'PipelineSpecTests.fs')
     'LawVectorFile.fs'             = @('PooledLawTests.fs', 'LawVectorTests.fs')
     'TextNumberSample.fs'          = @('DataFrameTests.fs', 'PooledLawTests.fs')
+    'TextRuleSample.fs'            = @('DataFrameTests.fs', 'PooledLawTests.fs', 'CaseTableExport.fs')
     'PreparedResultLaw.fs'         = @('DataFrameTests.fs')
-    'MorselHandOffLaw.fs'          = @('MorselHandOffTests.fs')
+    'MorselHandOffLaw.fs'          = @('MorselHandOffTests.fs', 'DataFrameTests.fs')
     'PipelineTreeVectors.fs'       = @('PipelineTreeTests.fs', 'PooledLawTests.fs', 'LawVectorTests.fs')
     'PooledLaw.fs'                 = @('PooledLawTests.fs')
     'DecimalVectorLaw.fs'          = @('DecimalVectorTests.fs', 'LawVectorTests.fs')
