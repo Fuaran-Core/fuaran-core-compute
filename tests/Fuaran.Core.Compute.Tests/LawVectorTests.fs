@@ -576,6 +576,20 @@ let private idsOfClass (name: string) (vectors: ParsedVector list) : string list
     |> List.filter (fun v -> (checkVector { v with Error = Some name }).IsNone)
     |> List.map _.Id
 
+/// The cells of one column of an embedded table's wire.
+let private cells (name: string) (wire: string) : Cell list =
+    match ColumnCodec.decode wire with
+    | Ok(Embedded t) -> t.Columns |> List.find (fun c -> c.Name = name) |> Column.toCells
+    | other -> failtestf "not an embedded table: %A" other
+
+/// Text ordered by whole character, the order a host whose text is code points falls into. It parts
+/// from the order by UTF-16 unit where a character above U+FFFF meets one from U+E000 to U+FFFF.
+let private byCodePoint (a: string) (b: string) : int =
+    let characters (s: string) =
+        [ for r in s.EnumerateRunes() -> r.Value ]
+
+    compare (characters a) (characters b)
+
 [<Tests>]
 let tests =
     testList
@@ -1117,13 +1131,6 @@ let tests =
                           (checkVector { v with Error = Some "OverflowError" })
                           (id + " is refused as the overflow")
 
-                  let cells (name: string) (wire: string) =
-                      match ColumnCodec.decode wire with
-                      | Ok(Embedded t) ->
-                          let column = t.Columns |> List.find (fun c -> c.Name = name)
-                          [ for i in 0 .. Column.length column - 1 -> Column.cell i column ]
-                      | other -> failtestf "not an embedded table: %A" other
-
                   let number (cell: Cell) =
                       match cell with
                       | Float x -> x
@@ -1232,6 +1239,125 @@ let tests =
                           (idsOfClass "TypeError" refused)
                           (refused |> List.map _.Id)
                           (prefix + ": every refusal is the type error")
+
+          testCase
+              "the parity vectors pin the order of text by UTF-16 unit: each answer that reads the order is lost by a host that orders by code point (Phase 33)"
+          <| fun _ ->
+              match parseVectors (LawVectorExport.renderParityVectors ()) with
+              | Error m -> failtest m
+              | Ok vectors ->
+                  let vector id =
+                      vectors |> List.find (fun v -> v.Id = id)
+
+                  let texts name id =
+                      cells name (vector id).Source
+                      |> List.map (function
+                          | Str s -> s
+                          | other -> failtestf "%A is not text" other)
+
+                  let leastAndGreatest order xs =
+                      let sorted = List.sortWith order xs
+                      List.head sorted, List.last sorted
+
+                  let bounds order groups =
+                      let pairs = groups |> List.map (leastAndGreatest order)
+                      [ "lo", pairs |> List.map (fst >> Str); "hi", pairs |> List.map (snd >> Str) ]
+
+                  // Each vector's id, whether its answer reads the order, and the columns that hold the
+                  // answer, worked out from its source under a given order.
+                  let expected: (string * bool * ((string -> string -> int) -> (string * Cell list) list)) list =
+                      [ "sort-text-asc",
+                        true,
+                        fun order -> [ "x", texts "x" "sort-text-asc" |> List.sortWith order |> List.map Str ]
+                        "sort-text-desc",
+                        true,
+                        fun order ->
+                            [ "x",
+                              texts "x" "sort-text-desc"
+                              |> List.sortWith (fun a b -> order b a)
+                              |> List.map Str ]
+                        "sort-text-second-key",
+                        true,
+                        fun order ->
+                            let id = "sort-text-second-key"
+
+                            let rows =
+                                List.zip (texts "k" id) (texts "x" id)
+                                |> List.sortWith (fun (k1, x1) (k2, x2) ->
+                                    match String.CompareOrdinal(k1, k2) with
+                                    | 0 -> order x1 x2
+                                    | c -> c)
+
+                            [ "k", rows |> List.map (fst >> Str); "x", rows |> List.map (snd >> Str) ]
+
+                        for op, readsOrder, holds in
+                            [ "eq", false, (fun c -> c = 0)
+                              "ne", false, (fun c -> c <> 0)
+                              "lt", true, (fun c -> c < 0)
+                              "le", true, (fun c -> c <= 0)
+                              "gt", true, (fun c -> c > 0)
+                              "ge", true, (fun c -> c >= 0) ] do
+                            let id = "derive-text-" + op
+
+                            id,
+                            readsOrder,
+                            fun order ->
+                                [ "o", List.map2 (fun l r -> Bool(holds (order l r))) (texts "l" id) (texts "r" id) ]
+
+                        "filter-text-lt-literal",
+                        true,
+                        fun order ->
+                            [ "x",
+                              texts "x" "filter-text-lt-literal"
+                              |> List.filter (fun x -> order x "\uff21" < 0)
+                              |> List.map Str ]
+                        "groupby-text-min-max", true, (fun order -> bounds order [ texts "x" "groupby-text-min-max" ])
+                        "groupby-text-min-max-by-key",
+                        true,
+                        fun order ->
+                            let id = "groupby-text-min-max-by-key"
+
+                            List.zip (texts "k" id) (texts "x" id)
+                            |> List.groupBy fst
+                            |> List.map (snd >> List.map snd)
+                            |> bounds order
+                        "groupby-text-key-then-sort",
+                        true,
+                        fun order ->
+                            let groups =
+                                texts "x" "groupby-text-key-then-sort"
+                                |> List.countBy id
+                                |> List.sortWith (fun (a, _) (b, _) -> order a b)
+
+                            [ "x", groups |> List.map (fst >> Str); "n", groups |> List.map (snd >> Int) ]
+                        "window-text-rank",
+                        true,
+                        fun order ->
+                            let xs = texts "x" "window-text-rank"
+
+                            [ "rk",
+                              xs
+                              |> List.map (fun x ->
+                                  Int(1 + (xs |> List.filter (fun y -> order y x < 0) |> List.length))) ] ]
+
+                  Expect.equal
+                      (expected |> List.map (fun (id, _, _) -> id))
+                      (vectors |> List.map _.Id |> List.filter _.Contains("-text-"))
+                      "every vector over the order of text is held here"
+
+                  for id, readsOrder, answer in expected do
+                      let recorded = Option.get (vector id).Table
+                      let byUnit = answer (fun a b -> String.CompareOrdinal(a, b))
+
+                      Expect.equal
+                          (byUnit |> List.map (fun (name, _) -> name, cells name recorded))
+                          byUnit
+                          (id + " answers in the order of UTF-16 units")
+
+                      Expect.equal
+                          (answer byCodePoint <> byUnit)
+                          readsOrder
+                          (id + ": whether an order by code point loses the answer")
 
           testCase
               "the corpus copy of laws/transform-laws.json is fresh — always checked; FUARAN_CORE_CORPUS_FRESHNESS decides only whether a finding is fatal"
