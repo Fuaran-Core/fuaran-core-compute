@@ -10541,12 +10541,14 @@ let textNumberTests =
 
                   overText (TextNumberSample.expr read) text answer (sprintf "%A of %A" read text) ]
 
-// ---- the text rules hold on every path that evaluates a call (Phase 32) ----
+// ---- the text rules, and the cast of an instant, hold on every path that evaluates one (Phases 32 and 34) ----
 
-/// `expr` over the string column `s`, through every path of this package that evaluates a call, each held to
+/// `expr` over the column `s` of type `ty`, whose one cell is `cell text`, through every path of this package that evaluates a call, each held to
 /// `expected`: the pipeline, planned and as written; the row evaluator; the compiled expression; a morsel
-/// handed to a runner, held to the sequential step; and the incremental prime, and refresh from the row `before`, which the call answers.
+/// handed to a runner, held to the sequential step; and the incremental prime, and refresh from the row `before`, which `expr` answers.
 let private onEveryPath
+    (ty: ColumnType)
+    (cell: string -> Cell)
     (expr: ColExpr)
     (before: string)
     (text: string)
@@ -10554,10 +10556,8 @@ let private onEveryPath
     (label: string)
     =
     let over (s: string) =
-        { Schema = [ Field.create "k" IntType; Field.create "s" StringType ]
-          Columns =
-            [ KitColumn.create "k" IntType [ Int 1 ]
-              KitColumn.create "s" StringType [ Str s ] ] }
+        { Schema = [ Field.create "k" IntType; Field.create "s" ty ]
+          Columns = [ KitColumn.create "k" IntType [ Int 1 ]; KitColumn.create "s" ty [ cell s ] ] }
 
     let pipeline = [ Derive("v", expr) ]
     let table = over text
@@ -10571,23 +10571,22 @@ let private onEveryPath
 
     holds "in a pipeline" (valueOf (DataFrame.evalPipeline pipeline table))
     holds "as written" (valueOf (DataFrame.evalPipelineAsWritten pipeline table))
-    holds "over a row" (DataFrame.evalExprInRow Map.empty table.Schema [ Int 1; Str text ] expr)
+    holds "over a row" (DataFrame.evalExprInRow Map.empty table.Schema [ Int 1; cell text ] expr)
 
     let resolved = DataFrame.resolveExpr Map.empty table.Schema expr
     holds "compiled" (DataFrame.runCompiled (DataFrame.compileExpr (Frame.ofTable table) resolved) 0)
 
-    // A hand-off takes no text column and a typed root, so the text stands as a literal in a presence test. Half
+    // A hand-off takes no text column and a typed root, so the cell stands as a literal in a presence test. Half
     // a surrogate pair is no wire, so a step that holds one is not handed off.
+    let literal arg =
+        match arg with
+        | Col "s" -> Lit(cell text)
+        | _ -> arg
+
     let overLiteral =
         match expr with
-        | ApplyFn(fn, args) ->
-            ApplyFn(
-                fn,
-                args
-                |> List.map (function
-                    | Col "s" -> Lit(Str text)
-                    | arg -> arg)
-            )
+        | ApplyFn(fn, args) -> ApplyFn(fn, args |> List.map literal)
+        | Cast(target, arg) -> Cast(target, literal arg)
         | other -> other
 
     let failures, handed =
@@ -10633,15 +10632,194 @@ let textRuleTests =
                           | Some cell -> Ok cell
                           | None -> Error(TextNumberSample.refusal read text)
 
-                      onEveryPath (TextNumberSample.expr read) "1999-12-31" text answer (sprintf "%A of %A" read text)
+                      onEveryPath
+                          StringType
+                          Str
+                          (TextNumberSample.expr read)
+                          "1999-12-31"
+                          text
+                          answer
+                          (sprintf "%A of %A" read text)
                   | _ -> ()
 
           testCase "substr refuses a cut between the halves of a character, on every path (Phase 32)"
           <| fun _ ->
               for text, start, length, answer in TextRuleSample.cuts do
                   onEveryPath
+                      StringType
+                      Str
                       (TextRuleSample.expr start length)
                       "before"
                       text
                       (TextRuleSample.expected answer)
                       (sprintf "substr of %s from %d for %d" (TextRuleSample.units text) start length) ]
+
+// ---- a cast refuses an instant its target unit cannot hold (Phase 34) ----
+
+/// Texts of one instant, each with the coarsest unit that holds it.
+let private instants: (string * TimeUnit) list =
+    [ "", TimeUnit.Seconds
+      ".5", TimeUnit.Milliseconds
+      ".125", TimeUnit.Milliseconds
+      ".001", TimeUnit.Milliseconds
+      ".1234", TimeUnit.Microseconds
+      ".000001", TimeUnit.Microseconds
+      ".1234567", TimeUnit.Nanoseconds
+      ".000000001", TimeUnit.Nanoseconds ]
+    |> List.map (fun (fraction, coarsest) -> "2024-05-06T07:08:09" + fraction + "Z", coarsest)
+
+let private timeUnits =
+    [ TimeUnit.Seconds
+      TimeUnit.Milliseconds
+      TimeUnit.Microseconds
+      TimeUnit.Nanoseconds ]
+
+/// The refusal, written out: the target's tag, and the coarsest unit's that holds the value.
+let private finerThan (target: TimeUnit) (text: string) (coarsest: TimeUnit) : EvalError =
+    let tag =
+        function
+        | TimeUnit.Seconds -> "timestamp"
+        | TimeUnit.Milliseconds -> "timestamp_ms"
+        | TimeUnit.Microseconds -> "timestamp_us"
+        | TimeUnit.Nanoseconds -> "timestamp_ns"
+
+    TypeError(
+        sprintf
+            "cannot cast '%s' to %s: a %s value's fraction is finer than the target unit holds: %s or finer is needed"
+            text
+            (tag target)
+            (tag target)
+            (tag coarsest)
+    )
+
+/// One column `t` of milliseconds: a value a whole second holds, and one it does not.
+let private halfSecond: Table =
+    let ty = TimestampType TimeUnit.Milliseconds
+
+    tbl
+        [ Field.create "n" IntType; Field.create "t" ty ]
+        [ column "n" IntType [ Int 0; Int 1 ]
+          column "t" ty [ Timestamp "2024-05-06T07:08:09.5Z"; Timestamp "2024-05-06T07:08:09Z" ] ]
+
+[<Tests>]
+let instantCastTests =
+    testList
+        "DataFrame.InstantCasts"
+        [ testCase "a cast answers an instant its target unit holds and refuses any other, on every path (Phase 34)"
+          <| fun _ ->
+              let mutable answered, refused = 0, 0
+
+              for text, coarsest in instants do
+                  for source in timeUnits |> List.filter (TimeUnit.widens coarsest) do
+                      for target in timeUnits do
+                          let expected =
+                              if TimeUnit.widens coarsest target then
+                                  answered <- answered + 1
+                                  Ok(Timestamp text)
+                              else
+                                  refused <- refused + 1
+                                  Error(finerThan target text coarsest)
+
+                          onEveryPath
+                              (TimestampType source)
+                              Timestamp
+                              (cast (TimestampType target) (col "s"))
+                              "2024-05-06T07:08:00Z"
+                              text
+                              expected
+                              (sprintf "%s from %A to %A" text source target)
+
+              Expect.equal (answered, refused) (53, 23) "both sides of the rule are reached"
+
+          testCase "the refusal is the cast's own, wherever its answer goes (Phase 34)"
+          <| fun _ ->
+              let toSecond = cast (TimestampType TimeUnit.Seconds) (col "t")
+
+              let refusal =
+                  Error(finerThan TimeUnit.Seconds "2024-05-06T07:08:09.5Z" TimeUnit.Milliseconds)
+
+              for label, pipeline in
+                  [ "a comparison", [ Derive("y", toSecond .< col "t") ]
+                    "a filter", [ Filter(toSecond .= col "t") ]
+                    "a coalesce", [ Derive("y", Coalesce [ Lit Null; toSecond ]) ]
+                    "a group key", [ Derive("y", toSecond); GroupBy([ "y" ], []) ]
+                    "a cast straight back", [ Derive("y", cast (TimestampType TimeUnit.Milliseconds) toSecond) ]
+                    "a cast to a text", [ Derive("y", cast StringType toSecond) ]
+                    "a cast to a date", [ Derive("y", cast DateType toSecond) ]
+                    "a presence test", [ Derive("y", IsNull toSecond) ]
+                    "a column that is dropped", [ Derive("y", toSecond); Project [ "n", "n" ] ] ] do
+                  Expect.equal (DataFrame.evalPipeline pipeline halfSecond) refusal label
+                  Expect.equal (DataFrame.evalPipelineAsWritten pipeline halfSecond) refusal (label + ", as written")
+
+                  // The same pipeline over the row the second holds is answered.
+                  let whole = Filter(col "n" .= litInt 1)
+                  DataFrame.evalPipeline (whole :: pipeline) halfSecond |> okTable |> ignore
+
+          testCase "a null, and a timestamp cell whose text is no canonical instant, are cast as they were (Phase 34)"
+          <| fun _ ->
+              for unit in timeUnits do
+                  for cell in
+                      [ Null
+                        Timestamp "not an instant"
+                        Timestamp "2024-05-06T07:08:09.50Z"
+                        Timestamp "2024-05-06" ] do
+                      Expect.equal
+                          (DataFrame.evalExprInRow Map.empty [] [] (cast (TimestampType unit) (Lit cell)))
+                          (Ok cell)
+                          (sprintf "%A to %A" cell unit)
+
+          testCase "no drawn cast of an instant answers a table that cannot be read back (Phase 34)"
+          <| fun _ ->
+              let rng = System.Random 34
+              let pick (xs: 'a list) = xs[rng.Next xs.Length]
+              let mutable answered, refused = 0, 0
+
+              for k in 1..3000 do
+                  let source = pick timeUnits
+                  let ty = TimestampType source
+
+                  let held =
+                      instants
+                      |> List.filter (snd >> fun u -> TimeUnit.widens u source)
+                      |> List.map fst
+
+                  let cells =
+                      List.init (rng.Next 4) (fun _ -> if rng.Next 6 = 0 then Null else Timestamp(pick held))
+
+                  let table =
+                      tbl
+                          [ Field.create "n" IntType; Field.create "t" ty ]
+                          [ column "n" IntType (List.init cells.Length Int); column "t" ty cells ]
+
+                  let rec drawn depth =
+                      match rng.Next(if depth > 2 then 2 else 6) with
+                      | 0 -> col "t"
+                      | 1 -> Lit(Timestamp(fst (pick instants)))
+                      | 2 -> Coalesce [ drawn (depth + 1); drawn (depth + 1) ]
+                      | _ -> cast (TimestampType(pick timeUnits)) (drawn (depth + 1))
+
+                  let after =
+                      pick
+                          [ []
+                            [ Filter(col "n" .> litInt 0) ]
+                            [ Project [ "n", "n" ] ]
+                            [ Transform.sortBy [ "y", Asc ] ]
+                            [ Distinct ] ]
+
+                  let pipeline = Derive("y", cast (TimestampType(pick timeUnits)) (drawn 0)) :: after
+
+                  let planned = DataFrame.evalPipeline pipeline table
+                  Expect.equal planned (DataFrame.evalPipelineAsWritten pipeline table) (sprintf "draw %d, planned" k)
+
+                  match planned with
+                  | Ok t ->
+                      answered <- answered + 1
+
+                      Expect.isOk
+                          (ColumnCodec.decode (ColumnCodec.encode (Embedded t)))
+                          (sprintf "draw %d reads back" k)
+                  | Error(TypeError _) -> refused <- refused + 1
+                  | Error e -> failtestf "draw %d: %A" k e
+
+              Expect.isGreaterThan answered 1000 "the draw answers"
+              Expect.isGreaterThan refused 300 "and it refuses" ]

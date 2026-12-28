@@ -2279,7 +2279,10 @@ let admit_binary (op:bin_op) (a b:typing) : Tot bool =
      | Absent, _ | _, Absent -> true
      | _ -> is_str a && is_str b)
 
-(* The `Cast` clause's admission. *)
+(* The `Cast` clause's admission. A cast of an instant to a coarser unit can refuse it (Phase 34), and
+   this alphabet's `TimestampType` carries no unit, so no cast from an instant to an instant is admitted
+   here. Production also admits one to the same or a finer unit; that clause has no theorem and is held by
+   `Plan`'s and `DataFrame.InstantCasts`' cases. *)
 noextract
 let admit_cast (target:column_type) (t:typing) : Tot bool =
   match target, t with
@@ -2289,7 +2292,7 @@ let admit_cast (target:column_type) (t:typing) : Tot bool =
   | IntType, Of IntType | IntType, Of BoolType -> true
   | BoolType, Of BoolType | BoolType, Of IntType -> true
   | DateType, Of DateType | DateType, Of StringType -> true
-  | TimestampType, Of TimestampType | TimestampType, Of StringType -> true
+  | TimestampType, Of StringType -> true
   | DecimalType, Of IntType | DecimalType, Of DecimalType -> true
   | _ -> false
 

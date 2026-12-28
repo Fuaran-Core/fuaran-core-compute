@@ -1091,8 +1091,26 @@ module DataFrame =
                     | Some days -> Ok(Date(TemporalText.dateText days))
                     | None -> Error(TypeError("cannot cast '" + s + "' to date: not a canonical instant"))
                 | _ -> Error(TypeError "cannot cast to date")
+            // Phase 34 (D34.1): an instant finer than the target unit is refused, by the test and in the
+            // words the column codec refuses the same value with. Never rounded.
             | TimestampType unit ->
                 match c with
+                | Timestamp s when (TemporalText.tryInstant unit s).IsNone && TemporalText.isCanonicalTimestamp s ->
+                    let target = ColumnType.tag ty
+
+                    Error(
+                        TypeError(
+                            "cannot cast '"
+                            + s
+                            + "' to "
+                            + target
+                            + ": a "
+                            + target
+                            + " value's fraction is finer than the target unit holds: "
+                            + ColumnType.tag (TimestampType(TemporalText.unitOf s))
+                            + " or finer is needed"
+                        )
+                    )
                 | Timestamp _ -> Ok c
                 | Str s when (TemporalText.tryInstant unit s).IsSome -> Ok(Timestamp s)
                 | Str s -> Error(TypeError("cannot cast '" + s + "' to timestamp: not a canonical instant of its unit"))
@@ -3068,7 +3086,9 @@ module DataFrame =
                     | DateType, (Of DateType | Of StringType) -> true
                     // Phase 866: an instant's UTC calendar day is always a day a date holds.
                     | DateType, Of(TimestampType _) -> true
-                    | TimestampType _, (Of(TimestampType _) | Of StringType) -> true
+                    // Phase 34: a coarser unit refuses an instant it cannot hold.
+                    | TimestampType target, Of(TimestampType source) -> TimeUnit.widens source target
+                    | TimestampType _, Of StringType -> true
                     // An int is exactly a decimal; a decimal is itself. From a float (non-finite) or
                     // a string (parsed) the cast can refuse.
                     | DecimalType, (Of IntType | Of DecimalType) -> true

@@ -184,6 +184,24 @@ let planTests =
               Expect.isFalse (total (ApplyFn(DateTrunc, [ Lit(Str "year") ]))) "an arity error"
               Expect.isFalse (total (Cast(TimestampType TimeUnit.Seconds, Col "d"))) "a date is not an instant"
 
+          // Phase 34: a coarser unit can refuse the value, so only the same or a finer one is total.
+          testCase "isTotal: a cast of an instant to its own unit or a finer one, and to no coarser one"
+          <| fun _ ->
+              let units =
+                  [ TimeUnit.Seconds
+                    TimeUnit.Milliseconds
+                    TimeUnit.Microseconds
+                    TimeUnit.Nanoseconds ]
+
+              for i, source in List.indexed units do
+                  let over: Schema = [ Field.create "t" (TimestampType source) ]
+
+                  for j, target in List.indexed units do
+                      Expect.equal
+                          (Plan.isTotal over (Derive("x", Cast(TimestampType target, Col "t"))))
+                          (j >= i)
+                          (sprintf "%A to %A" source target)
+
           // ---- fusion ----
 
           testCase "Sort > Limit is reported as a top-n and answers what the sort then the limit answer"
@@ -387,6 +405,44 @@ let planTests =
                        | Error(TypeError _) -> true
                        | _ -> false)
                       (sprintf "the cut is refused by %A" pipeline)
+
+          testCase
+              "a filter does not move ahead of a cast to a coarser unit, and still moves ahead of one that cannot refuse"
+          <| fun _ ->
+              let ms = TimestampType TimeUnit.Milliseconds
+
+              let stamped: Table =
+                  { Schema = [ Field.create "i" IntType; Field.create "t" ms ]
+                    Columns =
+                      [ KitColumn.create "i" IntType [ Int 1; Int 2 ]
+                        KitColumn.create "t" ms [ Timestamp "2024-05-06T07:08:09Z"; Timestamp "2024-05-06T07:08:09.5Z" ] ] }
+
+              let small = Filter(Binary(Lt, Col "i", Lit(Int 2)))
+              let toUnit unit = Cast(TimestampType unit, Col "t")
+              let coarser = toUnit TimeUnit.Seconds
+
+              for pipeline in
+                  [ [ Derive("c", coarser); small ]
+                    [ Derive("c", Cast(StringType, coarser)); small ]
+                    [ Derive("c", coarser); Project [ "i", "i" ] ]
+                    [ Transform.sortBy [ "i", Desc ]; Filter(Binary(Eq, coarser, Col "t")) ] ] do
+                  agree pipeline stamped
+
+                  Expect.isTrue
+                      (match DataFrame.evalPipeline pipeline stamped with
+                       | Error(TypeError _) -> true
+                       | _ -> false)
+                      (sprintf "the cast is refused by %A" pipeline)
+
+              for unit in [ TimeUnit.Milliseconds; TimeUnit.Nanoseconds ] do
+                  let pipeline = [ Derive("c", toUnit unit); small ]
+
+                  Expect.equal
+                      (classes (Plan.explain stamped.Schema pipeline))
+                      [ RewriteClass.FilterBeforeDerive ]
+                      (sprintf "a filter moves ahead of a cast to %A" unit)
+
+                  agree pipeline stamped
 
           testCase "every rewrite composes: reorder, then prune, then the fused pair"
           <| fun _ ->

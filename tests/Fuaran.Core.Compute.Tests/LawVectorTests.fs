@@ -1360,6 +1360,58 @@ let tests =
                           (id + ": whether an order by code point loses the answer")
 
           testCase
+              "the parity vectors pin a cast of an instant to a coarser unit: each pair of units refuses a value the target cannot hold and answers one it can (Phase 34)"
+          <| fun _ ->
+              match parseVectors (LawVectorExport.renderParityVectors ()) with
+              | Error m -> failtest m
+              | Ok vectors ->
+                  let units =
+                      [ TimeUnit.Seconds
+                        TimeUnit.Milliseconds
+                        TimeUnit.Microseconds
+                        TimeUnit.Nanoseconds ]
+
+                  let pairs =
+                      [ for source in units do
+                            for target in units do
+                                if not (TimeUnit.widens source target) then
+                                    let name unit =
+                                        (ColumnType.tag (TimestampType unit)).Replace('_', '-')
+
+                                    source, target, sprintf "derive-cast-%s-%s" (name source) (name target) ]
+
+                  Expect.equal pairs.Length 6 "every pair of a unit and a coarser one"
+
+                  let castOf target =
+                      function
+                      | Cast(TimestampType unit, Col "x") when unit = target -> Some 1
+                      | _ -> None
+
+                  for source, target, id in pairs do
+                      let refused = singleRefusals ("err-" + id + "-finer") (castOf target) vectors
+                      Expect.equal (idsOfClass "TypeError" refused) [ "err-" + id + "-finer" ] (id + " refuses")
+
+                      let fits = vectors |> List.find (fun v -> v.Id = id)
+
+                      Expect.equal
+                          (DataFrameCodec.decodePipeline fits.Pipeline)
+                          (Ok [ Derive("y", Cast(TimestampType target, Col "x")) ])
+                          (id + " is the same cast")
+
+                      let sourceCells = cells "x" fits.Source
+                      Expect.equal (cells "y" (Option.get fits.Table)) sourceCells (id + " answers the value as it is")
+
+                      // A host that reads the column's type, and not the value, loses one or the other.
+                      for v in fits :: refused do
+                          match ColumnCodec.decode v.Source with
+                          | Ok(Embedded t) ->
+                              Expect.equal
+                                  (t.Schema |> List.map _.Type)
+                                  [ TimestampType source ]
+                                  (v.Id + " casts a column of the source unit")
+                          | other -> failtestf "not an embedded table: %A" other
+
+          testCase
               "the corpus copy of laws/transform-laws.json is fresh — always checked; FUARAN_CORE_CORPUS_FRESHNESS decides only whether a finding is fatal"
           <| fun _ ->
               // Phase 130 decided that an absent corpus FAILS where the leg was asked for; Phase
