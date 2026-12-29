@@ -143,6 +143,15 @@ let planTests =
               Expect.isFalse (total (InList(Col "i", [ Lit(Str "1") ]))) "membership across types"
               Expect.isTrue (total (Case([ Binary(Gt, Col "i", Lit(Int 0)), Lit(Str "p") ], Col "s"))) "a case"
 
+              // Phase 35: no theorem reaches this clause, so it is held here.
+              let curve knots name =
+                  total (Interpolate(Col name, knots, InterpKind.Linear, InterpOutside.Null))
+
+              for name, expected in [ "i", true; "f", true; "s", false; "b", false ] do
+                  Expect.equal (curve [ 0.0, 1.0; 2.0, 3.0 ] name) expected ("a curve over " + name)
+
+              Expect.isFalse (curve [ 0.0, 1.0 ] "f") "a curve of one knot is refused"
+
           // Phase 866: an instant's day is always a day; a truncation is total but for `week`, which
           // refuses the first two days a date holds, and for any unit the verdict cannot read.
           testCase "isTotal: a cast of an instant to a date, and dateTrunc under a literal unit"
@@ -201,6 +210,89 @@ let planTests =
                           (Plan.isTotal over (Derive("x", Cast(TimestampType target, Col "t"))))
                           (j >= i)
                           (sprintf "%A to %A" source target)
+
+          // Phase 35: a text that is no date or instant is refused, so no cast from text to either is
+          // total, and a filter that drops the row holding one does not go ahead of it.
+          yield!
+              [ for target, good in
+                    [ DateType, "2024-05-06"
+                      TimestampType TimeUnit.Seconds, "2024-05-06T07:08:09Z"
+                      TimestampType TimeUnit.Milliseconds, "2024-05-06T07:08:09.5Z"
+                      TimestampType TimeUnit.Microseconds, "2024-05-06T07:08:09.000001Z"
+                      TimestampType TimeUnit.Nanoseconds, "2024-05-06T07:08:09.123456789Z" ] do
+                    let cast = Cast(target, Col "s")
+
+                    for shape, e in
+                        [ "bare", cast
+                          "under isNull", IsNull cast
+                          "in a coalesce", Coalesce [ cast; Cast(target, Lit(Str good)) ] ] do
+                        testCase (
+                            sprintf
+                                "no filter hides the refusal of a cast from text to %s, %s"
+                                (ColumnType.tag target)
+                                shape
+                        )
+                        <| fun _ ->
+                            let texts: Schema = [ Field.create "n" IntType; Field.create "s" StringType ]
+
+                            let over (s: Cell list) : Table =
+                                { Schema = texts
+                                  Columns =
+                                    [ KitColumn.create "n" IntType (s |> List.mapi (fun i _ -> Int i))
+                                      KitColumn.create "s" StringType s ] }
+
+                            let derive = Derive("y", e)
+                            let keep = Filter(Binary(Eq, Col "n", Lit(Int 0)))
+                            let down = Transform.sortBy [ "n", Desc ]
+
+                            for pipeline in [ [ derive; keep ]; [ down; Filter(IsNull e) ]; [ derive; down; keep ] ] do
+                                // The filter drops the row whose text the cast refuses.
+                                let bad = over [ Str good; Str "x" ]
+                                Expect.isError (DataFrame.evalPipeline pipeline bad) "refused"
+                                agree pipeline bad
+                                // Two such rows: the refusal names the one the pipeline as written meets first.
+                                agree pipeline (over [ Str good; Str "x"; Str "y" ])
+                                // Every text a value of the target, or null: answered.
+                                let fits = over [ Str good; Null; Str good ]
+                                Expect.isOk (DataFrame.evalPipeline pipeline fits) "answered"
+                                agree pipeline fits
+
+                            Expect.isOk
+                                (DataFrame.evalPipeline [ keep; derive ] (over [ Str good; Str "x" ]))
+                                "a filter written first drops the row"
+
+                            Expect.isFalse (Plan.isTotal texts derive) "the verdict"
+                            Expect.isTrue (Plan.isTotal texts (Derive("y", Cast(target, Lit Null)))) "of a null" ]
+
+          // Phase 35: an int compares with a decimal and with a float, and those two not with each other.
+          testCase "no filter hides the refusal of a least or a greatest over a decimal and a float"
+          <| fun _ ->
+              let numbers: Schema =
+                  [ Field.create "i" IntType
+                    Field.create "f" FloatType
+                    Field.create "m" DecimalType ]
+
+              // The int in the second row is past the other two, so each fold meets the decimal beside the float.
+              let rows (past: int) : Table =
+                  { Schema = numbers
+                    Columns =
+                      [ KitColumn.create "i" IntType [ Int 0; Int past ]
+                        KitColumn.create "f" FloatType [ Null; Float 0.5 ]
+                        KitColumn.create "m" DecimalType [ Decimal "1.5"; Decimal "2.5" ] ] }
+
+              for fn, past in [ Least, 9; Greatest, -9 ] do
+                  let rows = rows past
+                  let over args = Derive("y", IsNull(ApplyFn(fn, args)))
+                  let i, f, m = Col "i", Col "f", Col "m"
+
+                  for args in [ [ i; m; f ]; [ i; f; m ]; [ i; i; f; m ]; [ f; m ] ] do
+                      let pipeline = [ over args; Filter(Binary(Eq, i, Lit(Int 0))) ]
+                      Expect.isError (DataFrame.evalPipeline pipeline rows) (sprintf "%A over %A: refused" fn args)
+                      agree pipeline rows
+                      Expect.isFalse (Plan.isTotal numbers (over args)) (sprintf "%A over %A" fn args)
+
+                  for args in [ [ i; f; i ]; [ i; m ]; [ m; i; m ]; [ f; i ]; [ i; Lit Null; m ] ] do
+                      Expect.isTrue (Plan.isTotal numbers (over args)) (sprintf "%A over %A" fn args)
 
           // ---- fusion ----
 

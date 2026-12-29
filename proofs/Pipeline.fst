@@ -2176,8 +2176,15 @@ let reorder_in_context (pr:prims) (other:other_fn) (env:param_env) (pre post:lis
      | _ -> ())
 
 (* ======================================================================================
-   12. The totality verdict (Phase 269) — `Plan.isTotal`'s expression half, modelled clause for
-       clause over the typer (Phase 266), and proved SOUND over the modelled evaluator.
+   12. The totality verdict (Phase 269) — `Plan.isTotal`'s expression half, modelled over the
+       typer (Phase 266), and proved SOUND over the modelled evaluator.
+
+   WHERE THE MODEL ADMITS LESS THAN PRODUCTION (Phase 35). The verdict here is no wider than
+   production's anywhere, and narrower in four places, which no theorem reaches: a cast from an
+   instant to the same or a finer unit (this alphabet's `TimestampType` has no unit), a cast from an
+   instant to a date, `DateTrunc` under a literal unit, and `Interpolate` (this alphabet has neither).
+   Each is held by `Plan`'s cases over production. Nor has this alphabet a 64-bit integer, of which
+   production admits only what reads every cell alike.
 
    `verdict_sound`: an expression the verdict admits over a schema answers `Ok` on every row
    that fits the schema, with a cell that fits the type the typer gave it. The proof is the
@@ -2233,7 +2240,7 @@ let rec rows_typed (cols:schema) (rows:list (list cell)) : Tot bool =
   | [] -> true
   | r :: rest -> row_typed cols r && rows_typed cols rest
 
-(* ---- the verdict, clause for clause (F#: `Planner.exprTotal`) ---- *)
+(* ---- the verdict (F#: `Planner.exprTotal`): its clauses over this alphabet, none wider ---- *)
 
 (* F#: `comparable`. *)
 noextract
@@ -2248,12 +2255,12 @@ let rec all_comparable (t:typing) (ts:list typing) : Tot bool =
   | [] -> true
   | u :: rest -> comparable t u && all_comparable t rest
 
+(* Every typing of `ts` against every one of `us`. *)
 noextract
-let rec present (ts:list typing) : Tot (list typing) =
+let rec all_pairs_comparable (ts us:list typing) : Tot bool (decreases ts) =
   match ts with
-  | [] -> []
-  | Absent :: rest -> present rest
-  | t :: rest -> t :: present rest
+  | [] -> true
+  | t :: rest -> all_comparable t us && all_pairs_comparable rest us
 
 (* The `Binary` clause's admission, by operator. *)
 noextract
@@ -2279,10 +2286,12 @@ let admit_binary (op:bin_op) (a b:typing) : Tot bool =
      | Absent, _ | _, Absent -> true
      | _ -> is_str a && is_str b)
 
-(* The `Cast` clause's admission. A cast of an instant to a coarser unit can refuse it (Phase 34), and
+(* The `Cast` clause's admission. A cast from a string to a date or an instant parses, so it can refuse
+   (Phase 35) and is not admitted. A cast of an instant to a coarser unit can refuse it (Phase 34), and
    this alphabet's `TimestampType` carries no unit, so no cast from an instant to an instant is admitted
-   here. Production also admits one to the same or a finer unit; that clause has no theorem and is held by
-   `Plan`'s and `DataFrame.InstantCasts`' cases. *)
+   here. Production also admits one to the same or a finer unit, and one from an instant to a date
+   (Phase 866); those two clauses have no theorem and are held by `Plan`'s and `DataFrame.InstantCasts`'
+   cases. *)
 noextract
 let admit_cast (target:column_type) (t:typing) : Tot bool =
   match target, t with
@@ -2291,8 +2300,7 @@ let admit_cast (target:column_type) (t:typing) : Tot bool =
   | FloatType, Of IntType | FloatType, Of FloatType -> true
   | IntType, Of IntType | IntType, Of BoolType -> true
   | BoolType, Of BoolType | BoolType, Of IntType -> true
-  | DateType, Of DateType | DateType, Of StringType -> true
-  | TimestampType, Of StringType -> true
+  | DateType, Of DateType -> true
   | DecimalType, Of IntType | DecimalType, Of DecimalType -> true
   | _ -> false
 
@@ -2317,10 +2325,9 @@ let admit_fn (fn:scalar_fn) (ts:list typing) : Tot bool =
   | Substr | DatePart | DateDiffDays -> false
   | Concat -> Cons? ts
   | Replace -> (match ts with [a; b; c] -> is_str a && is_str b && is_str c | _ -> false)
-  | Least | Greatest ->
-    (match ts with
-     | [] -> false
-     | _ -> (match present ts with [] -> true | first :: _ -> all_comparable first (present ts)))
+  (* Phase 35: every two arguments, for an int compares with a decimal and with a float, and those two
+     not with each other. *)
+  | Least | Greatest -> Cons? ts && all_pairs_comparable ts ts
   | IndexOf -> (match ts with [a; b] -> is_str a && is_str b | _ -> false)
 
 (* F#: `Planner.exactOrAbsent` (Phase 277) — an operand a rounding admits. *)

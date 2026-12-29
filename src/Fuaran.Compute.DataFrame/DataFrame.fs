@@ -3083,12 +3083,12 @@ module DataFrame =
                     | FloatType, (Of IntType | Of FloatType) -> true
                     | IntType, (Of IntType | Of BoolType) -> true
                     | BoolType, (Of BoolType | Of IntType) -> true
-                    | DateType, (Of DateType | Of StringType) -> true
+                    // Phase 35: from a string both this and an instant are parsed, and the cast can refuse.
+                    | DateType, Of DateType -> true
                     // Phase 866: an instant's UTC calendar day is always a day a date holds.
                     | DateType, Of(TimestampType _) -> true
                     // Phase 34: a coarser unit refuses an instant it cannot hold.
                     | TimestampType target, Of(TimestampType source) -> TimeUnit.widens source target
-                    | TimestampType _, Of StringType -> true
                     // An int is exactly a decimal; a decimal is itself. From a float (non-finite) or
                     // a string (parsed) the cast can refuse.
                     | DecimalType, (Of IntType | Of DecimalType) -> true
@@ -3165,14 +3165,12 @@ module DataFrame =
                     // Variadic over any cells: a null propagates, everything else stringifies.
                     | Concat -> not (List.isEmpty args)
                     | Replace -> arity 3 && ts |> List.forall isStr
+                    // Phase 35: every two arguments, for an int compares with a decimal and with a
+                    // float, and those two not with each other. A null answers null before any does.
                     | Least
                     | Greatest ->
                         not (List.isEmpty args)
-                        && (let present = ts |> List.filter (fun t -> t <> Absent)
-
-                            match present with
-                            | [] -> true
-                            | first :: _ -> present |> List.forall (comparable first))
+                        && ts |> List.forall (fun a -> ts |> List.forall (comparable a))
                     | IndexOf -> arity 2 && ts |> List.forall isStr)
             // Phase 277: exact operands (or null) and a literal scale in range — the primitive then
             // answers a decimal, or `Null` for a zero divisor; a float operand or a param scale may
