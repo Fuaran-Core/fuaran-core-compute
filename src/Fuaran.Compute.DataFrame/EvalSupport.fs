@@ -1109,16 +1109,13 @@ module internal DecimalArith =
                     // At most 309 integer digits or 324 places, so never past the limit.
                     write n d scale)
 
-    /// The integer part of a decimal (truncated toward zero) as an `int64`, or `None` past `int64`.
+    /// The integer part of a decimal (truncated toward zero) as an `int64`, or `None` past `int64`. The sign is
+    /// read with the digits: the least `int64`'s magnitude is itself no `int64` (Phase 826, D826.1).
     let truncateToInt64 (a: string) : int64 option =
-        match parts a with
-        | Some(n, d, s) ->
-            let ip = if s >= d.Length then "0" else d.Substring(0, d.Length - s)
-
-            match System.Int64.TryParse ip with
-            | true, v -> Some(if n then -v else v)
-            | _ -> None
-        | None -> None
+        parts a
+        |> Option.bind (fun (n, d, s) ->
+            let whole = if s >= d.Length then "0" else d.Substring(0, d.Length - s)
+            Int64Text.tryParse (if n && whole <> "0" then "-" + whole else whole))
 
 /// Phase 32 - upper and lower case from the fixed table (`CaseTable.fs`, D32.1): one character to one character,
 /// whatever stands beside it. No host asks its platform, whose answer moves with its Unicode data.

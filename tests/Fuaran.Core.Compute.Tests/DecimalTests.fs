@@ -445,6 +445,85 @@ let tests =
               Expect.isError (value (Cast(IntType, lit "3000000000"))) "past int32 is an overflow"
               Expect.equal (value (Cast(StringType, lit "2.5"))) (Ok(Str "2.5")) "to string"
 
+          testCase "the integer part reads the least int64, and nothing past either end (Phase 826)"
+          <| fun _ ->
+              let least = System.Int64.MinValue
+              let most = System.Int64.MaxValue
+
+              for text, expected in
+                  [ "-9223372036854775808", Some least
+                    "-9223372036854775808.9", Some least
+                    "-9223372036854775809", None
+                    "9223372036854775808", None
+                    "-9223372036854775807.9", Some(least + 1L)
+                    "9223372036854775807", Some most
+                    "9223372036854775807.9", Some most
+                    "-0009223372036854775808.0", Some least
+                    // One digit longer than either end, and past what an unsigned 64-bit integer holds.
+                    "-10000000000000000000", None
+                    "-18446744073709551616", None
+                    "0", Some 0L
+                    "-0.9", Some 0L
+                    // At the digit limit and past it: long in the fraction, then in the integer part.
+                    "-9223372036854775808." + nines 4077, Some least
+                    "-9223372036854775808." + nines 4078, None
+                    "-" + nines 4096, None
+                    nines 4097, None
+                    // No decimal text.
+                    "", None
+                    "-", None
+                    "1e3", None ] do
+                  let name =
+                      if text.Length > 40 then
+                          text.Substring(0, 40) + "..."
+                      else
+                          text
+
+                  Expect.equal (DecimalArith.truncateToInt64 text) expected ("'" + name + "'")
+
+          testCase "the integer part, and the casts that read it, agree with BigInteger near both ends (Phase 826)"
+          <| fun _ ->
+              let rng = System.Random 826
+              let least = BigInteger System.Int64.MinValue
+              let most = BigInteger System.Int64.MaxValue
+              let mutable inside = 0
+              let mutable outside = 0
+
+              for _ in 1..2000 do
+                  let near = if rng.Next 2 = 0 then least else most
+                  let whole = near + BigInteger(rng.Next(-50, 51))
+
+                  let text =
+                      if rng.Next 2 = 0 then
+                          string whole
+                      else
+                          string whole + "." + string (rng.Next(1, 1000000))
+
+                  let expected =
+                      if whole >= least && whole <= most then
+                          Some(int64 whole)
+                      else
+                          None
+
+                  if expected.IsSome then
+                      inside <- inside + 1
+                  else
+                      outside <- outside + 1
+
+                  Expect.equal (DecimalArith.truncateToInt64 text) expected text
+
+                  match value (Cast(Int64Type, lit text)), expected with
+                  | Ok(Int64 v), Some e -> Expect.equal v e ("cast to int64: " + text)
+                  | Error(OverflowError _), None -> ()
+                  | other, _ -> failtestf "cast of %s to int64: %A" text other
+
+                  match value (Cast(IntType, lit text)) with
+                  | Error(OverflowError _) -> ()
+                  | other -> failtestf "cast of %s to int, which no int32 holds: %A" text other
+
+              Expect.isGreaterThan inside 500 "the draws reach inside the range"
+              Expect.isGreaterThan outside 500 "and past it"
+
           testCase "keys: a decimal groups, dedups and joins on its canonical token, and never matches a float"
           <| fun _ ->
               let t =

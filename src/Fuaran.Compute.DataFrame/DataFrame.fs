@@ -1169,18 +1169,10 @@ module DataFrame =
                 | Int i -> Ok(Int64(int64 i))
                 | Bool b -> Ok(Int64(if b then 1L else 0L))
                 | Decimal s ->
-                    match DecimalArith.parts s with
-                    | Some(negative, digits, scale) ->
-                        let whole =
-                            if scale >= digits.Length then
-                                "0"
-                            else
-                                digits.Substring(0, digits.Length - scale)
-
-                        match Int64Text.tryParse (if negative && whole <> "0" then "-" + whole else whole) with
-                        | Some v -> Ok(Int64 v)
-                        | None -> Error(OverflowError("decimal→int64 cast out of int64 range: " + s))
-                    | None -> Error(TypeError("cannot cast '" + s + "' to int64"))
+                    match DecimalArith.truncateToInt64 s with
+                    | Some v -> Ok(Int64 v)
+                    | None when (DecimalArith.parts s).IsNone -> Error(TypeError("cannot cast '" + s + "' to int64"))
+                    | None -> Error(OverflowError("decimal→int64 cast out of int64 range: " + s))
                 | Float f ->
                     if System.Double.IsNaN f || System.Double.IsInfinity f then
                         Error(TypeError "cannot cast a non-finite float to int64")

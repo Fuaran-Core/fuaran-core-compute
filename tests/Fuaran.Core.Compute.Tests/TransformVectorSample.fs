@@ -413,6 +413,15 @@ module TransformVectorSample =
           "lttb-decreasing-refused"
           "envelope-withheld-type-refused" ]
 
+    /// The casts of a decimal at the ends of the 64-bit range (Phase 826, `docs/decisions/D0826.1.md`), one
+    /// vector each after every earlier shape, over the 64-bit integer table: the least and the greatest
+    /// value, bare and with a fraction, and the refusals one past either end and past int32.
+    let private int64EndShapeNames =
+        [ "int64-cast-decimal-ends"
+          "int64-cast-decimal-below-overflow-refused"
+          "int64-cast-decimal-above-overflow-refused"
+          "int64-cast-decimal-int-overflow-refused" ]
+
     /// Every shape after the base draws, in the order the iterations take them.
     let private drawnShapeNames =
         decimalShapeNames
@@ -432,6 +441,7 @@ module TransformVectorSample =
         @ weightedShapeNames
         @ int64ShapeNames
         @ downsampleShapeNames
+        @ int64EndShapeNames
 
     /// Every shape a vector is rendered for, in the order the iterations take them.
     let shapeNames = baseShapeNames @ drawnShapeNames
@@ -1782,6 +1792,17 @@ module TransformVectorSample =
         | "int64-window-overflow-refused" ->
             [ Derive("big", l System.Int64.MaxValue)
               window "run" CumulSum "big" [ "v", Asc ] ]
+        | "int64-cast-decimal-ends" ->
+            [ Derive("least", Cast(Int64Type, Lit(Decimal "-9223372036854775808")))
+              Derive("leastFraction", Cast(Int64Type, Lit(Decimal "-9223372036854775808.9")))
+              Derive("most", Cast(Int64Type, Lit(Decimal "9223372036854775807")))
+              Derive("mostFraction", Cast(Int64Type, Lit(Decimal "9223372036854775807.9"))) ]
+        | "int64-cast-decimal-below-overflow-refused" ->
+            [ Derive("x", Cast(Int64Type, Lit(Decimal "-9223372036854775809"))) ]
+        | "int64-cast-decimal-above-overflow-refused" ->
+            [ Derive("x", Cast(Int64Type, Lit(Decimal "9223372036854775808"))) ]
+        | "int64-cast-decimal-int-overflow-refused" ->
+            [ Derive("x", Cast(IntType, Lit(Decimal "-9223372036854775808"))) ]
         | _ -> [ Derive("x", Cast(IntType, k)) ]
 
     /// Every 64-bit integer shape's answer over `int64Table 5 0`, one line each, as `seededRender` renders
@@ -1791,7 +1812,7 @@ module TransformVectorSample =
     let int64Render () : string =
         let table = int64Table 5 0
 
-        int64ShapeNames
+        int64ShapeNames @ int64EndShapeNames
         |> List.map (fun shape ->
             let pipeline = int64PipelineOf shape 5 0
             let wire = DataFrameCodec.encodePipeline pipeline
