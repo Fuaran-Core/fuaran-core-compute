@@ -533,11 +533,34 @@ module DataFrame =
             + "to keep the digits exact, Cast(float, …) to compute approximately"
         )
 
-    /// A decimal answer, or the refusal for an operand that is not decimal text.
-    let private decimalResult (ctx: string) (r: string option) : Result<Cell, EvalError> =
+    /// The refusal of a decimal operation: an operand that is not decimal text, or an operand or an
+    /// answer past the digit limit (Phase 827), named by its count and never by its digits.
+    let private decimalRefusal (ctx: string) (r: DecimalArith.Refusal) : EvalError =
+        let past (what: string) (digits: int) =
+            OverflowError(
+                ctx
+                + ": "
+                + what
+                + " has "
+                + string digits
+                + " digits, and a decimal holds at most "
+                + string DecimalArith.maxDigits
+            )
+
         match r with
-        | Some text -> Ok(Decimal text)
-        | None -> Error(TypeError(ctx + ": an operand is not decimal text"))
+        | DecimalArith.Refusal.NotDecimal -> TypeError(ctx + ": an operand is not decimal text")
+        | DecimalArith.Refusal.OperandPastLimit digits -> past "an operand" digits
+        | DecimalArith.Refusal.AnswerPastLimit digits -> past "the exact answer" digits
+
+    /// A decimal answer, or its refusal.
+    let private decimalResult (ctx: string) (r: Result<string, DecimalArith.Refusal>) : Result<Cell, EvalError> =
+        r |> Result.map Decimal |> Result.mapError (decimalRefusal ctx)
+
+    /// As `decimalResult`, where a zero divisor answers `Null`.
+    let private decimalOrNull (ctx: string) (r: Result<string option, DecimalArith.Refusal>) : Result<Cell, EvalError> =
+        r
+        |> Result.map (Option.map Decimal >> Option.defaultValue Null)
+        |> Result.mapError (decimalRefusal ctx)
 
     /// `Add` / `Sub` / `Mul` / `Mod` over two exact operands, at least one a decimal (Phase 277): exact,
     /// and a `Decimal`. `Div` is refused by name — a quotient of decimals is not a finite decimal in
@@ -547,10 +570,7 @@ module DataFrame =
         | Add -> decimalResult "add" (DecimalArith.add x y)
         | Sub -> decimalResult "sub" (DecimalArith.sub x y)
         | Mul -> decimalResult "mul" (DecimalArith.mul x y)
-        | Mod ->
-            match DecimalArith.parts y with
-            | Some(_, "0", _) -> Ok Null
-            | _ -> decimalResult "mod" (DecimalArith.rem x y)
+        | Mod -> decimalOrNull "mod" (DecimalArith.rem x y)
         | Div ->
             Error(
                 TypeError
@@ -584,13 +604,13 @@ module DataFrame =
 
     /// A 64-bit integer answer from exact digits: the value, or the named overflow carrying the
     /// exact result where it leaves the signed 64-bit range.
-    let private int64Result (ctx: string) (r: string option) : Result<Cell, EvalError> =
+    let private int64Result (ctx: string) (r: Result<string, DecimalArith.Refusal>) : Result<Cell, EvalError> =
         match r with
-        | Some text ->
+        | Ok text ->
             match Int64Text.tryParse text with
             | Some v -> Ok(Int64 v)
             | None -> Error(OverflowError(ctx + " overflowed int64: " + text))
-        | None -> Error(TypeError(ctx + ": an operand is not an integer"))
+        | Error e -> Error(decimalRefusal ctx e)
 
     /// `Add` / `Sub` / `Mul` / `Mod` over two integers at least one of which is a 64-bit integer
     /// (Phase 895): exact, an `Int64`, refused past 64 bits; `Mod` by zero is `Null`, as an int's is.
@@ -600,10 +620,10 @@ module DataFrame =
         | Sub -> int64Result "sub" (DecimalArith.sub x y)
         | Mul -> int64Result "mul" (DecimalArith.mul x y)
         | Mod ->
-            if y = "0" then
-                Ok Null
-            else
-                int64Result "mod" (DecimalArith.rem x y)
+            match DecimalArith.rem x y with
+            | Ok None -> Ok Null
+            | Ok(Some r) -> int64Result "mod" (Ok r)
+            | Error e -> int64Result "mod" (Error e)
         | Div -> Error int64Division
         | Eq
         | Ne
@@ -852,9 +872,9 @@ module DataFrame =
 
             while abs k >= 9007199254740992.0 do
                 k <- k / 2.0
-                scale <- (DecimalArith.mul scale "2").Value
+                scale <- DecimalArith.mulIntegers scale "2"
 
-            (DecimalArith.mul (string (int64 k)) scale).Value
+            DecimalArith.mulIntegers (string (int64 k)) scale
 
     // ---- text read as a number ----
     //
@@ -1008,8 +1028,18 @@ module DataFrame =
             | _ -> ValueNone
 
     let private castCell (ty: ColumnType) (c: Cell) : Result<Cell, EvalError> =
+        // The text read as a decimal: past the digit limit (Phase 827) named by the limit, and not
+        // decimal text by the text.
+        let toDecimal (s: string) =
+            match DecimalArith.canonical s with
+            | Ok canonical -> Ok(Decimal canonical)
+            | Error DecimalArith.Refusal.NotDecimal -> Error(TypeError("cannot cast '" + s + "' to decimal"))
+            | Error r -> Error(decimalRefusal ("cast to " + ColumnType.tag ty) r)
+
         match c with
         | Null -> Ok Null
+        // Phase 827: a number is never read off a decimal past the limit. Its text is, as any cell's.
+        | Decimal s when ty <> StringType && DecimalArith.isPastLimit s -> toDecimal s
         | _ ->
             match ty with
             | StringType -> Ok(Str(cellString c))
@@ -1120,10 +1150,7 @@ module DataFrame =
             // shortest round-trip digits, which are the float's and not whatever it was meant to be.
             | DecimalType ->
                 match c with
-                | Decimal s ->
-                    match DecimalText.tryCanonical s with
-                    | Some canonical -> Ok(Decimal canonical)
-                    | None -> Error(TypeError("cannot cast '" + s + "' to decimal"))
+                | Decimal s -> toDecimal s
                 | Int i -> Ok(Decimal(string i))
                 // Phase 895: exactly, its digits.
                 | Int64 v -> Ok(Decimal(string v))
@@ -1131,10 +1158,7 @@ module DataFrame =
                     match DecimalArith.ofFloat f with
                     | Some text -> Ok(Decimal text)
                     | None -> Error(TypeError "cannot cast a non-finite float to decimal")
-                | Str s ->
-                    match DecimalText.tryCanonical s with
-                    | Some canonical -> Ok(Decimal canonical)
-                    | None -> Error(TypeError("cannot cast '" + s + "' to decimal"))
+                | Str s -> toDecimal s
                 | _ -> Error(TypeError "cannot cast to decimal")
             // Phase 895. An int is exactly a 64-bit integer; a decimal and a finite float are truncated
             // toward zero, exactly, a value outside the 64-bit range a named overflow; a string is read
@@ -1153,7 +1177,7 @@ module DataFrame =
                             else
                                 digits.Substring(0, digits.Length - scale)
 
-                        match Int64Text.tryParse (DecimalArith.render negative whole 0) with
+                        match Int64Text.tryParse (if negative && whole <> "0" then "-" + whole else whole) with
                         | Some v -> Ok(Int64 v)
                         | None -> Error(OverflowError("decimal→int64 cast out of int64 range: " + s))
                     | None -> Error(TypeError("cannot cast '" + s + "' to int64"))
@@ -1244,7 +1268,10 @@ module DataFrame =
             | Null -> Ok Null
             | Decimal _
             | Int _
-            | Int64 _ -> decimalResult "rounded" (decimalText c |> Option.bind (DecimalArith.quantize mode scale))
+            | Int64 _ ->
+                match decimalText c with
+                | Some x -> decimalResult "rounded" (DecimalArith.quantize mode scale x)
+                | None -> Error(TypeError "rounding of a non-numeric")
             | Float _ -> Error(decimalFloatMismatch "rounding")
             | _ -> Error(TypeError "rounding of a non-numeric")
 
@@ -1266,11 +1293,7 @@ module DataFrame =
             | _, Null -> Ok Null
             | (Decimal _ | Int _ | Int64 _), (Decimal _ | Int _ | Int64 _) ->
                 match decimalText a, decimalText b with
-                | Some x, Some y ->
-                    match DecimalArith.divide mode scale x y with
-                    | Some(Some q) -> Ok(Decimal q)
-                    | Some None -> Ok Null
-                    | None -> Error(TypeError "quotient: an operand is not decimal text")
+                | Some x, Some y -> decimalOrNull "quotient" (DecimalArith.divide mode scale x y)
                 | _ -> Error(TypeError "quotient: an operand is not decimal text")
             | Float _, _
             | _, Float _ -> Error(decimalFloatMismatch "quotient")
@@ -1378,13 +1401,13 @@ module DataFrame =
         let past = OverflowError("pow overflowed int64: " + string x + "^" + string n)
 
         let rec go (acc: string) (b: string) (k: int) : Result<Cell, EvalError> =
-            let acc' = if k % 2 = 1 then (DecimalArith.mul acc b).Value else acc
+            let acc' = if k % 2 = 1 then DecimalArith.mulIntegers acc b else acc
 
             match Int64Text.tryParse acc' with
             | None -> Error past
             | Some v when k / 2 = 0 -> Ok(Int64 v)
             | Some _ ->
-                let b2 = (DecimalArith.mul b b).Value
+                let b2 = DecimalArith.mulIntegers b b
 
                 match Int64Text.tryParse b2 with
                 | Some _ -> go acc' b2 (k / 2)
@@ -2967,7 +2990,8 @@ module DataFrame =
             | _ -> false
 
         /// Two exact operands at least one of which is a decimal (Phase 277): `decimalArith`'s pair,
-        /// over which `Add`, `Sub`, `Mul` and `Mod` are exact and never refuse.
+        /// over which `Mod` never refuses. `Add`, `Sub` and `Mul` can: an answer past the digit limit
+        /// (Phase 827).
         let private decimalPair (a: Typing) (b: Typing) : bool =
             match a, b with
             | Of DecimalType, (Of IntType | Of DecimalType)
@@ -3035,9 +3059,10 @@ module DataFrame =
                         (match ta, tb with
                          | Absent, _
                          | _, Absent -> true
-                         // Two integers: `checkedInt` can name an overflow.
+                         // Two integers: `checkedInt` can name an overflow. A decimal beside either is
+                         // held to the digit limit (Phase 827).
                          | Of IntType, Of IntType -> false
-                         | _ -> (numeric ta && numeric tb) || decimalPair ta tb)
+                         | _ -> numeric ta && numeric tb)
                     | Div ->
                         (match ta, tb with
                          | Absent, _
@@ -3113,7 +3138,8 @@ module DataFrame =
                             | Of FloatType
                             | Of DecimalType -> true
                             | _ -> false)
-                    // Over a decimal the first three are exact scale-0 roundings (Phase 277): total.
+                    // Over a decimal the first three are scale-0 roundings (Phase 277): total, for a
+                    // rounding never lengthens a decimal past the digit limit (Phase 827).
                     | Round
                     | Floor
                     | Ceil ->
@@ -3174,13 +3200,17 @@ module DataFrame =
                     | IndexOf -> arity 2 && ts |> List.forall isStr)
             // Phase 277: exact operands (or null) and a literal scale in range — the primitive then
             // answers a decimal, or `Null` for a zero divisor; a float operand or a param scale may
-            // refuse.
+            // refuse. So may a decimal beside a number (Phase 827): its quotient can pass the digit limit,
+            // where that of two ints is some ten digits and the scale.
             | Quotient(a, b, r) ->
                 exprTotal cols a
                 && exprTotal cols b
                 && scaleAdmitted r
-                && exactOrAbsent (ty a)
-                && exactOrAbsent (ty b)
+                && (match ty a, ty b with
+                    | Of IntType, Of IntType -> true
+                    | Absent, t
+                    | t, Absent -> exactOrAbsent t
+                    | _ -> false)
             | Rounded(a, r) -> exprTotal cols a && scaleAdmitted r && exactOrAbsent (ty a)
             // Conservative (Phase 429): the verdict reads the expression as written, and a
             // conversion's arithmetic is what it resolves to over the step's units.
@@ -4900,6 +4930,19 @@ module DataFrame =
         | WeightUnread fn -> AggError("aggregate " + aggFnTag fn + " reads no weight column")
         | InvalidWeight(column, detail) -> AggError("aggregate weight column '" + column + "': " + detail)
 
+    /// Is a cell a decimal past the digit limit (Phase 827)? The substrate's own aggregates refuse one
+    /// from `0.50.0`; under the pin this package builds on they read it, so the adapters below ask first.
+    let private hasCellPastLimit (cells: Cell list) : bool =
+        cells
+        |> List.exists (fun c ->
+            match c with
+            | Decimal s -> DecimalArith.isPastLimit s
+            | _ -> false)
+
+    /// The cell-outside-type refusal of such a cell, by the limit and not by its digits.
+    let private cellPastLimit (ty: ColumnType) : EvalError =
+        aggErr (CellOutsideType("", ty, "a decimal past the limit of " + string DecimalArith.maxDigits + " digits"))
+
     /// Compute one aggregate over a cell list of the given source type — the evaluator's adapter onto the
     /// public `Column.aggregate` (single source of truth), threading the `EvalError` envelope. The
     /// answer leaves with the canonical NaN (Phase 404): this adapter is the deferred path of every
@@ -4908,10 +4951,15 @@ module DataFrame =
     /// aggregate itself named before.
     let private aggCells (fn: AggFn) (srcType: ColumnType) (cells: Cell list) : Result<Cell, EvalError> =
         match Column.ofCells "" srcType cells with
+        | Ok _ when hasCellPastLimit cells -> Error(cellPastLimit srcType)
         | Ok column ->
             Column.aggregate fn column
             |> Result.map canonicalNaNCell
             |> Result.mapError aggErr
+            |> Result.bind (fun c ->
+                match c with
+                | Decimal total -> decimalResult (aggFnTag fn) (DecimalArith.judged total)
+                | _ -> Ok c)
         | Error(TypeMismatch(_, expected, got)) ->
             Error(
                 AggError(
@@ -4935,6 +4983,7 @@ module DataFrame =
         : Result<Cell, EvalError> =
         let build name ty cs =
             match Column.ofCells name ty cs with
+            | Ok _ when hasCellPastLimit cs -> Error(cellPastLimit ty)
             | Ok column -> Ok column
             | Error(TypeMismatch(_, expected, got)) ->
                 Error(
@@ -5661,10 +5710,11 @@ module DataFrame =
             | _ ->
                 match c with
                 | Null -> ValueSome Null
-                | Decimal s when ty = DecimalType ->
+                | Decimal s when ty = DecimalType && not (DecimalArith.isPastLimit s) ->
                     match DecimalText.tryCanonical s with
                     | Some canonical -> ValueSome(if canonical = s then c else Decimal canonical)
                     | None -> ValueNone
+                | Decimal _ when ty = DecimalType -> ValueNone
                 | _ ->
                     match Cell.typeOf c with
                     | Some t when ColumnType.widens t ty -> ValueSome c
@@ -5804,12 +5854,19 @@ module DataFrame =
                 elif keepsLastTie then c <= 0
                 else c < 0
 
+            /// One decimal text into slot `g`'s total. What cannot be added defers the slot to the
+            /// substrate, which names the refusal.
+            let addText (g: int) (value: string) =
+                match DecimalArith.addToTotal decimals[g] value with
+                | Ok total -> decimals[g] <- total
+                | Error _ -> deferred[g] <- true
+
             /// One present value of a decimal vector into slot `g`'s decimal `Sum` (Phase 280). The
             /// slot's total stays an exact integer in the float carrier while its magnitude is at most
             /// `maxExact` — an exact sum of two such integers within that bound is computed exactly,
             /// and one past it computes past it, so the test cannot pass in error. The first addition
             /// that leaves the bound moves the slot to the text path for good: its total so far and
-            /// every later value are added as `DecimalText`, which has no width.
+            /// every later value are added as text, which has no width.
             let addScaled (g: int) (x: float) =
                 count[g] <- count[g] + 1
 
@@ -5819,12 +5876,10 @@ module DataFrame =
                     if abs t <= ScaledDecimal.maxExact then
                         totals[g] <- t
                     else
-                        let before = ScaledDecimal.render scale totals[g]
-                        let value = ScaledDecimal.render scale x
-                        decimals[g] <- DecimalText.add before value |> Option.defaultValue before
+                        decimals[g] <- ScaledDecimal.render scale totals[g]
+                        addText g (ScaledDecimal.render scale x)
                 else
-                    let value = ScaledDecimal.render scale x
-                    decimals[g] <- DecimalText.add decimals[g] value |> Option.defaultValue decimals[g]
+                    addText g (ScaledDecimal.render scale x)
 
             /// One admitted present number into a float fold.
             let addFloat (g: int) (f: float) =
@@ -5881,20 +5936,18 @@ module DataFrame =
                             | None -> deferred[g] <- true
                         | _ -> ()
                     | MSumDecimal ->
-                        let d =
-                            match cell with
-                            | Decimal s -> DecimalText.tryCanonical s
-                            | Int i -> Some(string i)
-                            | _ -> None
-
-                        match d with
-                        | Some d ->
-                            if isNull decimals[g] then
-                                decimals[g] <- d
-                            else
-                                decimals[g] <- DecimalText.add decimals[g] d |> Option.defaultValue decimals[g]
+                        // An admitted decimal is canonical, as an int's text is.
+                        match decimalText cell with
+                        | Some d when isNull decimals[g] -> decimals[g] <- d
+                        | Some d -> addText g d
                         | None -> ()
                     | _ -> ()
+
+            /// Slot `g`'s text total as an answer; one past the digit limit defers (Phase 827).
+            let judgedTotal (g: int) : Cell voption =
+                match DecimalArith.judged decimals[g] with
+                | Ok total -> ValueSome(Decimal total)
+                | Error _ -> ValueNone
 
             /// Does every slot defer, whatever it is fed (`Median`, `StdDev`, `CountDistinct`, and a
             /// numeric aggregate over a non-numeric column)?
@@ -6122,8 +6175,8 @@ module DataFrame =
                         elif isNull decimals[g] then
                             ValueSome(Decimal(ScaledDecimal.render scale totals[g]))
                         else
-                            ValueSome(Decimal decimals[g])
-                    | MSumDecimal -> ValueSome(if isNull decimals[g] then Null else Decimal decimals[g])
+                            judgedTotal g
+                    | MSumDecimal -> if isNull decimals[g] then ValueSome Null else judgedTotal g
                     | _ -> ValueNone
 
             /// Write slot `g`'s answer into row `g` of `out`, unboxed where the answer is a number of
@@ -9199,10 +9252,32 @@ module DataFrame =
 
             let ints: int[] = if intOut then Array.zeroCreate n else null
 
-            // Phase 895: the exact total that left the 64-bit range at a row, where one did. Read after
-            // every partition is scanned, at the lowest row, so the refusal does not depend on the
+            // The function's name in its own refusals.
+            let refusedAs =
+                match spec.Fn with
+                | CumulSum -> "cumulSum"
+                | RollingSum -> "rollingSum"
+                | RollingMean -> "rollingMean"
+                | CumulMax -> "cumulMax"
+                | CumulMin -> "cumulMin"
+                | _ -> "window"
+
+            // The refusal met at a row, where one was: an exact total that left the 64-bit range (Phase
+            // 895), or one past the digit limit or an operand that is no decimal (Phase 827). Read
+            // after every partition is scanned, at the lowest row, so the refusal does not depend on the
             // order the partitions were visited in.
-            let overflowAt: string[] = if sourceIsInt64 then Array.create n null else null
+            let refusedAt: EvalError[] =
+                if sourceIsInt64 || sourceIsDecimal then
+                    Array.create n (Unchecked.defaultof<EvalError>)
+                else
+                    null
+
+            let refuseDecimal (i: int) (r: DecimalArith.Refusal) =
+                refusedAt[i] <- decimalRefusal refusedAs r
+
+            let refuseInt64 (i: int) (total: string) =
+                refusedAt[i] <- OverflowError(refusedAs + " overflowed int64: " + total)
+
             let floats: float[] = if floatOut then Array.zeroCreate n else null
             let present: bool[] = if floatOut then Array.zeroCreate n else null
 
@@ -9218,6 +9293,20 @@ module DataFrame =
                 match ofVec with
                 | Some v -> Vec.cellAt v (Raw.at i phys)
                 | None -> Null
+
+            // Phase 827: a mean and a running extreme read a decimal through the substrate, whose answer for
+            // one past the digit limit is no value at all; refused here, so the row is not passed over. A
+            // total refuses its own operands.
+            match spec.Fn with
+            | RollingMean
+            | CumulMax
+            | CumulMin when sourceIsDecimal ->
+                for i in 0 .. n - 1 do
+                    match valueAt i with
+                    | Decimal s when DecimalArith.isPastLimit s ->
+                        DecimalArith.canonical s |> Result.mapError (refuseDecimal i) |> ignore
+                    | _ -> ()
+            | _ -> ()
 
             // The source value in the float carrier, as `asNum` reads it — read from a typed vector
             // without boxing the cell.
@@ -9264,6 +9353,12 @@ module DataFrame =
                             match asNum c with
                             | Some x -> ValueSome x
                             | None -> ValueNone
+
+            // One row into an exact running total; a cell with no exact number (a null) leaves it.
+            let step (total: string) (v: Cell) : Result<string, DecimalArith.Refusal> =
+                match decimalText v with
+                | Some x -> DecimalArith.addToTotal total x
+                | None -> Ok total
 
             // One partition: the permutation's run `[s, e)`, of partition slot `g`. A prefix fold's
             // running state starts at its seed where the run resumes one (`windowColumnOver`).
@@ -9337,14 +9432,19 @@ module DataFrame =
                             | Decimal t -> t
                             | _ -> DecimalText.zero
 
+                    let mutable refused = false
+
                     for k in 0 .. len - 1 do
                         let i = Raw.at (s + k) perm
 
-                        match decimalText (valueAt i) with
-                        | Some x -> acc <- DecimalText.add acc x |> Option.defaultValue acc
-                        | None -> ()
-
-                        out[i] <- Decimal acc
+                        if not refused then
+                            match step acc (valueAt i) |> Result.bind DecimalArith.judged with
+                            | Ok total ->
+                                acc <- total
+                                out[i] <- Decimal total
+                            | Error e ->
+                                refused <- true
+                                refuseDecimal i e
                 // Phase 895: over a 64-bit integer column the running total is EXACT and a 64-bit
                 // integer, as `Sum` over one is; the first total past the range is recorded.
                 | CumulSum when sourceIsInt64 ->
@@ -9362,15 +9462,18 @@ module DataFrame =
                         let i = Raw.at (s + k) perm
 
                         if not over then
-                            match decimalText (valueAt i) with
-                            | Some x -> acc <- DecimalArith.add acc x |> Option.defaultValue acc
-                            | None -> ()
-
-                            match Int64Text.tryParse acc with
-                            | Some v -> out[i] <- Int64 v
-                            | None ->
+                            match step acc (valueAt i) with
+                            | Error e ->
                                 over <- true
-                                overflowAt[i] <- acc
+                                refuseDecimal i e
+                            | Ok total ->
+                                acc <- total
+
+                                match Int64Text.tryParse total with
+                                | Some v -> out[i] <- Int64 v
+                                | None ->
+                                    over <- true
+                                    refuseInt64 i total
                 // The running float total, left to right from 0.0 in window order.
                 // A typed source is read straight from its carrier, one array read per row.
                 | CumulSum ->
@@ -9419,7 +9522,7 @@ module DataFrame =
                 // the wire bytes.
                 | RollingMean
                 | RollingSum ->
-                    let decimalSum = sourceIsDecimal && spec.Fn = RollingSum
+                    let exactSum = (sourceIsDecimal || sourceIsInt64) && spec.Fn = RollingSum
 
                     // Whether every present value of the window `first .. last` is finite.
                     let rollingFinite (first: int) (last: int) =
@@ -9432,41 +9535,35 @@ module DataFrame =
 
                         all
 
-                    let int64Sum = sourceIsInt64 && spec.Fn = RollingSum
-
                     for k in 0 .. len - 1 do
                         let first = s + max 0 (k - 2)
                         let last = s + k
                         let i = perm[last]
 
-                        // Phase 895: an exact 64-bit integer, or the total that left the range.
-                        if int64Sum then
-                            let mutable sum = "0"
+                        // Exact, and judged once, as the window's answer: a decimal, or a 64-bit
+                        // integer (Phase 895).
+                        if exactSum then
+                            let mutable sum = Ok DecimalText.zero
                             let mutable count = 0
 
                             for j in first..last do
                                 match decimalText (valueAt perm[j]) with
                                 | Some x ->
-                                    sum <- DecimalArith.add sum x |> Option.defaultValue sum
+                                    sum <- sum |> Result.bind (fun t -> DecimalArith.addToTotal t x)
                                     count <- count + 1
                                 | None -> ()
 
                             if count > 0 then
-                                match Int64Text.tryParse sum with
-                                | Some v -> out[i] <- Int64 v
-                                | None -> overflowAt[i] <- sum
-                        elif decimalSum then
-                            let mutable sum = DecimalText.zero
-                            let mutable count = 0
-
-                            for j in first..last do
-                                match decimalText (valueAt perm[j]) with
-                                | Some x ->
-                                    sum <- DecimalText.add sum x |> Option.defaultValue sum
-                                    count <- count + 1
-                                | None -> ()
-
-                            out[i] <- if count = 0 then Null else Decimal sum
+                                match sum with
+                                | Error e -> refuseDecimal i e
+                                | Ok total when sourceIsDecimal ->
+                                    match DecimalArith.judged total with
+                                    | Ok total -> out[i] <- Decimal total
+                                    | Error e -> refuseDecimal i e
+                                | Ok total ->
+                                    match Int64Text.tryParse total with
+                                    | Some v -> out[i] <- Int64 v
+                                    | None -> refuseInt64 i total
                         else
                             let mutable sum = 0.0
                             let mutable count = 0
@@ -9603,16 +9700,14 @@ module DataFrame =
                 elif floatOut then WFloats(floats, present)
                 else WCells out
 
-            let overflowed =
-                if isNull overflowAt then
+            let refused =
+                if isNull refusedAt then
                     None
                 else
-                    overflowAt |> Array.tryFind (fun t -> not (isNull t))
+                    refusedAt |> Array.tryFind (fun e -> not (isNull (box e)))
 
-            match overflowed with
-            | Some total ->
-                let name = if spec.Fn = CumulSum then "cumulSum" else "rollingSum"
-                Error(OverflowError(name + " overflowed int64: " + total))
+            match refused with
+            | Some e -> Error e
             | None -> Ok(ty, column)
 
     /// `windowColumnOverWith` through the portable member — the scan in sequence, as the
@@ -10937,10 +11032,8 @@ module DataFrame =
                         | Int v -> Ok(string v)
                         | other -> Error(fail ("the response cell " + cellString other + " is not decimal"))
 
-                    let opt (what: string) (o: string option) =
-                        match o with
-                        | Some s -> Ok s
-                        | None -> Error(fail what)
+                    let exact (what: string) (r: Result<string, DecimalArith.Refusal>) =
+                        r |> Result.mapError (decimalRefusal ("fit: " + what))
 
                     let fittedDec = Array.zeroCreate<string> m
                     let residDec = Array.zeroCreate<string> m
@@ -10961,27 +11054,29 @@ module DataFrame =
                                 |> Result.bind (fun yd ->
                                     dec d.W[i]
                                     |> Result.bind (fun wd ->
-                                        opt "a residual" (DecimalArith.sub yd fd)
+                                        exact "a residual" (DecimalArith.sub yd fd)
                                         |> Result.bind (fun rd ->
                                             dec (nullMean i)
                                             |> Result.bind (fun md ->
-                                                opt "a null residual" (DecimalArith.sub yd md)
+                                                exact "a null residual" (DecimalArith.sub yd md)
                                                 |> Result.bind (fun nd ->
-                                                    opt
+                                                    exact
                                                         "a deviance term"
                                                         (DecimalArith.mul rd rd
-                                                         |> Option.bind (DecimalArith.mul wd))
+                                                         |> Result.bind (DecimalArith.mul wd))
                                                     |> Result.bind (fun dt ->
-                                                        opt
+                                                        exact
                                                             "a null deviance term"
                                                             (DecimalArith.mul nd nd
-                                                             |> Option.bind (DecimalArith.mul wd))
+                                                             |> Result.bind (DecimalArith.mul wd))
                                                         |> Result.bind (fun nt ->
-                                                            opt "the deviance" (DecimalArith.add devNow dt)
+                                                            exact
+                                                                "the deviance"
+                                                                (DecimalArith.addToTotal devNow dt)
                                                             |> Result.bind (fun dev' ->
-                                                                opt
+                                                                exact
                                                                     "the null deviance"
-                                                                    (DecimalArith.add nulNow nt)
+                                                                    (DecimalArith.addToTotal nulNow nt)
                                                                 |> Result.map (fun nul' -> fd, rd, dev', nul'))))))))))
 
                         match step with
@@ -11151,10 +11246,10 @@ module DataFrame =
                             match DecimalArith.ofFloat mu[t], yd with
                             | Some fd, Some yd ->
                                 match DecimalArith.sub yd fd with
-                                | Some rd ->
+                                | Ok rd ->
                                     fitted[t] <- Decimal fd
                                     resid[t] <- Decimal rd
-                                | None -> failure <- Some(fail "a residual")
+                                | Error e -> failure <- Some(decimalRefusal "fit: a residual" e)
                             | _ -> failure <- Some(fail "a fitted value is not a decimal")
 
                             t <- t + 1

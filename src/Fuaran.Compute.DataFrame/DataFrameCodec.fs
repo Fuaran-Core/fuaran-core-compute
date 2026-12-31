@@ -288,6 +288,9 @@ module DataFrameCodec =
                 | Some(JStr s), "Timestamp" when TemporalText.isCanonicalTimestamp s -> Ok(Timestamp s)
                 // Decimal text, canonicalised on read; an integer token is exact and read too, and
                 // anything else — a fractional number token included — is refused (D72 K5).
+                // A text past the digit limit (Phase 827) is named by the limit.
+                | Some(JStr s), "Decimal" when DecimalArith.isPastLimit s ->
+                    Error(MalformedShape("lit: a decimal holds at most " + string DecimalArith.maxDigits + " digits"))
                 | Some(JStr s), "Decimal" ->
                     match DecimalText.tryCanonical s with
                     | Some canonical -> Ok(Decimal canonical)

@@ -91,6 +91,13 @@ module internal PipelineTexts =
 
     let private overflowWith what remedy = "OverflowError", what, remedy
 
+    /// An expression's overflow (Phase 827): an integer past its range, or an exact decimal past the digit
+    /// limit, which no wider type holds.
+    let private arithmeticOverflow what =
+        overflowWith
+            what
+            "Cast an integer column to a wider type (float, or int64) before the step; bring a decimal to fewer places with a rounding before multiplying or dividing it."
+
     /// What a step carrying an aggregate advises, whichever of them overflows.
     let private aggregateOverflowRemedy =
         "Cast an integer column to a wider type before the step; multiply a float or a decimal column by one positive factor that brings it into the float range, as the aggregate's own card states."
@@ -142,7 +149,8 @@ module internal PipelineTexts =
     let private expressionRefusals =
         [ typeError
               "An expression applies an operator or a function to a type it does not take, or a parameter is bound to a value of another type."
-          overflow "Integer arithmetic in an expression leaves its type's range, or a function it applies overflows."
+          arithmeticOverflow
+              "Integer arithmetic in an expression leaves its type's range, an exact decimal answer has more than 4096 digits, or a function it applies overflows."
           arityError
           unbound
           unitMismatch
@@ -275,7 +283,8 @@ module internal PipelineTexts =
                 "partitionBy", "The partition columns; none makes the whole table one partition." ]
           |> refuses
               [ typeError "The output column already exists, or ntile is given fewer than one bucket."
-                overflow "An int64 running or rolling total leaves the int64 range." ]
+                overflow
+                    "An int64 running or rolling total leaves the int64 range, or a decimal one has more than 4096 digits." ]
           |> gives "Every row in its input order, with the window column." []
           |> reads
               [ "A null partition key forms a partition of its own."
@@ -419,7 +428,8 @@ module internal PipelineTexts =
                 "Simplify the function or its calls."
                 "ArityError", "A call passes the wrong number of arguments.", "Pass the arguments the function takes."
                 typeError "A body, once called, applies an operator to a type it does not take."
-                overflow "A body, once called, leaves an integer type's range."
+                arithmeticOverflow
+                    "A body, once called, leaves an integer type's range, or its exact decimal answer has more than 4096 digits."
                 unbound
                 unpinnedClock ]
           |> gives "The input table, unchanged." []
@@ -537,7 +547,8 @@ module internal PipelineTexts =
                 "Correct the spec, or filter the rows."
                 typeError
                     "A feature has a type the clustering does not read, an expression applies an operator to a type it does not take, or a slot is bound to a value of another type."
-                overflow "A feature's integer arithmetic leaves its type's range."
+                arithmeticOverflow
+                    "A feature's integer arithmetic leaves its type's range, or its exact decimal answer has more than 4096 digits."
                 arityError
                 unbound
                 unitMismatch
@@ -698,11 +709,11 @@ module internal PipelineTexts =
           |> refuses
               [ numericOnly
                 overflowWith
-                    "An int32 total leaves the int32 range; or an int64 or float group's running total, added in row order, leaves its range (for a float, while every value is finite), though the total itself may be in range."
+                    "An int32 total leaves the int32 range; or an int64 or float group's running total, added in row order, leaves its range (for a float, while every value is finite), though the total itself may be in range; or a decimal group's total has more than 4096 digits."
                     "Cast an int32 column to int64, or an int64 column to decimal, which sums exactly, before the step; multiply a float column by one positive factor that keeps its running total in range, and the total is multiplied by the same factor." ]
           |> reads
               [ skipsNulls
-                "An int32 or decimal column sums exactly, and an int32 one is refused only where the total leaves the int32 range; NaN propagates."
+                "An int32 or decimal column sums exactly, and one is refused only where the total itself leaves the int32 range or passes 4096 digits, whatever order the rows are in; NaN propagates."
                 "An int64 group is added in row order and refused where the running total leaves the int64 range: the largest int64, 1, -5 is refused, and the largest int64, -5, 1 answers."
                 "A float group is added in row order: 1.7e308, 1.7e308, -1.7e308 is refused, though its total is 1.7e308, and 1.7e308, -1.7e308, 1.7e308 answers 1.7e308." ]
               [ "{name} is the total of {of} in each group." ]
@@ -898,7 +909,9 @@ module internal PipelineTexts =
               "The running total of the partition's values up to the row."
               "What is the running total?"
               []
-          |> refuses [ overflow "An int64 running total leaves the int64 range at some row." ]
+          |> refuses
+              [ overflow
+                    "An int64 running total leaves the int64 range at some row, or a decimal one has more than 4096 digits there." ]
           |> reads
               [ "Nulls add nothing, so a row before any present value answers zero; NaN propagates."
                 "Over a column that is not a number every row answers zero: no value is added."
@@ -967,7 +980,8 @@ module internal PipelineTexts =
           |> reads [ "Nulls carry the prior value forward; a leading run of nulls answers null." ] [] []
 
           windowFn "rollingSum" "The total over the row and the two before it." "What is the three-row moving total?" []
-          |> refuses [ overflow "An int64 window's total leaves the int64 range." ]
+          |> refuses
+              [ overflow "An int64 window's total leaves the int64 range, or a decimal one has more than 4096 digits." ]
           |> reads
               [ "Only present values are added; a window of nulls answers null."
                 "Over a column that is not a number every row answers null."

@@ -176,6 +176,10 @@ a decimal key matches only a decimal. `Count` stays an `Int`, and arithmetic ove
 32 bits. The frame carries the column boxed, outside the float fast paths, and on the wire the value is its
 decimal digits in a string.
 
+**An exact decimal has at most 4096 digits** (`docs/decisions/D0827.1.md`), counted over its canonical text: the sign,
+the point and every trimmed zero are free. Inside the limit `Add`, `Sub`, `Mul`, `Mod`, `Quotient` and `Rounded` answer the
+exact value, or the one their stated rounding names. An operand or an answer past it is refused by name, never cut short.
+
 ## Adoption, in five lines
 
 ```fsharp

@@ -61,6 +61,18 @@ let private rounded (x: string) (scale: int) (mode: RoundingMode) : Result<Cell,
 let private quotient (a: string) (b: string) (scale: int) (mode: RoundingMode) : Result<Cell, EvalError> =
     value (Quotient(lit a, lit b, at scale mode))
 
+/// `n` nines.
+let private nines (n: int) : string = String.replicate n "9"
+
+/// The refusal of a decimal past the digit limit (Phase 827): it names the limit and is short.
+let private pastLimit (what: string) (r: Result<Cell, EvalError>) : unit =
+    match r with
+    | Error(OverflowError m) ->
+        Expect.stringContains m "4096" (what + " names the limit")
+        Expect.isLessThan m.Length 400 (what + " does not repeat the digits")
+    | Ok _ -> failtest (what + " was answered")
+    | Error e -> failtest (what + ": " + EvalError.kind e)
+
 // ---- an independent reference: rationals over BigInteger --------------------------------------
 
 /// A decimal text as the rational `p / q`, `q` a power of ten.
@@ -492,6 +504,131 @@ let tests =
                           (sprintf "%A" fn)
                   | Error e -> failtestf "%A" e
 
+          testCase
+              "arithmetic whose exact answer has more than 4096 digits is refused by name, not computed (Phase 827)"
+          <| fun _ ->
+              let half = nines 2048
+              // 2048 nines squared is 4096 digits; one digit more in either factor is 4097.
+              Expect.equal
+                  (value (Binary(Mul, lit half, lit half)))
+                  (Ok(dec (nines 2047 + "8" + String.replicate 2047 "0" + "1")))
+                  "a product at the limit answers"
+
+              pastLimit "a product past the limit" (value (Binary(Mul, lit half, lit (nines 2049))))
+              pastLimit "a sum past the limit" (value (Binary(Add, lit (nines 4096), lit "1")))
+              pastLimit "a difference past the limit" (value (Binary(Sub, lit (nines 4096), lit "-1")))
+              pastLimit "a difference in scale alone" (value (Binary(Sub, lit (nines 4096), lit "0.5")))
+
+              // A remainder is no longer than one of its operands: under both in magnitude, at the finer scale.
+              Expect.isOk
+                  (value (Binary(Mod, lit (nines 4096), lit ("1." + nines 4095))))
+                  "so a remainder of two decimals inside the limit answers"
+
+              pastLimit "a quotient past the limit" (quotient (nines 4096) "0.01" 0 RoundingMode.HalfEven)
+
+              Expect.equal
+                  (rounded ("0." + nines 4095) 0 RoundingMode.HalfUp)
+                  (Ok(dec "1"))
+                  "a rounding only shortens, so one inside the limit answers"
+
+          testCase "an operand past the limit is refused as a result is, before any arithmetic (Phase 827)"
+          <| fun _ ->
+              // Built by hand: a decimal cell the kit would refuse, as a host's stored text can be.
+              let long = Lit(Decimal(nines 4097))
+              let two = Lit(Int 2)
+
+              for op in [ Add; Sub; Mul; Mod ] do
+                  pastLimit (sprintf "%A, on the left" op) (value (Binary(op, long, two)))
+                  pastLimit (sprintf "%A, on the right" op) (value (Binary(op, two, long)))
+
+              pastLimit "a quotient" (value (Quotient(long, two, at 2 RoundingMode.Down)))
+              pastLimit "a rounding" (value (Rounded(long, at 2 RoundingMode.Down)))
+              pastLimit "an absolute value" (value (ApplyFn(Abs, [ long ])))
+
+              for target in [ DecimalType; FloatType; IntType; Int64Type ] do
+                  pastLimit (sprintf "a cast to %A" target) (value (Cast(target, long)))
+
+              pastLimit "a cast from text" (value (Cast(DecimalType, Lit(Str(nines 4097)))))
+
+              Expect.isError
+                  (DataFrameCodec.decodePipeline (
+                      (DataFrameCodec.encodePipeline [ Derive("x", lit "1.5") ])
+                          .Replace("\"1.5\"", "\"" + nines 4097 + "\"")
+                  ))
+                  "a literal past the limit does not decode"
+
+          testCase "a later filter does not hide the refusal of a decimal past the limit (Phase 827)"
+          <| fun _ ->
+              let p =
+                  [ Derive("sq", Binary(Mul, Col "m", Col "m"))
+                    Filter(Binary(Eq, Col "i", Lit(Int 1))) ]
+
+              let t =
+                  table
+                      [ "i", IntType, [ Int 0; Int 1 ]
+                        "m", DecimalType, [ dec (nines 2049); dec "2" ] ]
+
+              let planned = DataFrame.evalPipeline p t
+              Expect.isError planned "the row the filter drops is refused first"
+              Expect.equal planned (DataFrame.evalPipelineAsWritten p t) "as the pipeline as written refuses it"
+
+          testCase "a decimal Sum is held to the limit as its answer, whatever order the rows are in (Phase 827)"
+          <| fun _ ->
+              let sumOf (cells: Cell list) =
+                  DataFrame.evalPipeline
+                      [ GroupBy(
+                            [],
+                            [ { Name = "s"
+                                Fn = Sum
+                                Of = "m"
+                                Weight = None } ]
+                        ) ]
+                      (table [ "m", DecimalType, cells ])
+                  |> Result.map (fun t -> Table.tryColumn "s" t |> Option.get |> Column.toCells |> List.head)
+
+              let big, one, back = Decimal(nines 4096), Decimal "1", Decimal "-2"
+              let answer = Ok(dec (nines 4095 + "8"))
+
+              for cells in
+                  [ [ big; one; back ]
+                    [ big; back; one ]
+                    [ one; back; big ]
+                    [ one; big; back ] ] do
+                  Expect.equal (sumOf cells) answer "the running total is not judged"
+
+              pastLimit "the answer is" (sumOf [ big; one ])
+
+              for fn in [ Sum; Mean; Min; Max; Count; First; CountDistinct ] do
+                  match DataFrame.aggregateCells fn DecimalType [ one; Decimal(nines 4097) ] with
+                  | Error(AggError m) ->
+                      Expect.stringContains m "4096" (sprintf "%A names the limit" fn)
+                      Expect.isLessThan m.Length 400 "and does not repeat the text"
+                  | other -> failtestf "%A over a cell past the limit: %A" fn (Result.isOk other)
+
+          testCase "a running or a rolling total past the limit is refused, and no row is dropped (Phase 827)"
+          <| fun _ ->
+              let over (fn: WindowFn) (cells: Cell list) =
+                  DataFrame.evalPipeline
+                      [ Window
+                            { PartitionBy = []
+                              OrderBy = [ "i", Asc ]
+                              Fn = fn
+                              Of = "m"
+                              As = "run" } ]
+                      (table [ "i", IntType, List.init cells.Length Int; "m", DecimalType, cells ])
+                  |> Result.map (fun t -> Table.tryColumn "run" t |> Option.get |> Column.toCells |> List.last)
+
+              for fn in [ CumulSum; RollingSum ] do
+                  Expect.equal
+                      (over fn [ Decimal(nines 4096); Decimal "-1" ])
+                      (Ok(dec (nines 4095 + "8")))
+                      (sprintf "%A inside the limit" fn)
+
+                  pastLimit (sprintf "%A" fn) (over fn [ Decimal(nines 4096); Decimal "1" ])
+
+              for fn in [ CumulSum; RollingSum; RollingMean; CumulMax; CumulMin ] do
+                  pastLimit (sprintf "%A over a cell past the limit" fn) (over fn [ Decimal "1"; Decimal(nines 4097) ])
+
           testCase "the typer and the totality verdict over decimal arithmetic and the rounding nodes"
           <| fun _ ->
               let schema: Schema =
@@ -510,14 +647,24 @@ let tests =
               Expect.equal (ty (Cast(DecimalType, Col "f"))) (Some DecimalType) "cast"
 
               let total e = Plan.isTotal schema (Derive("x", e))
-              Expect.isTrue (total (Binary(Add, Col "m", Col "i"))) "exact addition cannot refuse"
-              Expect.isTrue (total (Binary(Mod, Col "m", Col "m"))) "nor a decimal mod"
+
+              // Phase 827: an exact answer can pass the digit limit, so each of these can refuse. A
+              // remainder and a rounding are no longer than what they are of.
+              for op in [ Add; Sub; Mul ] do
+                  Expect.isFalse (total (Binary(op, Col "m", Col "i"))) (sprintf "%A over a decimal" op)
+                  Expect.isTrue (total (Binary(op, Col "m", Lit Null))) (sprintf "%A with a null" op)
+
+              Expect.isFalse
+                  (total (Quotient(Col "m", Col "i", at 2 RoundingMode.HalfEven)))
+                  "nor is a quotient of a decimal total"
+
+              Expect.isTrue (total (Binary(Mod, Col "m", Col "m"))) "a decimal mod cannot refuse"
               Expect.isTrue (total (Binary(Lt, Col "m", Col "i"))) "nor an exact comparison"
               Expect.isTrue (total (Cast(DecimalType, Col "i"))) "nor an int's cast"
 
               Expect.isTrue
-                  (total (Quotient(Col "m", Col "i", at 2 RoundingMode.HalfEven)))
-                  "nor a literal-scale quotient"
+                  (total (Quotient(Col "i", Col "i", at 2 RoundingMode.HalfEven)))
+                  "nor a literal-scale quotient of ints"
 
               Expect.isTrue (total (Rounded(Col "m", at 0 RoundingMode.Floor))) "nor a literal-scale rounding"
               Expect.isTrue (total (ApplyFn(Round, [ Col "m" ]))) "nor round of a decimal"

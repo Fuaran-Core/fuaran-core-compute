@@ -2266,11 +2266,13 @@ let rec all_pairs_comparable (ts us:list typing) : Tot bool (decreases ts) =
 noextract
 let admit_binary (op:bin_op) (a b:typing) : Tot bool =
   match op with
+  (* Phase 827: an exact answer over a decimal can pass the digit limit, so it is declined as two ints
+     are; a remainder is no longer than one of its operands, so `Mod` is not. *)
   | Add | Sub | Mul ->
     (match a, b with
      | Absent, _ | _, Absent -> true
      | Of IntType, Of IntType -> false
-     | _ -> (numeric_t a && numeric_t b) || decimal_pair a b)
+     | _ -> numeric_t a && numeric_t b)
   | Div ->
     (match a, b with
      | Absent, _ | _, Absent -> true
@@ -2337,6 +2339,15 @@ let exact_or_absent (t:typing) : Tot bool =
   | Absent | Of IntType | Of DecimalType -> true
   | _ -> false
 
+(* The `Quotient` clause's admission (Phase 827): a null answers null beside any exact operand, and the
+   quotient of two ints is some ten digits and the scale; a decimal's can pass the digit limit. *)
+noextract
+let admit_quotient (a b:typing) : Tot bool =
+  match a, b with
+  | Of IntType, Of IntType -> true
+  | Absent, t | t, Absent -> exact_or_absent t
+  | _ -> false
+
 (* F#: `Planner.scaleAdmitted` (Phase 277) — a literal scale in `0 .. 1000`. *)
 noextract
 let scale_admitted (r:rounding) : Tot bool =
@@ -2364,7 +2375,7 @@ let rec expr_total (cols:schema) (x:col_expr) : Tot bool (decreases x) =
     all_total cols args && admit_fn fn (typings_of cols args)
   | Quotient a b r ->
     expr_total cols a && expr_total cols b && scale_admitted r
-    && exact_or_absent (typing_of cols a) && exact_or_absent (typing_of cols b)
+    && admit_quotient (typing_of cols a) (typing_of cols b)
   | Rounded a r -> expr_total cols a && scale_admitted r && exact_or_absent (typing_of cols a)
   (* Phase 429: conservative — the verdict reads the expression as written, and a conversion's
      arithmetic is what it resolves to over the step's units. *)
@@ -2416,8 +2427,7 @@ noeq type admits (pr:prims) = {
   (* Phase 277: over exact (or null) operands and a scale in range, the two rounding primitives
      answer, a decimal or null. *)
   quotient_ok : (m:rounding_mode) -> (n:int) -> (ta:typing) -> (tb:typing) -> (a:cell) -> (b:cell) ->
-               Lemma (requires 0 <= n /\ n <= 1000 /\ exact_or_absent ta /\ exact_or_absent tb
-                               /\ fits ta a /\ fits tb b)
+               Lemma (requires 0 <= n /\ n <= 1000 /\ admit_quotient ta tb /\ fits ta a /\ fits tb b)
                      (ensures (match pr.quotient m n a b with
                                | Ok c -> fits (typing_quotient ta tb) c
                                | Error _ -> False));

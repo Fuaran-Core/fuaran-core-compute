@@ -748,10 +748,14 @@ module internal RowAccess =
 /// is the rest of the arithmetic, which that record names the evaluator's.
 ///
 /// Every value is held as `(negative, magnitude digits, scale)` — the number `±digits × 10^-scale`,
-/// the digits a string with no leading zero (a lone `0` for zero) — and every answer is rendered
-/// back through `DecimalText.tryCanonical`, so the evaluator only ever emits canonical text.
-/// Arbitrary precision: the digits are strings, so nothing overflows; and no host `decimal`, whose
-/// range differs by host. FSharp.Core only, Fable-clean.
+/// the digits a string with no leading zero (a lone `0` for zero) — and every answer is written in
+/// the canonical form, so the evaluator only ever emits canonical text. The digits are strings, so
+/// nothing is rounded; and no host `decimal`, whose range differs by host. FSharp.Core only,
+/// Fable-clean.
+///
+/// A decimal holds at most `maxDigits` digits (Phase 827, D827.1). An operand past it is refused before
+/// any digit is computed with, for a product and a quotient cost the square of the length; an answer
+/// past it is refused as the operand is.
 ///
 /// `Add`, `Sub`, `Mul`, `Mod`, negation and `Abs` are CLOSED over finite decimals and exact. A
 /// quotient is not (a third has no finite expansion), and neither is a value brought to fewer
@@ -759,6 +763,21 @@ module internal RowAccess =
 /// `RoundingMode` and a scale. The modes are values; no mode is spelled here.
 [<RequireQualifiedAccess>]
 module internal DecimalArith =
+
+    /// Why an operation has no answer.
+    [<RequireQualifiedAccess>]
+    type Refusal =
+        /// An operand is not decimal text.
+        | NotDecimal
+        /// An operand has `digits` digits, more than `maxDigits` (Phase 827).
+        | OperandPastLimit of digits: int
+        /// The exact answer has `digits` digits, more than `maxDigits` (Phase 827).
+        | AnswerPastLimit of digits: int
+
+    /// The most digits a decimal holds (Phase 827, D827.1), counted over its canonical text: the sign and
+    /// the point are free, and a lone integer `0` is a digit. It is the reference's own number
+    /// (`DecimalText.maxDigits`, Core `0.50.0`) and becomes that name when the pin reaches it.
+    let maxDigits: int = 4096
 
     /// The largest scale a `Rounding` may name. A quotient is computed to the scale it
     /// names, one digit at a time, so the bound is a resource limit rather than a statement about
@@ -772,40 +791,75 @@ module internal DecimalArith =
         let t = d.TrimStart '0'
         if t.Length = 0 then "0" else t
 
-    /// `(negative, digits, scale)` of a decimal text, or `None` where it is not decimal text.
+    /// The digits of a canonical text.
+    let private digitCount (canonical: string) : int =
+        canonical.Length
+        - (if canonical.StartsWith "-" then 1 else 0)
+        - (if canonical.Contains "." then 1 else 0)
+
+    /// Is `s` decimal text of more than `maxDigits` digits? A text no longer than the limit is not,
+    /// unread.
+    let isPastLimit (s: string) : bool =
+        s.Length > maxDigits
+        && (match DecimalText.tryCanonical s with
+            | Some c -> digitCount c > maxDigits
+            | None -> false)
+
+    /// An operand in canonical form, or why it is not one.
+    let canonical (s: string) : Result<string, Refusal> =
+        match DecimalText.tryCanonical s with
+        | None -> Error Refusal.NotDecimal
+        | Some c when c.Length > maxDigits && digitCount c > maxDigits -> Error(Refusal.OperandPastLimit(digitCount c))
+        | Some c -> Ok c
+
+    /// A canonical text as an answer: itself, or its refusal past the limit.
+    let judged (canonical: string) : Result<string, Refusal> =
+        if canonical.Length > maxDigits && digitCount canonical > maxDigits then
+            Error(Refusal.AnswerPastLimit(digitCount canonical))
+        else
+            Ok canonical
+
+    /// `(negative, digits, scale)` of a canonical text.
+    let private split (c: string) : bool * string * int =
+        let negative = c.StartsWith "-"
+        let body = if negative then c.Substring 1 else c
+        let dot = body.IndexOf '.'
+
+        if dot < 0 then
+            negative, body, 0
+        else
+            negative, trimLeading (body.Substring(0, dot) + body.Substring(dot + 1)), body.Length - dot - 1
+
+    let private read (s: string) : Result<bool * string * int, Refusal> = canonical s |> Result.map split
+
+    /// `(negative, digits, scale)` of a decimal text, or `None` where it is not decimal text or is past
+    /// the limit.
     let parts (s: string) : (bool * string * int) option =
-        DecimalText.tryCanonical s
-        |> Option.map (fun c ->
-            let negative = c.StartsWith "-"
-            let body = if negative then c.Substring 1 else c
-            let dot = body.IndexOf '.'
+        match read s with
+        | Ok p -> Some p
+        | Error _ -> None
 
-            if dot < 0 then
-                negative, body, 0
-            else
-                negative, trimLeading (body.Substring(0, dot) + body.Substring(dot + 1)), body.Length - dot - 1)
-
-    /// The canonical text of `±digits × 10^-scale`.
-    let render (negative: bool) (digits: string) (scale: int) : string =
+    /// The canonical text of `±digits × 10^-scale`, whatever its length.
+    let private write (negative: bool) (digits: string) (scale: int) : string =
         let digits = trimLeading digits
 
         let text =
             if scale <= 0 then
-                digits + System.String('0', -scale)
+                if digits = "0" then
+                    digits
+                else
+                    digits + System.String('0', -scale)
             else
                 let padded = digits.PadLeft(scale + 1, '0')
+                let whole = padded.Substring(0, padded.Length - scale)
+                let fraction = padded.Substring(padded.Length - scale).TrimEnd '0'
+                if fraction = "" then whole else whole + "." + fraction
 
-                padded.Substring(0, padded.Length - scale)
-                + "."
-                + padded.Substring(padded.Length - scale)
+        if negative && digits <> "0" then "-" + text else text
 
-        let signed =
-            if negative && not (isZeroDigits digits) then
-                "-" + text
-            else
-                text
-
-        DecimalText.tryCanonical signed |> Option.defaultValue signed
+    /// `write`, as an answer.
+    let private render (negative: bool) (digits: string) (scale: int) : Result<string, Refusal> =
+        judged (write negative digits scale)
 
     let private digit (c: char) : int = int c - int '0'
 
@@ -903,37 +957,74 @@ module internal DecimalArith =
         let scale = max sa sb
         scale, shift da (scale - sa), shift db (scale - sb)
 
-    let negate (a: string) : string option =
-        parts a |> Option.map (fun (n, d, s) -> render (not n) d s)
+    /// Both operands read, the left one's refusal first.
+    let private both
+        (f: bool * string * int -> bool * string * int -> Result<'T, Refusal>)
+        (a: string)
+        (b: string)
+        : Result<'T, Refusal> =
+        match read a, read b with
+        | Ok x, Ok y -> f x y
+        | Error e, _
+        | _, Error e -> Error e
 
-    let abs (a: string) : string option =
-        parts a |> Option.map (fun (_, d, s) -> render false d s)
+    /// The exact sum, whatever its length.
+    let private sum (na: bool, da: string, sa: int) (nb: bool, db: string, sb: int) : string =
+        let scale, ma, mb = aligned (sa, da) (sb, db)
+        let n, m = addSigned (na, ma) (nb, mb)
+        write n m scale
 
-    let add (a: string) (b: string) : string option =
-        match parts a, parts b with
-        | Some(na, da, sa), Some(nb, db, sb) ->
-            let scale, ma, mb = aligned (sa, da) (sb, db)
-            let n, m = addSigned (na, ma) (nb, mb)
-            Some(render n m scale)
-        | _ -> None
+    let abs (a: string) : Result<string, Refusal> =
+        read a |> Result.bind (fun (_, d, s) -> render false d s)
 
-    let sub (a: string) (b: string) : string option = negate b |> Option.bind (add a)
+    let add (a: string) (b: string) : Result<string, Refusal> = both (fun x y -> judged (sum x y)) a b
 
-    let mul (a: string) (b: string) : string option =
-        match parts a, parts b with
-        | Some(na, da, sa), Some(nb, db, sb) -> Some(render (na <> nb) (mulMag da db) (sa + sb))
-        | _ -> None
+    let sub (a: string) (b: string) : Result<string, Refusal> =
+        both (fun x (n, d, s) -> judged (sum x (not n, d, s))) a b
+
+    /// One step of a running total (Phase 827): `total`, `0` or what an earlier step answered, and an
+    /// operand. The total is not held to the limit — whoever gives it out judges it (`judged`) — so the
+    /// order of the rows never decides whether a sum is refused; only the operand is. The substrate's
+    /// addition is the fast one, and is asked where it cannot refuse the total itself.
+    let addToTotal (total: string) (b: string) : Result<string, Refusal> =
+        canonical b
+        |> Result.map (fun b ->
+            let fast =
+                if total.Length < maxDigits && b.Length < maxDigits then
+                    DecimalText.add total b
+                else
+                    None
+
+            match fast with
+            | Some t -> t
+            | None -> sum (split total) (split b))
+
+    let mul (a: string) (b: string) : Result<string, Refusal> =
+        both (fun (na, da, sa) (nb, db, sb) -> render (na <> nb) (mulMag da db) (sa + sb)) a b
+
+    /// The product of two canonical INTEGER texts, exact whatever its length: the powers and the float
+    /// digits the evaluator builds, none of them past a few hundred digits.
+    let mulIntegers (a: string) (b: string) : string =
+        let na, da, _ = split a
+        let nb, db, _ = split b
+        write (na <> nb) (mulMag da db) 0
 
     /// The remainder of a truncating division, with the dividend's sign — the integer `Mod`'s
-    /// convention, and exact: both operands at one scale, the remainder is at that scale. `None`
-    /// for a zero divisor, which the evaluator answers `Null` as it does for an integer `Mod`.
-    let rem (a: string) (b: string) : string option =
-        match parts a, parts b with
-        | Some(na, da, sa), Some(_, db, sb) when not (isZeroDigits db) ->
-            let scale, ma, mb = aligned (sa, da) (sb, db)
-            let _, r = divModMag ma mb
-            Some(render na r scale)
-        | _ -> None
+    /// convention, and exact: both operands at one scale, the remainder is at that scale. `Ok None`
+    /// for a zero divisor, which the evaluator answers `Null` as it does for an integer `Mod`. Under
+    /// both operands in magnitude and at the finer scale, a remainder is no longer than one of them,
+    /// so two operands inside the limit are never refused.
+    let rem (a: string) (b: string) : Result<string option, Refusal> =
+        both
+            (fun (na, da, sa) (_, db, sb) ->
+                if isZeroDigits db then
+                    Ok None
+                else
+                    let scale, ma, mb = aligned (sa, da) (sb, db)
+                    let _, r = divModMag ma mb
+                    render na r scale |> Result.map Some)
+            a
+            b
 
     /// `numerator / denominator` (magnitudes, the denominator non-zero) rounded to an integer under
     /// `mode`, where `negative` is the sign of the exact quotient: the quotient's digits by long
@@ -962,36 +1053,37 @@ module internal DecimalArith =
                 elif digit q[q.Length - 1] % 2 = 0 then q
                 else bump
 
-    let private inScale (scale: int) : bool = scale >= 0 && scale <= maxScale
-
     /// `decimal` brought to `scale` places under `mode` — exact (the value itself) where it already
-    /// has no more places than that. `None` where the text is not decimal text, or the scale is
-    /// outside `0 .. maxScale` (the evaluator refuses such a scale by name before it gets here).
-    let quantize (mode: RoundingMode) (scale: int) (decimal: string) : string option =
-        match parts decimal with
-        | Some(n, d, s) when inScale scale ->
+    /// has no more places than that. The scale is one in `0 .. maxScale`: the evaluator refuses any
+    /// other by name before it gets here. A rounding drops a digit for the one it may carry into, so an
+    /// operand inside the limit is never refused.
+    let quantize (mode: RoundingMode) (scale: int) (decimal: string) : Result<string, Refusal> =
+        read decimal
+        |> Result.bind (fun (n, d, s) ->
             if s <= scale then
-                Some(render n d s)
+                render n d s
             else
-                Some(render n (roundQuotient mode n d (shift "1" (s - scale))) scale)
-        | _ -> None
+                render n (roundQuotient mode n d (shift "1" (s - scale))) scale)
 
-    /// `dividend / divisor` correctly rounded to `scale` places under `mode`. `Some None` for a zero
-    /// divisor; `None` where an operand is not decimal text or the scale is outside `0 .. maxScale`.
-    let divide (mode: RoundingMode) (scale: int) (dividend: string) (divisor: string) : string option option =
-        match parts dividend, parts divisor with
-        | Some(na, da, sa), Some(nb, db, sb) when inScale scale ->
-            if isZeroDigits db then
-                Some None
-            else
-                // dividend / divisor = (da / db) * 10^(sb - sa); scaled by 10^scale, the integer to
-                // round is da * 10^e / db with e = sb - sa + scale.
-                let e = sb - sa + scale
-                let numerator = if e >= 0 then shift da e else da
-                let denominator = if e >= 0 then db else shift db (-e)
-                let negative = (na <> nb) && not (isZeroDigits da)
-                Some(Some(render negative (roundQuotient mode negative numerator denominator) scale))
-        | _ -> None
+    /// `dividend / divisor` correctly rounded to `scale` places under `mode`, a scale in
+    /// `0 .. maxScale` as `quantize`'s is. `Ok None` for a zero divisor.
+    let divide (mode: RoundingMode) (scale: int) (dividend: string) (divisor: string) : Result<string option, Refusal> =
+        both
+            (fun (na, da, sa) (nb, db, sb) ->
+                if isZeroDigits db then
+                    Ok None
+                else
+                    // dividend / divisor = (da / db) * 10^(sb - sa); scaled by 10^scale, the integer to
+                    // round is da * 10^e / db with e = sb - sa + scale.
+                    let e = sb - sa + scale
+                    let numerator = if e >= 0 then shift da e else da
+                    let denominator = if e >= 0 then db else shift db (-e)
+                    let negative = (na <> nb) && not (isZeroDigits da)
+
+                    render negative (roundQuotient mode negative numerator denominator) scale
+                    |> Result.map Some)
+            dividend
+            divisor
 
     /// The decimal text of a FINITE float — its shortest round-trip digits (`FloatLayout.finite`,
     /// one layout on every host) laid out without an exponent. `None` for NaN and the infinities.
@@ -1014,10 +1106,8 @@ module internal DecimalArith =
                 |> Option.map (fun (n, d, s) ->
                     let scale = s - exponent
 
-                    if scale >= 0 then
-                        render n d scale
-                    else
-                        render n (shift d (-scale)) 0)
+                    // At most 309 integer digits or 324 places, so never past the limit.
+                    write n d scale)
 
     /// The integer part of a decimal (truncated toward zero) as an `int64`, or `None` past `int64`.
     let truncateToInt64 (a: string) : int64 option =
